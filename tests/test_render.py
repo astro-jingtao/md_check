@@ -106,6 +106,14 @@ class TestMathDelimiterShapes:
     def test_latex_inline_pair_passes(self, tmp_path):
         assert rules_for(tmp_path, R"\(x^2\) text" + "\n") == []
 
+    def test_dollar_dollar_inside_inline_math_not_counted(self, tmp_path):
+        # "$x$$y$" tokenizes as two math spans; the "$$" between them is
+        # math content, not a display delimiter.
+        assert rules_for(tmp_path, "a $x$$y$ b\n") == []
+
+    def test_latex_delimiter_inside_inline_math_ignored(self, tmp_path):
+        assert rules_for(tmp_path, R"see $f\(x$ end" + "\n") == []
+
     def test_unclosed_latex_inline_flagged(self, tmp_path):
         assert rules_for(tmp_path, R"\(x^2 text" + "\n") == [("render.math-delimiters", 1)]
 

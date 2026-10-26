@@ -63,7 +63,7 @@ whose packages cannot be made available).
 | Reference | `reference.mailto-invalid` | built-in | a `mailto:` address that is not `local@domain` |
 | Style | `style.MD###` | markdownlint-cli2 | markdownlint's full rule set (MD001–MD059); findings default to `warn` |
 | Policy | `policy.frontmatter-invalid` / `policy.frontmatter-missing-key` | built-in | a leading `---` block that is unclosed, invalid YAML, or missing a required key |
-| Policy | `policy.forbidden-word` | built-in | configured words in prose — code blocks, code spans, display math, and frontmatter are excluded; inline math is scanned as text |
+| Policy | `policy.forbidden-word` | built-in | configured words in prose — code blocks, code spans, math (display and inline), and frontmatter are excluded |
 | Policy | `policy.image-alt-short` | built-in | image alt text shorter than `alt_min_length` (markdownlint's MD045 covers only an absent alt) |
 
 Every rule carries an example, its default severity, and its

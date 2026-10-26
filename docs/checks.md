@@ -64,7 +64,7 @@ x = 1
 …more document, and the closing $$ never comes.
 ````
 
-Reported as: `doc.md:3: error: render.math-delimiters: unpaired $$ display-math delimiter (odd number in document)`. Code spans are masked before scanning; finished display-math blocks are not counted; a double backslash (`\\(`) is a literal backslash before a bracket and does not count.
+Reported as: `doc.md:3: error: render.math-delimiters: unpaired $$ display-math delimiter (odd number in document)`. Code spans and inline math are masked before scanning; finished display-math blocks are not counted; a double backslash (`\\(`) is a literal backslash before a bracket and does not count.
 
 ### `render.math-katex` — KaTeX
 
@@ -223,7 +223,7 @@ Reported as: `doc.md:1: warn: policy.frontmatter-missing-key: frontmatter is mis
 
 ### `policy.forbidden-word` — built-in
 
-Flags each configured word found in prose. Matching is case-sensitive and substring-based (`TODO` also matches `TODOS`). Scanned: prose lines. Excluded: fenced and indented code, display-math blocks, HTML blocks, a closed frontmatter block, and inline code spans — the content of inline math `$…$` is ordinary line text and is scanned.
+Flags each configured word found in prose. Matching is case-sensitive and substring-based (`TODO` also matches `TODOS`). Scanned: prose lines. Excluded: fenced and indented code, HTML blocks, a closed frontmatter block, inline code spans, and math — display-math blocks and inline `$…$` spans alike.
 
 ```toml
 [policy]

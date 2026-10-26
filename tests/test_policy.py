@@ -78,6 +78,10 @@ class TestForbiddenWords:
         cfg = PolicyConfig(forbidden_words=["TODO"])
         assert check(tmp_path, "use `TODO` macro\n", cfg) == []
 
+    def test_word_in_inline_math_ignored(self, tmp_path):
+        cfg = PolicyConfig(forbidden_words=["TODO"])
+        assert check(tmp_path, "fix $TODO x$ now\n", cfg) == []
+
     def test_word_in_frontmatter_ignored(self, tmp_path):
         cfg = PolicyConfig(forbidden_words=["title"])
         assert check(tmp_path, "---\ntitle: T\n---\n", cfg) == []

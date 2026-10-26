@@ -282,9 +282,11 @@ def prose_line_spans(doc: Document) -> list[tuple[int, str]]:
     """Yield (line_index, masked_text) for every prose line of a document.
 
     Lines inside fenced/indented code, math blocks, HTML blocks, and a closed
-    frontmatter block are dropped; inline code spans on kept lines are
-    blanked with spaces (columns preserved). The mask is a regex
-    approximation where markdown-it exposes no positions.
+    frontmatter block are dropped; on kept lines, inline code spans and
+    inline math ``$…$`` spans are blanked with spaces (columns preserved).
+    Both masks are approximations where markdown-it exposes no positions —
+    code spans by per-line regex, math by token content located in its
+    block and aligned to the raw lines.
     """
     excluded: set[int] = set()
     for token in doc.tokens:
@@ -294,13 +296,54 @@ def prose_line_spans(doc: Document) -> list[tuple[int, str]]:
         excluded.add(0)
         if doc.frontmatter_range[1] is not None:
             excluded.update(range(doc.frontmatter_range[1]))
+    math_blanks = _inline_math_blanks(doc)
     spans: list[tuple[int, str]] = []
     for index, line in enumerate(doc.lines):
         if index in excluded:
             continue
         masked = _CODE_SPAN_RE.sub(lambda match: " " * len(match.group()), line)
+        for start, end in math_blanks.get(index, []):
+            masked = masked[:start] + " " * (end - start) + masked[end:]
         spans.append((index, masked))
     return spans
+
+
+def _inline_math_blanks(doc: Document) -> dict[int, list[tuple[int, int]]]:
+    """Map 0-based line index to 0-based [start, end) columns of inline math.
+
+    Each math span is located in its block's raw content and aligned to the
+    raw document lines by suffix match, so blocks whose raw line carries a
+    prefix (a list marker, heading hashes, a blockquote bracket) blank the
+    math, not the prefix. A content line that is not a suffix of its raw
+    line is left unblanked — visible math, never corrupted text.
+    """
+    blanks: dict[int, list[tuple[int, int]]] = {}
+    for token in doc.tokens:
+        if token.type != "inline" or not token.map:
+            continue
+        base = token.map[0]
+        content_lines = token.content.split("\n")
+        starts = _line_starts(content_lines)
+        raw_lines = doc.lines[base : base + len(content_lines)]
+        for pos, child in _located_math(token):
+            end = pos + len(child.content) + 2
+            for index, content_line in enumerate(content_lines):
+                if index >= len(raw_lines) or not raw_lines[index].endswith(content_line):
+                    continue
+                prefix = len(raw_lines[index]) - len(content_line)
+                low = max(pos - starts[index], 0)
+                high = min(end - starts[index], len(content_line))
+                if high > low:
+                    blanks.setdefault(base + index, []).append((prefix + low, prefix + high))
+    return blanks
+
+
+def _line_starts(lines: list[str]) -> list[int]:
+    """0-based offset of each line's first character when newline-joined."""
+    starts = [0]
+    for line in lines[:-1]:
+        starts.append(starts[-1] + len(line) + 1)
+    return starts
 
 
 def latex_delimiter_positions(doc: Document) -> list[tuple[int, int, str]]:
@@ -308,7 +351,8 @@ def latex_delimiter_positions(doc: Document) -> list[tuple[int, int, str]]:
 
     A delimiter is real when its backslash run has odd length; ``\\\\(`` is
     a literal backslash before a plain bracket. Positions come from the
-    code-span-masked lines, so delimiters inside code spans are not seen.
+    masked lines, so delimiters inside code spans and inline math are not
+    seen.
     """
     positions: list[tuple[int, int, str]] = []
     for line_idx, text in prose_line_spans(doc):
@@ -347,27 +391,37 @@ class InlineMath:
     col: int  # 1-based column of the opening $
 
 
+def _located_math(token: Token) -> Iterator[tuple[int, Token]]:
+    """Yield (offset, child) for each inline math span located in token.content.
+
+    Offsets come from a cursor-based search (markdown-it gives inline
+    children no positions); a token whose content defeats naive location
+    (escaped ``\\$`` inside) is dropped rather than placed at a wrong offset.
+    """
+    cursor = 0
+    for child in token.children or []:
+        if child.type != "math_inline":
+            continue
+        delimited = f"${child.content}$"
+        pos = token.content.find(delimited, cursor)
+        if pos < 0:
+            continue
+        cursor = pos + len(delimited)
+        yield pos, child
+
+
 def iter_inline_math(doc: Document) -> list[InlineMath]:
     """Locate every inline math token with its source position.
 
-    Positions come from a cursor-based search of each inline block's raw
-    content (markdown-it gives inline children no positions); a token whose
-    content defeats naive location (escaped ``\\$`` inside) is dropped
-    rather than placed at a wrong position.
+    Positions come from ``_located_math`` over each inline block's raw
+    content; a token that defeats naive location is dropped rather than
+    placed at a wrong position.
     """
     result: list[InlineMath] = []
     for token in doc.tokens:
         if token.type != "inline":
             continue
-        cursor = 0
-        for child in token.children or []:
-            if child.type != "math_inline":
-                continue
-            delimited = f"${child.content}$"
-            pos = token.content.find(delimited, cursor)
-            if pos < 0:
-                continue
-            cursor = pos + len(delimited)
+        for pos, child in _located_math(token):
             line, col = doc.line_of_offset(token, pos)
             result.append(InlineMath(child=child, inline=token, offset=pos, line=line, col=col))
     return result

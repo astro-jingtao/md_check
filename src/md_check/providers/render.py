@@ -121,9 +121,9 @@ def _check_math_delimiters(doc: Document) -> list[Finding]:
 
     Display math that dollarmath consumed is already excluded (math block
     token maps); what remains is scanned on prose lines with inline code
-    spans masked. Odd ``$$`` count flags the last delimiter as unpaired;
-    ``\\(`/`\\[`` openers and closers are matched stack-wise, and a
-    double-backslash prefix keeps a literal ``\\(`` out of the scan.
+    spans and inline math masked. Odd ``$$`` count flags the last delimiter
+    as unpaired; ``\\(`/`\\[`` openers and closers are matched stack-wise,
+    and a double-backslash prefix keeps a literal ``\\(`` out of the scan.
     """
     findings: list[Finding] = []
     display: list[tuple[int, int]] = []

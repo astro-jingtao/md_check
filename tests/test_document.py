@@ -82,6 +82,25 @@ class TestProseLineSpans:
         assert "$" not in lines[0]
         assert len(lines[0]) == len("see `code $x$` end")
 
+    def test_inline_math_masked(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "see $a TODO$ end\n")
+        lines = [text for _, text in prose_line_spans(doc)]
+        assert "$" not in lines[0]
+        assert "TODO" not in lines[0]
+        assert len(lines[0]) == len("see $a TODO$ end")
+
+    def test_inline_math_masked_keeps_line_prefix(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "- item $x$ tail\n## $y$ head\n")
+        lines = dict(prose_line_spans(doc))
+        assert lines[0] == "- item     tail"
+        assert lines[1] == "##     head"
+
+    def test_multiline_inline_math_masked(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "para $a\nb$ tail\n")
+        lines = dict(prose_line_spans(doc))
+        assert lines[0] == "para   "
+        assert lines[1] == "   tail"
+
     def test_frontmatter_excluded(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "---\nTODO: meta\n---\nbody\n")
         kept = [line for _, line in prose_line_spans(doc)]

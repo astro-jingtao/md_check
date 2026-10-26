@@ -109,9 +109,10 @@ def _yaml_finding(file: str, start: int, err: yaml.YAMLError) -> Finding:
 def _check_forbidden_words(doc: Document, policy: PolicyConfig) -> list[Finding]:
     """Flag forbidden words in prose (code blocks, code spans, math excluded).
 
-    The scan runs over the code-span-masked prose lines; each occurrence is
-    reported with its position. Matching is case-sensitive — word lists are
-    project policy, spelled exactly as intended.
+    The scan runs over the masked prose lines (code spans and inline math
+    blanked); each occurrence is reported with its position. Matching is
+    case-sensitive — word lists are project policy, spelled exactly as
+    intended.
     """
     if not policy.forbidden_words:
         return []
