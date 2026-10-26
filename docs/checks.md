@@ -1,0 +1,252 @@
+# Check reference
+
+Every finding md-check reports carries a rule id of the form `<layer>.<name>` — for example `render.fence-unclosed` or `style.MD013`. The layer is one of **render**, **reference**, **style**, **policy**; markdownlint rules keep their own ids under the `style.` prefix. Findings carry a severity:
+
+- **error** — a delivery defect; any error finding makes the run exit `1`.
+- **warn** — worth a look; the run still exits `0` with warnings only.
+- **info** — informational.
+
+Exit code `2` never reports findings — it means usage, configuration, or environment failure.
+
+Every rule can be re-leveled or disabled from `.md-check.toml`:
+
+```toml
+[severity]
+"reference.anchor-missing" = "error"   # error | warn | info | off
+"style.MD013" = "off"                  # off removes the rule's findings
+```
+
+Three coarser switches exist next to that:
+
+- **Engines** — `[render] math_engine`, `[render] mermaid_engine`, `[style] engine`, `[reference] url_check` accept `off`. Turning an engine off stops its rules only; the built-in rules of the layer keep running.
+- **Layers** — `--no-render` / `--no-reference` / `--no-style` / `--no-policy`, or `--layers render,reference`.
+- **Policy data** — the policy rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, an empty `frontmatter.required` list checks no keys.
+
+## Render layer
+
+The render layer asks whether a math- and diagram-aware renderer (GitHub is the reference target: KaTeX for math, Mermaid for diagrams) accepts the document.
+
+### `render.fence-unclosed` — built-in
+
+Flags a fenced code block whose closing fence never appears. A closing fence must use the same marker character as the opening one, be at least as long, and stand on its own line.
+
+````markdown
+```text
+content, but no closing fence ever follows
+````
+
+Reported as: ``doc.md:1: error: render.fence-unclosed: code fence opened with ``` is never closed``.
+
+### `render.math-adjacency` — built-in
+
+Flags an inline math span `$…$` whose opening `$` directly follows a word character. Every math-aware renderer (GitHub, Pandoc, Obsidian) treats that `$` as a math delimiter and swallows the span, so the words stop rendering as prose.
+
+````markdown
+Cost is PESM$Callback 5$ today.
+````
+
+Reported as: `doc.md:1: error: render.math-adjacency: inline math opens inside a word …`. A `$` preceded by whitespace or punctuation (`cost $x$ today`) is intended math and not flagged; a lone `$` renders literally everywhere and is not flagged either. Fixes: escape the dollar (`PESM\$Callback 5\$`), use a code span, or reword.
+
+### `render.math-delimiters` — built-in
+
+Flags delimiter shapes that produce no math token at all, so no renderer ever sees them as math:
+
+- an odd number of `$$` delimiters in the document (the last one is reported as unpaired);
+- a `\)` or `\]` with no matching opener;
+- a `\(` or `\[` that is never closed.
+
+````markdown
+Display math opens here
+
+$$
+x = 1
+
+…more document, and the closing $$ never comes.
+````
+
+Reported as: `doc.md:3: error: render.math-delimiters: unpaired $$ display-math delimiter (odd number in document)`. Code spans are masked before scanning; finished display-math blocks are not counted; a double backslash (`\\(`) is a literal backslash before a bracket and does not count.
+
+### `render.math-katex` — KaTeX
+
+Compiles every formula in the document with real [KaTeX](https://katex.org/) — inline `$…$`, display `$$…$$`, `\(…\)`, `\[…\]`, and ` ```math ` fences — and reports KaTeX's own error for each formula that fails to compile.
+
+````markdown
+Broken fraction: $\frac{1{$ end
+````
+
+Reported as: `doc.md:1: error: render.math-katex: KaTeX compile error: KaTeX parse error …`. Configure with `[render] math_engine = "off"` (the built-in math-shape rules above keep running); the `[severity]` switch applies as usual.
+
+### `render.mermaid-syntax` — Mermaid
+
+Parses every ` ```mermaid ` fence with real [Mermaid](https://mermaid.js.org/) (`mermaid.parse`); a parse failure is reported with Mermaid's error text, mapped back to the document line of the diagram.
+
+````markdown
+```mermaid
+flowchart TD
+  A[Hi --> B
+```
+````
+
+Reported as: `doc.md:2: error: render.mermaid-syntax: mermaid parse error: Parse error on line 2 …`. Configure with `[render] mermaid_engine = "off"`.
+
+## Reference layer
+
+The reference layer asks whether link and image targets point at real things — files on disk, anchors in the target document, or reachable URLs.
+
+### `reference.link-missing` — built-in
+
+Flags a project-relative link or image target that does not resolve on the filesystem, against the directory of the document containing the link. `http(s)` targets belong to `reference.url-unreachable`, `mailto:` to `reference.mailto-invalid`, and other schemes (`ftp:`, `vscode:`, …) are not checked.
+
+````markdown
+See the [details](missing-page.md) and the ![screenshot](img/shot.png).
+````
+
+Reported as: `doc.md:1: error: reference.link-missing: link target does not exist: missing-page.md`.
+
+### `reference.anchor-missing` — built-in
+
+Flags a fragment (`#anchor`) that is not an anchor of its target document — same-file fragments and `file.md#fragment` cross-file links alike. Anchors are GitHub-style heading slugs with GitHub's duplicate handling: the first `## Install` yields `install`, a second yields `install-1`.
+
+````markdown
+## Setup
+
+Jump to [installation](#install).
+````
+
+Reported as: `doc.md:3: warn: reference.anchor-missing: anchor '#install' not found in doc.md`. markdownlint's MD051 covers same-file fragments too, so one defect can surface twice; disable either rule via `[severity]` if the duplication bothers you.
+
+### `reference.slug-collision` — built-in
+
+Flags a heading whose GitHub slug collides with an earlier heading in the same document although the texts differ (`A-B` and `A B` both slug to `a-b`). GitHub disambiguates the later heading to `a-b-1`, so a link to the bare slug lands on the first heading.
+
+````markdown
+## A-B
+
+## A B
+````
+
+Reported as: `doc.md:3: warn: reference.slug-collision: heading slug 'a-b' collides with the heading at line 1 …`. Identical duplicate headings are markdownlint's MD024 instead.
+
+### `reference.path-case-mismatch` — built-in
+
+Flags a link path segment that differs from the real filesystem entry only by letter case (`Docs/` written where the directory is `docs/`). The link resolves on Windows and 404s on case-sensitive systems; the target still resolves locally, so the remaining reference checks run on it.
+
+````markdown
+See the [guide](Docs/guide.md) — the directory is really `docs/`.
+````
+
+Reported as: `doc.md:1: warn: reference.path-case-mismatch: path segment case mismatch: wrote 'Docs', actual 'docs' …`.
+
+### `reference.url-unreachable` — httpx
+
+Checks every `http(s)` link for reachability with the configured methods in order (default HEAD, then GET; a HEAD answered 404/405/501 falls through to GET). Any status below 400 counts as reachable; every method answering >= 400 is an `HTTP nnn` verdict; transport errors are retried once. Verdicts cache for about a day in the md-check cache directory, so repeated runs do not re-fetch.
+
+````markdown
+Docs at https://example.invalid/gone .
+````
+
+Reported as: `doc.md:1: warn: reference.url-unreachable: URL unreachable (HTTP 404): https://example.invalid/gone`. Configure with `[reference] url_check = "off"`, `[reference.url] timeout_ms`, and `[reference.url] methods`.
+
+### `reference.mailto-invalid` — built-in
+
+Flags a `mailto:` link whose address is not `local@domain` — no whitespace, exactly one `@`. This is a format check; whether the mailbox exists is not verified.
+
+````markdown
+Write to [us](mailto:support@example.com) or [broken](mailto:no-at-sign.example.com).
+````
+
+Reported as: `doc.md:1: warn: reference.mailto-invalid: invalid mailto address: mailto:no-at-sign.example.com`.
+
+## Style layer
+
+Style asks whether the writing follows Markdown conventions. The layer is delegated entirely to [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2); md-check adds no style rules of its own.
+
+### `style.MD###` — markdownlint-cli2
+
+Reports markdownlint's full rule set (MD001 through MD059), rule documentation at [markdownlint Rules](https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md). Findings default to `warn` — style is not a delivery defect until the project says so, via `[severity]`.
+
+````markdown
+# Title
+
+# Another top-level heading
+````
+
+Reported as: `doc.md:3: warn: style.MD025: Multiple top-level headings in the same document` (rule description as markdownlint words it).
+
+Rule settings live in `.md-check.toml` under `[style.markdownlint]` — the markdownlint-cli2 configuration, embedded:
+
+```toml
+[style]
+engine = "markdownlint"        # markdownlint | off
+
+[style.markdownlint.config]    # rule settings; rule ids at this level
+MD047 = false                  # disable a rule
+
+[style.markdownlint.config.MD013]  # a rule's options nest under its id
+line_length = 120
+
+[[style.markdownlint.overrides]]
+filter = ["docs/*.md"]         # project-relative globs
+combine = "replace"
+[style.markdownlint.overrides.config]
+MD013 = true
+```
+
+Relative paths (`config.extends = "shared-rules.json"`, `customRules`, `modulePaths`, `markdownItPlugins`) resolve against the .md-check.toml directory. A `.markdownlint-cli2.*` file discovered next to a linted file overrides the embedded settings, exactly as it overrides a project-root config file. Keys steering the engine's output, file discovery, or fixing (`outputFormatters`, `fix`, `globs`, `ignores`, `gitignore`, `noBanner`, `noProgress`, `showFound`) are rejected — those jobs belong to md-check.
+
+## Policy layer
+
+Policy asks whether project rules on content are satisfied. Each policy rule runs only when its configuration asks for it.
+
+### `policy.frontmatter-invalid` — built-in
+
+Flags a frontmatter block (the document's first line is exactly `---`, closed by a later `---` or `...` line) that never closes, whose body is not valid YAML, or whose YAML is not a mapping of keys to values.
+
+````markdown
+---
+title: [unclosed flow
+---
+````
+
+Reported as: `doc.md:1: warn: policy.frontmatter-invalid: frontmatter is not valid YAML: …`.
+
+### `policy.frontmatter-missing-key` — built-in
+
+Flags a valid frontmatter block that lacks a key listed in `[policy.frontmatter] required`. Runs only when that list is non-empty and the document has frontmatter.
+
+```toml
+[policy.frontmatter]
+required = ["title", "date"]   # checked when frontmatter exists
+```
+
+Reported as: `doc.md:1: warn: policy.frontmatter-missing-key: frontmatter is missing required key 'date'`.
+
+### `policy.forbidden-word` — built-in
+
+Flags each configured word found in prose. Matching is case-sensitive and substring-based (`TODO` also matches `TODOS`). Scanned: prose lines. Excluded: fenced and indented code, display-math blocks, HTML blocks, a closed frontmatter block, and inline code spans — the content of inline math `$…$` is ordinary line text and is scanned.
+
+```toml
+[policy]
+forbidden_words = ["TODO", "FIXME"]   # empty list runs no scan
+```
+
+````markdown
+TODO: rewrite this paragraph.
+````
+
+Reported as: `doc.md:1:1: warn: policy.forbidden-word: forbidden word 'TODO'`.
+
+### `policy.image-alt-short` — built-in
+
+Flags an image whose alt text, after stripping, is shorter than `[policy] alt_min_length` characters. `alt_min_length = 0` (the default) disables the rule; markdownlint's MD045 covers only a completely absent alt.
+
+```toml
+[policy]
+alt_min_length = 10
+```
+
+````markdown
+![x](panel.png)
+````
+
+Reported as: `doc.md:1: warn: policy.image-alt-short: image alt text too short (1 < 10): 'x'`.
