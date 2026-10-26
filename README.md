@@ -48,29 +48,30 @@ whose packages cannot be made available).
 
 ## Layers and rules
 
-| Layer | Rule | Source | Why |
+| Layer | Rule | Source | What it checks |
 | --- | --- | --- | --- |
-| Render | `render.fence-unclosed` | built-in | markdownlint has no unclosed-fence rule (verified: MD031/MD040/MD046/MD048 cover spacing, language, style — not closure) |
-| Render | `render.math-adjacency` | built-in | a `$` pair opening inside a word (`PESM$Callback 5$`) is swallowed into math by every math-aware renderer; KaTeX never sees the delimiters, so it cannot know |
-| Render | `render.math-delimiters` | built-in | unpaired `$$`, unbalanced `\(`/`\[` — unclosed delimiters produce no math token, so nothing reaches KaTeX |
-| Render | `render.math-katex` | KaTeX | real compilation of every `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and ```math fence |
-| Render | `render.mermaid-syntax` | Mermaid | real `mermaid.parse` via isomorphic-mermaid (jsdom DOM, no browser) |
-| Reference | `reference.link-missing` | built-in | external tools do not resolve project-relative link/image targets |
-| Reference | `reference.anchor-missing` | built-in | cross-file and same-file fragments against GitHub-style slugs (markdownlint's MD051 covers same-file fragments only — both firing on one defect is expected; disable one via `[severity]` if the duplication bothers you) |
-| Reference | `reference.slug-collision` | built-in | textually different headings that slug-collide (`A-B` vs `A B`) — MD024 cannot see these |
-| Reference | `reference.path-case-mismatch` | built-in | a link that works on Windows but 404s on case-sensitive systems |
-| Reference | `reference.url-unreachable` | httpx | HEAD-then-GET with retries and a one-day result cache |
-| Reference | `reference.mailto-invalid` | built-in | format check only |
-| Style | `style.MD###` | markdownlint-cli2 | the full markdownlint rule set; findings default to `warn` (style is not a delivery defect until the project says so) |
-| Policy | `policy.frontmatter-invalid` / `policy.frontmatter-missing-key` | built-in | frontmatter content is beyond markdownlint |
-| Policy | `policy.forbidden-word` | built-in | scans prose only — code blocks, code spans, math, and frontmatter are excluded |
-| Policy | `policy.image-alt-short` | built-in | alt length policy (MD045 covers presence only) |
+| Render | `render.fence-unclosed` | built-in | a fenced code block whose closing fence never appears |
+| Render | `render.math-adjacency` | built-in | an inline `$…$` span whose opening `$` directly follows a word character — math-aware renderers (GitHub, Pandoc, Obsidian) swallow the span into math |
+| Render | `render.math-delimiters` | built-in | an unpaired `$$`, and `\(`/`\[` delimiters that never close or close without an opener |
+| Render | `render.math-katex` | KaTeX | every `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and ```math fence compiled by real KaTeX |
+| Render | `render.mermaid-syntax` | Mermaid | every ```mermaid fence parsed by real Mermaid (`mermaid.parse`, headless) |
+| Reference | `reference.link-missing` | built-in | a project-relative link or image target that does not resolve on disk |
+| Reference | `reference.anchor-missing` | built-in | a fragment that is not a GitHub-style anchor of its target document, same-file or cross-file |
+| Reference | `reference.slug-collision` | built-in | textually different headings in one document whose GitHub slugs collide (`A-B` vs `A B`) |
+| Reference | `reference.path-case-mismatch` | built-in | a link path segment differing from the real filesystem entry only by letter case |
+| Reference | `reference.url-unreachable` | httpx | http(s) links that answer >= 400 (or fail transport) under HEAD-then-GET with one retry |
+| Reference | `reference.mailto-invalid` | built-in | a `mailto:` address that is not `local@domain` |
+| Style | `style.MD###` | markdownlint-cli2 | markdownlint's full rule set (MD001–MD059); findings default to `warn` |
+| Policy | `policy.frontmatter-invalid` / `policy.frontmatter-missing-key` | built-in | a leading `---` block that is unclosed, invalid YAML, or missing a required key |
+| Policy | `policy.forbidden-word` | built-in | configured words in prose — code blocks, code spans, display math, and frontmatter are excluded; inline math is scanned as text |
+| Policy | `policy.image-alt-short` | built-in | image alt text shorter than `alt_min_length` (markdownlint's MD045 covers only an absent alt) |
 
-Required headings are intentionally not a policy rule: markdownlint's MD043
-already covers them — configure them in the project's markdownlint config.
-Style findings run at markdownlint's own defaults (for example MD013 line
-length 80); tune them in the project's `.markdownlint-cli2.*` config, which
-md-check passes through.
+Every rule carries an example, its default severity, and its
+configuration switches in **[docs/checks.md](docs/checks.md)** — including
+the markdownlint MD051 / `reference.anchor-missing` overlap on same-file
+fragments. Required headings are markdownlint's MD043; style runs at
+markdownlint's own defaults (for example MD013 line length 80) until
+tuned under `[style.markdownlint.config]`.
 
 ## Configuration
 
@@ -84,10 +85,12 @@ mermaid_engine = "mermaid"   # mermaid | off
 
 [style]
 engine = "markdownlint"      # markdownlint | off
-[style.markdownlint.config]  # markdownlint-cli2 rule settings, embedded here
-MD013 = false                # ([style.markdownlint.config] extends = "…"
-                             # references a rules file; per-file
-                             # .markdownlint-cli2.* files still override both)
+[style.markdownlint.config]  # markdownlint-cli2 settings, embedded here —
+MD047 = false                # rule ids at this level, options nested:
+[style.markdownlint.config.MD013]
+line_length = 120            # path-bearing keys (config.extends,
+                             # customRules, modulePaths, markdownItPlugins)
+                             # resolve against this file's directory
 
 [reference]
 url_check = "builtin"        # builtin | off
@@ -113,6 +116,17 @@ required = ["title"]         # checked when frontmatter exists
 "reference.anchor-missing" = "error"
 "style.MD013" = "off"
 ```
+
+The markdownlint-cli2 linting-semantics keys (`config`, `overrides`,
+`customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`,
+`noInlineConfig`) are the embedded surface; a `.markdownlint-cli2.*` file
+discovered next to a linted file overrides the embedded settings. Keys
+steering the engine's output, file discovery, or fixing
+(`outputFormatters`, `fix`, `globs`, `ignores`, `gitignore`, `noBanner`,
+`noProgress`, `showFound`) are rejected — those jobs belong to md-check.
+
+Per-rule reference with examples and every disabling switch:
+**[docs/checks.md](docs/checks.md)**.
 
 The cache location defaults to the platform user cache
 (`%LOCALAPPDATA%\md-check` on Windows, `~/.cache/md-check` elsewhere) and

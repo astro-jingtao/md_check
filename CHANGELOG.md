@@ -14,6 +14,9 @@
   `showFound`), and unknown keys are a configuration error.
 - The previous `[style.markdownlint] config = "file"` spelling is now
   `[style.markdownlint.config] extends = "file"`.
+- docs/checks.md: per-check reference — what every rule flags, a
+  triggering example with the reported finding, default severity, and the
+  rule's configuration switches.
 
 ## 0.1.0 (2026-10-24)
 
