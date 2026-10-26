@@ -7,7 +7,9 @@ here; providers and runtime receive explicit values.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 from pathlib import Path
+import re
 import tomllib
 
 from md_check.finding import OVERRIDE_VALUES
@@ -21,6 +23,40 @@ MATH_ENGINES = frozenset({"katex", "off"})
 MERMAID_ENGINES = frozenset({"mermaid", "off"})
 STYLE_ENGINES = frozenset({"markdownlint", "off"})
 URL_BACKENDS = frozenset({"builtin", "off"})
+
+#: markdownlint-cli2 configuration keys md-check passes through to the
+#: engine: everything markdownlint-cli2 reads for linting semantics. Keys
+#: that only steer the engine's console output, file discovery, or fixing
+#: are reserved (below). Kept in sync with the pinned markdownlint-cli2
+#: version in runtime/npmpkg.py, whose schema defines the full key set.
+MARKDOWNLINT_ALLOWED_KEYS = frozenset(
+    {
+        "config",
+        "customRules",
+        "frontMatter",
+        "markdownItPlugins",
+        "modulePaths",
+        "noInlineConfig",
+        "overrides",
+    }
+)
+
+#: Reserved markdownlint-cli2 keys and the reason md-check rejects them:
+#: md-check wires the engine's JSON output formatter (the engine's console
+#: output is captured, never shown), owns which files get linted
+#: (``[files]``), and never rewrites the documents it checks.
+_MARKDOWNLINT_RESERVED_REASONS = {
+    "outputFormatters": "md-check wires its own JSON output formatter",
+    "noBanner": "the engine's console output is captured, not shown",
+    "noProgress": "the engine's console output is captured, not shown",
+    "showFound": "the engine's console output is captured, not shown",
+    "fix": "md-check never rewrites documents",
+    "globs": "file selection belongs to md-check's [files] section",
+    "ignores": "file selection belongs to md-check's [files] section",
+    "gitignore": "file selection belongs to md-check's [files] section",
+}
+
+_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 
 class ConfigError(Exception):
@@ -39,15 +75,21 @@ class RenderConfig:
 class MarkdownlintConfig:
     """Style backend specifics.
 
-    ``config`` points at a project markdownlint rule-settings file (the
-    bare ``.markdownlint.json`` format: rule ids at the top level). It is
-    resolved against the .md-check.toml it came from and fed to
-    markdownlint-cli2 as ``config.extends``. Full ``.markdownlint-cli2.*``
-    option files need no md-check setting — markdownlint-cli2 discovers
-    them next to each linted file on its own.
+    ``settings`` carries a project's markdownlint-cli2 configuration written
+    verbatim as TOML under ``[style.markdownlint]`` — the linting-semantics
+    keys of a ``.markdownlint-cli2.jsonc`` file (``config``, ``overrides``,
+    ``customRules``, ``frontMatter``, ``markdownItPlugins``, ``modulePaths``,
+    ``noInlineConfig``). md-check feeds it to markdownlint-cli2 as the base
+    configuration; ``.markdownlint-cli2.*`` files discovered next to linted
+    files still override it. Keys steering output, file discovery, or fixing
+    are reserved and rejected at load time, values must be
+    JSON-representable, and relative paths and globs (``config.extends``,
+    ``overrides`` filters, ``customRules``, ``modulePaths``,
+    ``markdownItPlugins`` module references) resolve against the directory
+    of the .md-check.toml they came from.
     """
 
-    config: Path | None = None
+    settings: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -108,8 +150,15 @@ class PolicyConfig:
 
 @dataclass
 class Config:
-    """Fully-resolved configuration."""
+    """Fully-resolved configuration.
 
+    ``source`` is the config file these settings came from (None when
+    md-check fell back to built-in defaults). It anchors the paths and globs
+    a config file carries, and the style engine's subprocess working
+    directory.
+    """
+
+    source: Path | None = None
     render: RenderConfig = field(default_factory=RenderConfig)
     style: StyleConfig = field(default_factory=StyleConfig)
     reference: ReferenceConfig = field(default_factory=ReferenceConfig)
@@ -169,6 +218,7 @@ def _build(path: Path, raw: dict) -> Config:
         msg = f"{path}: unknown config sections {sorted(unknown)}"
         raise ConfigError(msg)
     config = Config()
+    config.source = path
     _build_render(path, raw, config)
     _build_style(path, raw, config)
     _build_reference(path, raw, config)
@@ -195,12 +245,168 @@ def _build_style(path: Path, raw: dict, config: Config) -> None:
     style = _table(path, raw, "style")
     config.style.engine = _engine(path, style, "engine", STYLE_ENGINES, config.style.engine)
     markdownlint = _table(path, style, "markdownlint")
-    if "config" in markdownlint:
-        value = _expect_str(path, markdownlint, "config", "style.markdownlint")
-        resolved = Path(value)
-        if not resolved.is_absolute():
-            resolved = path.parent / resolved
-        config.style.markdownlint.config = resolved
+    config.style.markdownlint.settings = _markdownlint_settings(path, markdownlint)
+
+
+def _markdownlint_settings(path: Path, table: dict) -> dict:
+    """Validate the embedded markdownlint-cli2 config and resolve its paths.
+
+    The table is a markdownlint-cli2 configuration in TOML form. Validation
+    enforces the allowed key set (markdownlint-cli2 ignores unknown keys
+    silently, so md-check is the typo net), rejects reserved keys, and
+    checks JSON representability; then every path- or glob-bearing entry is
+    made absolute against the config file's directory — the generated base
+    config md-check hands to markdownlint-cli2 lives in a scratch directory,
+    where relative paths would silently miss.
+    """
+    for key in table:
+        reason = _MARKDOWNLINT_RESERVED_REASONS.get(key)
+        if reason is not None:
+            msg = f"{path}: style.markdownlint.{key} is reserved by md-check: {reason}"
+            raise ConfigError(msg)
+    unknown = set(table) - MARKDOWNLINT_ALLOWED_KEYS
+    if unknown:
+        keys = ", ".join(sorted(unknown))
+        msg = (
+            f"{path}: style.markdownlint: {keys}: not markdownlint-cli2 "
+            f"configuration keys (allowed: {', '.join(sorted(MARKDOWNLINT_ALLOWED_KEYS))})"
+        )
+        raise ConfigError(msg)
+    if "config" in table and not isinstance(table["config"], dict):
+        # A string here is the old spelling of a rules-file reference.
+        msg = (
+            f"{path}: style.markdownlint.config must be a table of rule settings; "
+            "to reference a rules file, write [style.markdownlint.config] with "
+            f'extends = "{table["config"]}"'
+        )
+        raise ConfigError(msg)
+    settings = dict(table)
+    _validate_jsonish(path, settings, "style.markdownlint")
+    _validate_overrides(path, settings.get("overrides"))
+    _resolve_markdownlint_paths(settings, path.parent.resolve())
+    return settings
+
+
+def _validate_overrides(path: Path, overrides: object) -> None:
+    """Check the overrides shape markdownlint-cli2 requires.
+
+    Each entry needs ``filter`` (a list of globs), ``config`` (a table), and
+    ``combine`` (``merge`` or ``replace``); anything else reaches the engine
+    and dies inside it as an opaque TypeError, so md-check rejects it here.
+    """
+    if overrides is None:
+        return
+    where = "style.markdownlint.overrides"
+    if not isinstance(overrides, list):
+        msg = f"{path}: {where} must be an array of override tables ([[...]] in TOML)"
+        raise ConfigError(msg)
+    for index, entry in enumerate(overrides):
+        if not isinstance(entry, dict):
+            msg = f"{path}: {where}[{index}] must be a table"
+            raise ConfigError(msg)
+        if not isinstance(entry.get("filter"), list) or not isinstance(entry.get("config"), dict):
+            msg = (
+                f"{path}: {where}[{index}] needs a 'filter' list of globs and a "
+                "'config' table of rule settings"
+            )
+            raise ConfigError(msg)
+        if entry.get("combine") not in ("merge", "replace"):
+            msg = f'{path}: {where}[{index}].combine must be "merge" or "replace"'
+            raise ConfigError(msg)
+
+
+def _validate_jsonish(path: Path, value: object, where: str) -> None:
+    """Reject TOML values a markdownlint-cli2 JSON config cannot carry.
+
+    TOML dates and times have no JSON spelling and non-finite floats would
+    serialize into invalid JSON; both stop the run at config load.
+    """
+    if isinstance(value, bool | str):
+        return
+    if isinstance(value, int):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            msg = f"{path}: {where}: non-finite float is not representable in JSON"
+            raise ConfigError(msg)
+        return
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            _validate_jsonish(path, item, f"{where}[{index}]")
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _validate_jsonish(path, item, f"{where}.{key}")
+        return
+    msg = f"{path}: {where}: {type(value).__name__} value is not representable in JSON"
+    raise ConfigError(msg)
+
+
+def _resolve_markdownlint_paths(settings: dict, base: Path) -> None:
+    """Absolutize the documented path-bearing markdownlint keys.
+
+    Keys whose values markdownlint-cli2 resolves relative to the config file
+    it reads them from (``customRules``, ``modulePaths``,
+    ``markdownItPlugins`` module references, ``config.extends``) are
+    rewritten against ``base``, because the config md-check generates lives
+    in a scratch directory. ``overrides`` filters stay verbatim: the engine
+    matches them against paths relative to its working directory, which
+    md-check sets to the config file's directory, so project-relative globs
+    work as written. Everything else passes through untouched.
+    """
+    if isinstance(settings.get("customRules"), list):
+        settings["customRules"] = [
+            _resolve_module_ref(ref, base) if isinstance(ref, str) else ref
+            for ref in settings["customRules"]
+        ]
+    if isinstance(settings.get("modulePaths"), list):
+        settings["modulePaths"] = [
+            _resolve_file_ref(ref, base) if isinstance(ref, str) else ref
+            for ref in settings["modulePaths"]
+        ]
+    if isinstance(settings.get("markdownItPlugins"), list):
+        settings["markdownItPlugins"] = [
+            (
+                [_resolve_module_ref(entry[0], base), *entry[1:]]
+                if isinstance(entry, list) and entry and isinstance(entry[0], str)
+                else entry
+            )
+            for entry in settings["markdownItPlugins"]
+        ]
+    config = settings.get("config")
+    if isinstance(config, dict):
+        extends = config.get("extends")
+        if isinstance(extends, str):
+            config["extends"] = _resolve_file_ref(extends, base)
+        elif isinstance(extends, list):
+            config["extends"] = [
+                _resolve_file_ref(ref, base) if isinstance(ref, str) else ref for ref in extends
+            ]
+
+
+def _resolve_file_ref(ref: str, base: Path) -> str:
+    """Resolve a file reference against the config directory."""
+    return ref if _is_absolute_ref(ref) else (base / ref).as_posix()
+
+
+def _resolve_module_ref(ref: str, base: Path) -> str:
+    """Resolve a module reference; npm package names stay as written.
+
+    Scoped packages (``@scope/name``) and bare package names contain no path
+    separators and go to markdownlint-cli2 untouched; references starting
+    with ``./``/``../`` or containing a separator are paths and absolutize
+    against the config directory.
+    """
+    if _is_absolute_ref(ref) or ref.startswith("@"):
+        return ref
+    if ref.startswith(("./", "../")) or "/" in ref or "\\" in ref:
+        return _resolve_file_ref(ref, base)
+    return ref
+
+
+def _is_absolute_ref(ref: str) -> bool:
+    """True for POSIX-absolute, Windows-drive, or UNC references."""
+    return ref.startswith(("/", "\\")) or _WINDOWS_DRIVE_RE.match(ref) is not None
 
 
 def _build_reference(path: Path, raw: dict, config: Config) -> None:

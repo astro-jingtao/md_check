@@ -65,13 +65,43 @@ class TestStyleEngine:
         _, out = run("# Title\n\ntext\n")
         assert "style." not in out
 
+    def test_embedded_config_disables_rule(self, monkeypatch, runtime_cache, tmp_path, capsys):
+        config = tmp_path / "embedded.toml"
+        config.write_text("[style.markdownlint.config]\nMD040 = false\n", encoding="utf-8")
+        doc = tmp_path / "doc.md"
+        doc.write_text("```\nnaked\n```\n", encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["--no-color", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 0
+        assert "MD040" not in out
+
+    def test_embedded_override_applies_by_relative_filter(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        config = tmp_path / "override.toml"
+        config.write_text(
+            "[[style.markdownlint.overrides]]\n"
+            'filter = ["doc.md"]\n'
+            'combine = "replace"\n'
+            "[style.markdownlint.overrides.config]\nMD040 = false\n",
+            encoding="utf-8",
+        )
+        doc = tmp_path / "doc.md"
+        doc.write_text("```\nnaked\n```\n", encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["--no-color", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 0
+        assert "MD040" not in out
+
     def test_user_config_passthrough_disables_rule(
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
         rules = tmp_path / "rules.json"
         rules.write_text('{"MD040": false}\n', encoding="utf-8")
         config = tmp_path / "passthrough.toml"
-        config.write_text('[style.markdownlint]\nconfig = "rules.json"\n', encoding="utf-8")
+        config.write_text('[style.markdownlint.config]\nextends = "rules.json"\n', encoding="utf-8")
         doc = tmp_path / "doc.md"
         doc.write_text("```\nnaked\n```\n", encoding="utf-8")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))

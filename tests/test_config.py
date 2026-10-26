@@ -24,6 +24,7 @@ class TestDefaults:
         assert config.runtime.auto_download is True
         assert config.policy.forbidden_words == []
         assert config.severity == {}
+        assert config.source == tmp_path / ".md-check.toml"
 
     def test_missing_explicit_file_raises(self, tmp_path):
         with pytest.raises(ConfigError, match="cannot read"):
@@ -41,8 +42,8 @@ mermaid_engine = "off"
 
 [style]
 engine = "off"
-[style.markdownlint]
-config = "lint.jsonc"
+[style.markdownlint.config]
+extends = "lint.jsonc"
 
 [reference]
 url_check = "off"
@@ -67,7 +68,7 @@ required = ["title"]
 """,
         )
         assert config.render.math_engine == "off"
-        assert config.style.markdownlint.config is not None
+        assert config.style.markdownlint.settings["config"]["extends"].endswith("lint.jsonc")
         assert config.reference.url.methods == ["get"]
         assert config.runtime.npm_registry == "https://registry.npmmirror.com"
         assert config.policy.alt_min_length == 4
@@ -106,12 +107,106 @@ class TestInvalidValues:
             load(tmp_path, "not [valid toml")
 
 
-class TestMarkdownlintConfigPath:
-    def test_relative_path_resolves_against_config_dir(self, tmp_path):
-        config = load(tmp_path, '[style.markdownlint]\nconfig = "lint.jsonc"\n')
-        assert config.style.markdownlint.config == (tmp_path / "lint.jsonc").resolve()
+class TestMarkdownlintEmbed:
+    def test_rule_settings_round_trip(self, tmp_path):
+        config = load(
+            tmp_path,
+            "[style.markdownlint.config]\nMD013 = false\n"
+            '[style.markdownlint.config.MD025]\nfront_matter_title = ""\n',
+        )
+        assert config.style.markdownlint.settings == {
+            "config": {"MD013": False, "MD025": {"front_matter_title": ""}}
+        }
 
-    def test_absolute_path_kept(self, tmp_path):
-        absolute = tmp_path / "elsewhere" / "lint.json"
-        config = load(tmp_path, f'[style.markdownlint]\nconfig = "{absolute.as_posix()}"\n')
-        assert config.style.markdownlint.config == absolute
+    def test_empty_table_gives_empty_settings(self, tmp_path):
+        config = load(tmp_path, "[style.markdownlint]\n")
+        assert config.style.markdownlint.settings == {}
+
+    def test_config_extends_relative_resolves_against_config_dir(self, tmp_path):
+        config = load(tmp_path, '[style.markdownlint.config]\nextends = "lint.jsonc"\n')
+        expected = (tmp_path / "lint.jsonc").resolve().as_posix()
+        assert config.style.markdownlint.settings["config"]["extends"] == expected
+
+    def test_config_extends_absolute_and_list_forms(self, tmp_path):
+        absolute = (tmp_path / "elsewhere" / "lint.json").resolve().as_posix()
+        config = load(
+            tmp_path,
+            f'[style.markdownlint.config]\nextends = ["{absolute}", "shared.json"]\n',
+        )
+        extends = config.style.markdownlint.settings["config"]["extends"]
+        assert extends == [absolute, (tmp_path / "shared.json").resolve().as_posix()]
+
+    def test_overrides_filters_stay_verbatim(self, tmp_path):
+        config = load(
+            tmp_path,
+            "[[style.markdownlint.overrides]]\n"
+            'filter = ["docs/**", "!docs/keep.md"]\n'
+            'combine = "replace"\n'
+            "[style.markdownlint.overrides.config]\nMD040 = false\n",
+        )
+        assert config.style.markdownlint.settings["overrides"][0]["filter"] == [
+            "docs/**",
+            "!docs/keep.md",
+        ]
+
+    def test_overrides_object_shape_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="overrides"):
+            load(
+                tmp_path,
+                '[style.markdownlint]\noverrides = { filter = ["x"], combine = "merge", '
+                "config = {} }\n",
+            )
+
+    def test_custom_rules_split_packages_from_paths(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[style.markdownlint]\ncustomRules = ["markdownlint-rule-titlecase", '
+            '"@scope/pack", "./local-rule.mjs", "rules/other.mjs"]\n',
+        )
+        base = tmp_path.resolve().as_posix()
+        assert config.style.markdownlint.settings["customRules"] == [
+            "markdownlint-rule-titlecase",
+            "@scope/pack",
+            f"{base}/local-rule.mjs",
+            f"{base}/rules/other.mjs",
+        ]
+
+    def test_module_paths_and_plugins_resolve(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[style.markdownlint]\nmodulePaths = ["node_modules"]\n'
+            'markdownItPlugins = [["./my-plugin.mjs", {}], ["markdown-it-footnote"]]\n',
+        )
+        base = tmp_path.resolve().as_posix()
+        settings = config.style.markdownlint.settings
+        assert settings["modulePaths"] == [f"{base}/node_modules"]
+        assert settings["markdownItPlugins"] == [
+            [f"{base}/my-plugin.mjs", {}],
+            ["markdown-it-footnote"],
+        ]
+
+    def test_reserved_keys_rejected(self, tmp_path):
+        for key in (
+            "outputFormatters",
+            "fix",
+            "globs",
+            "ignores",
+            "gitignore",
+            "noBanner",
+            "noProgress",
+            "showFound",
+        ):
+            with pytest.raises(ConfigError, match="reserved"):
+                load(tmp_path, f"[style.markdownlint]\n{key} = true\n")
+
+    def test_unknown_key_rejected_as_typo_net(self, tmp_path):
+        with pytest.raises(ConfigError, match="configuration keys"):
+            load(tmp_path, '[style.markdownlint]\nignore = ["x"]\n')
+
+    def test_config_key_as_string_rejected_with_migration_hint(self, tmp_path):
+        with pytest.raises(ConfigError, match="extends"):
+            load(tmp_path, '[style.markdownlint]\nconfig = "lint.jsonc"\n')
+
+    def test_toml_date_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="not representable in JSON"):
+            load(tmp_path, "[style.markdownlint.config]\nMD025 = 1979-05-27\n")

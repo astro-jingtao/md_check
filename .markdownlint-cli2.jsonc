@@ -1,8 +1,0 @@
-// md-check's own markdownlint config.
-// MD013 (line length 80) conflicts with this project's single-line-paragraph
-// writing style; everything else runs at markdownlint defaults.
-{
-  "config": {
-    "MD013": false
-  }
-}

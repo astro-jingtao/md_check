@@ -2,12 +2,12 @@
 
 markdownlint-cli2 is invoked as a CLI (its bin script, run through the
 bundled node) once per batch of files, with a generated base config that
+carries the project's embedded ``[style.markdownlint]`` settings and
 attaches the official JSON output formatter. Project-level
 ``.markdownlint-cli2.*`` configs are still discovered by markdownlint-cli2
-itself relative to each file; ``[style.markdownlint] config`` additionally
-feeds a project config in as the base via ``extends``. Style findings map
-to severity ``warn`` by default — style is not a delivery defect until the
-project says so via ``[severity]``.
+itself relative to each file and override the embedded base. Style findings
+map to severity ``warn`` by default — style is not a delivery defect until
+the project says so via ``[severity]``.
 """
 
 from __future__ import annotations
@@ -61,18 +61,21 @@ def _run_batch(
     """Run one markdownlint-cli2 invocation over a batch of documents.
 
     The generated base config must carry the ``.markdownlint-cli2.jsonc``
-    suffix (markdownlint-cli2 parses by file name) and reference the user's
-    config as a *string* ``config.extends`` — the array form and the
-    options-level ``extends`` are not processed through ``--config``.
+    suffix (markdownlint-cli2 parses by file name); it embeds the project's
+    ``[style.markdownlint]`` settings verbatim below md-check's output
+    formatter, which stays the last key so it can never be overridden from
+    the TOML side (the loader already rejects the reserved key). The process
+    runs with the config file's directory as working directory, so the
+    engine names files project-relative — the form ``overrides`` filters
+    match against, exactly as in a project-run markdownlint-cli2.
     """
+    run_cwd = (
+        context.config.source.parent if context.config.source is not None else Path.cwd()
+    ).resolve()
     with scratch_dir() as scratch:
         results_path = scratch / "markdownlint-results.json"
-        markdownlint_config: dict = {}
-        user_config = context.config.style.markdownlint.config
-        if user_config is not None:
-            markdownlint_config["extends"] = str(user_config)
         base_config = {
-            "config": markdownlint_config,
+            **context.config.style.markdownlint.settings,
             "outputFormatters": [["markdownlint-cli2-formatter-json", {"name": str(results_path)}]],
         }
         config_path = scratch / "md-check-base.markdownlint-cli2.jsonc"
@@ -92,6 +95,7 @@ def _run_batch(
                 encoding="utf-8",
                 errors="replace",
                 timeout=TIMEOUT_S,
+                cwd=run_cwd,
             )
         except subprocess.TimeoutExpired as err:
             msg = f"markdownlint-cli2 timed out after {TIMEOUT_S}s"
@@ -105,14 +109,14 @@ def _run_batch(
                 f"markdownlint-cli2 produced no JSON results (exit {proc.returncode})"
             )
         raw = json.loads(results_path.read_text(encoding="utf-8"))
-    return _map_findings(raw, by_path)
+    return _map_findings(raw, by_path, run_cwd)
 
 
-def _map_findings(raw: list[dict], by_path: dict[Path, Document]) -> list[Finding]:
+def _map_findings(raw: list[dict], by_path: dict[Path, Document], run_cwd: Path) -> list[Finding]:
     """Map formatter-JSON findings onto documents; unmatched ones carry the raw name."""
     findings: list[Finding] = []
     for entry in raw:
-        doc = by_path.get(_resolve_reported(str(entry["fileName"])))
+        doc = by_path.get(_resolve_reported(str(entry["fileName"]), run_cwd))
         file_name = str(doc.path) if doc else str(entry["fileName"])
         rule_names = entry.get("ruleNames") or ["markdownlint"]
         message = entry.get("ruleDescription") or rule_names[0]
@@ -134,15 +138,15 @@ def _map_findings(raw: list[dict], by_path: dict[Path, Document]) -> list[Findin
     return findings
 
 
-def _resolve_reported(reported: str) -> Path:
+def _resolve_reported(reported: str, run_cwd: Path) -> Path:
     """Resolve a formatter-reported file name to an absolute path.
 
-    markdownlint-cli2 reports paths relative to the process working
-    directory; across drives on Windows this looks like
-    ``../../C:/abs/path.md`` — pathlib does not treat a mid-path drive
-    component as absolute, so the absolute tail is extracted explicitly.
+    markdownlint-cli2 reports paths relative to the working directory it ran
+    with; across drives on Windows this looks like ``../../C:/abs/path.md``
+    — pathlib does not treat a mid-path drive component as absolute, so the
+    absolute tail is extracted explicitly.
     """
     match = re.search(r"([A-Za-z]:[/\\].*)$", reported)
     if match:
         return Path(match.group(1)).resolve()
-    return (Path.cwd() / reported).resolve()
+    return (run_cwd / reported).resolve()

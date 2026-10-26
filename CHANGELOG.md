@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- `[style.markdownlint]` embeds the project's markdownlint-cli2
+  configuration directly in `.md-check.toml` — one config file for the
+  whole tool: rule settings under `[style.markdownlint.config]` (with
+  `extends` referencing a rules file), plus `overrides`, `customRules`,
+  `frontMatter`, `markdownItPlugins`, `modulePaths`, `noInlineConfig`.
+  Relative paths resolve against the .md-check.toml directory. Keys
+  steering engine output, file discovery, or fixing are rejected with a
+  pointer to the md-check section that owns the job (`outputFormatters`,
+  `fix`, `globs`, `ignores`, `gitignore`, `noBanner`, `noProgress`,
+  `showFound`), and unknown keys are a configuration error.
+- The previous `[style.markdownlint] config = "file"` spelling is now
+  `[style.markdownlint.config] extends = "file"`.
+
 ## 0.1.0 (2026-10-24)
 
 Initial development release.

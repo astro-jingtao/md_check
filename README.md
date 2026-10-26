@@ -84,11 +84,10 @@ mermaid_engine = "mermaid"   # mermaid | off
 
 [style]
 engine = "markdownlint"      # markdownlint | off
-[style.markdownlint]
-config = "lint-rules.json"   # bare .markdownlint.json-format rule settings,
-                             # fed in via config.extends; .markdownlint-cli2.*
-                             # option files are discovered automatically per
-                             # file and need no setting here
+[style.markdownlint.config]  # markdownlint-cli2 rule settings, embedded here
+MD013 = false                # ([style.markdownlint.config] extends = "…"
+                             # references a rules file; per-file
+                             # .markdownlint-cli2.* files still override both)
 
 [reference]
 url_check = "builtin"        # builtin | off
