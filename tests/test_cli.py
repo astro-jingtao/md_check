@@ -105,6 +105,20 @@ class TestSeverityOverride:
         assert code == 1
         assert "anchor-missing" in capsys.readouterr().out
 
+    def test_rule_off_disables_builtin_check(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n\n```\nunclosed\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            ENGINES_OFF + '\n[severity]\n"render.fence-unclosed" = "off"\n',
+            encoding="utf-8",
+        )
+        code = main(["--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 0
+        assert "fence-unclosed" not in out
+        assert "0 errors" in out
+
 
 class TestNoDegradationContract:
     def test_style_engine_missing_without_download_exits_two(self, tmp_path, capsys, monkeypatch):
