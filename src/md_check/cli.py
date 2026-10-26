@@ -1,0 +1,249 @@
+"""Command-line entry: argument parsing, configuration assembly, orchestration.
+
+This is the only layer that reads environment variables and config files;
+everything below receives explicit values. Exit codes: 0 no errors
+(warnings allowed), 1 error findings, 2 usage/config/environment failure.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable
+import os
+from pathlib import Path
+import sys
+
+from md_check import __version__
+from md_check.config import Config, ConfigError, discover_and_load
+from md_check.document import Document, discover
+from md_check.finding import Finding, Severity, apply_overrides
+from md_check.providers import (
+    base,
+    math_katex,
+    mermaid_parse,
+    policy,
+    reference,
+    render,
+    style_markdownlint,
+    url_check,
+)
+from md_check.report import emit, render_json, render_text
+from md_check.runtime import (
+    RuntimeUnavailableError,
+    ToolFailureError,
+    cache_dir,
+    clean,
+    ensure,
+    ensure_all,
+    is_ready,
+    load_metadata,
+    update,
+)
+
+LAYERS = ("render", "reference", "style", "policy")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Assemble the md-check check-flow argument parser (no subparsers).
+
+    The runtime subcommand is dispatched before argparse: a ``nargs="*"``
+    positional plus an argparse subparser makes the first path look like a
+    subcommand choice, so `md-check runtime status` never shares this parser.
+    """
+    parser = argparse.ArgumentParser(
+        prog="md-check",
+        description="Markdown QA: render, reference, style, policy.",
+    )
+    parser.add_argument("--version", action="version", version=f"md-check {__version__}")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
+        help="files or directories to check (default: current directory)",
+    )
+    parser.add_argument(
+        "--layers",
+        metavar="LIST",
+        help=f"comma-separated layer subset: {','.join(LAYERS)}",
+    )
+    for layer in LAYERS:
+        parser.add_argument(
+            f"--no-{layer}",
+            action="store_true",
+            help=f"skip the {layer} layer",
+        )
+    parser.add_argument("--json", action="store_true", help="JSON report on stdout")
+    parser.add_argument("--config", type=Path, help="path to .md-check.toml")
+    parser.add_argument("--no-color", action="store_true", help="disable ANSI colors")
+    parser.add_argument(
+        "--no-runtime-download",
+        action="store_true",
+        help="never install npm packages; fail if missing (offline/CI)",
+    )
+    return parser
+
+
+def _build_runtime_parser() -> argparse.ArgumentParser:
+    """Assemble the `md-check runtime` parser."""
+    parser = argparse.ArgumentParser(
+        prog="md-check runtime", description="Manage the npm tool cache."
+    )
+    parser.add_argument("action", choices=["status", "ensure", "clean", "update"])
+    parser.add_argument("--config", type=Path, help="path to .md-check.toml")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run md-check; returns the process exit code."""
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    notify = _notify
+    try:
+        if args_list and args_list[0] == "runtime":
+            args = _build_runtime_parser().parse_args(args_list[1:])
+            return _runtime_command(args, notify)
+        args = build_parser().parse_args(args_list)
+        return _check_command(args, notify)
+    except ConfigError as err:
+        print(f"md-check: config error: {err}", file=sys.stderr)
+        return 2
+    except FileNotFoundError as err:
+        print(f"md-check: {err}", file=sys.stderr)
+        return 2
+    except RuntimeUnavailableError as err:
+        print(f"md-check: environment error: {err}", file=sys.stderr)
+        return 2
+    except ToolFailureError as err:
+        print(f"md-check: tool failure: {err}", file=sys.stderr)
+        return 2
+
+
+def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> int:
+    """The default check flow: config, runtime, providers, report."""
+    config = discover_and_load(args.config)
+    if args.no_runtime_download:
+        config.runtime.auto_download = False
+    layers = _enabled_layers(args)
+    root = cache_dir(os.environ.get("MD_CHECK_CACHE"))
+
+    runtimes = _ensure_runtimes(config, layers, root, notify)
+
+    paths = args.paths or [Path(".")]
+    documents = [Document(path) for path in discover(paths, config.files.exclude)]
+
+    context = base.CheckContext(
+        config=config,
+        documents=documents,
+        notify=notify,
+        cache_root=root,
+        runtimes=runtimes,
+    )
+    findings: list[Finding] = []
+    for provider in _providers(config, layers, runtimes):
+        findings.extend(provider.check_documents(documents, context))
+
+    findings = apply_overrides(findings, config.severity)
+    color = not args.no_color and sys.stdout.isatty()
+    if args.json:
+        emit(render_json(findings))
+    else:
+        emit(render_text(findings, color))
+    if any(f.severity == Severity.ERROR for f in findings):
+        return 1
+    return 0
+
+
+def _enabled_layers(args: argparse.Namespace) -> set[str]:
+    """Resolve the enabled layer set from --layers and --no-<layer>."""
+    if args.layers:
+        wanted = {name.strip() for name in args.layers.split(",")}
+        unknown = wanted - set(LAYERS)
+        if unknown:
+            msg = f"unknown layers {sorted(unknown)}; available: {', '.join(LAYERS)}"
+            raise ConfigError(msg)
+        return wanted
+    enabled = set(LAYERS)
+    for layer in LAYERS:
+        if getattr(args, f"no_{layer}"):
+            enabled.discard(layer)
+    return enabled
+
+
+def _ensure_runtimes(
+    config: Config, layers: set[str], root: Path, notify: Callable[[str], None]
+) -> dict[str, Path]:
+    """Ensure the npm packages every enabled engine needs, before any work.
+
+    An engine that cannot be made available stops the run here — exit 2 via
+    RuntimeUnavailableError — rather than degrading to a built-in check.
+    """
+    wanted: list[str] = []
+    if "style" in layers and config.style.engine == "markdownlint":
+        wanted.append("markdownlint")
+    if "render" in layers:
+        if config.render.math_engine == "katex":
+            wanted.append("katex")
+        if config.render.mermaid_engine == "mermaid":
+            wanted.append("mermaid")
+    runtimes: dict[str, Path] = {}
+    for tool_id in wanted:
+        runtimes[tool_id] = ensure(tool_id, root, config.runtime, notify)
+    return runtimes
+
+
+def _providers(config: Config, layers: set[str], runtimes: dict[str, Path]) -> list[base.Provider]:
+    """Assemble the provider list for the enabled layers and engines."""
+    ordered: list[base.Provider] = []
+    if "render" in layers:
+        ordered.append(render)
+        if config.render.math_engine == "katex":
+            ordered.append(math_katex)
+        if config.render.mermaid_engine == "mermaid":
+            ordered.append(mermaid_parse)
+    if "reference" in layers:
+        ordered.append(reference)
+        if config.reference.url_check == "builtin":
+            ordered.append(url_check)
+    if "style" in layers and config.style.engine == "markdownlint":
+        ordered.append(style_markdownlint)
+    if "policy" in layers:
+        ordered.append(policy)
+    return ordered
+
+
+def _runtime_command(args: argparse.Namespace, notify: Callable[[str], None]) -> int:
+    """Handle the runtime subcommand."""
+    config = discover_and_load(args.config)
+    root = cache_dir(os.environ.get("MD_CHECK_CACHE"))
+    if args.action == "status":
+        metadata = load_metadata(root)
+        print(f"cache: {root}")
+        for tool_id in ("markdownlint", "katex", "mermaid"):
+            entry = metadata.get(tool_id)
+            state = "ready" if is_ready(root, tool_id) else "missing"
+            detail = ""
+            if isinstance(entry, dict):
+                detail = f" ({', '.join(entry.get('packages', []))}, installed {entry.get('installed', '?')})"
+            print(f"  {tool_id}: {state}{detail}")
+        return 0
+    if args.action == "ensure":
+        ensure_all(root, config.runtime, notify)
+        print(f"cache: {root}")
+        for tool_id in ("markdownlint", "katex", "mermaid"):
+            print(f"  {tool_id}: {'ready' if is_ready(root, tool_id) else 'missing'}")
+        return 0
+    if args.action == "clean":
+        clean(root)
+        print(f"cleaned: {root / 'packages'}")
+        return 0
+    update(root, config.runtime, notify)
+    print(f"cache: {root}")
+    return 0
+
+
+def _notify(message: str) -> None:
+    """Print a runtime message to stderr (findings go to stdout)."""
+    print(message, file=sys.stderr)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

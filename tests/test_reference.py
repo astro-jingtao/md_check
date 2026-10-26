@@ -1,0 +1,114 @@
+"""Reference provider tests: targets, anchors, slugs, path case, mailto."""
+
+from __future__ import annotations
+
+from md_check.providers import reference
+from tests.conftest import make_context, write_doc
+
+
+def check(tmp_path, text: str, extra_docs: list[str] | None = None) -> list[tuple[str, str]]:
+    """Run the reference provider over one document; return (rule, message)."""
+    docs = [write_doc(tmp_path, name, content) for name, content in (extra_docs or [])]
+    doc = write_doc(tmp_path, "main.md", text)
+    all_docs = [*docs, doc]
+    findings = reference.check_documents(all_docs, make_context(tmp_path, documents=all_docs))
+    return [(f.rule, f.message) for f in findings]
+
+
+def rules(tmp_path, text: str, extra_docs: list[str] | None = None) -> list[str]:
+    """Rule ids only."""
+    return [rule for rule, _ in check(tmp_path, text, extra_docs)]
+
+
+class TestLinkTargets:
+    def test_existing_relative_link_passes(self, tmp_path):
+        assert rules(tmp_path, "[go](other.md)\n", [("other.md", "# Other\n")]) == []
+
+    def test_missing_link_flagged_as_error(self, tmp_path):
+        result = check(tmp_path, "[go](nope.md)\n")
+        assert [r for r, _ in result] == ["reference.link-missing"]
+        assert "nope.md" in result[0][1]
+
+    def test_image_target_checked(self, tmp_path):
+        assert rules(tmp_path, "![alt](missing.png)\n") == ["reference.link-missing"]
+
+    def test_url_and_unknown_scheme_skipped(self, tmp_path):
+        assert rules(tmp_path, "[a](https://example.com) [b](ftp://x)\n") == []
+
+    def test_directory_link_existence_only(self, tmp_path):
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "x.md").write_text("x", encoding="utf-8")
+        assert rules(tmp_path, "[docs](docs)\n") == []
+
+
+class TestPathCase:
+    def test_case_mismatch_warns_but_resolves(self, tmp_path):
+        write_doc(tmp_path, "Facts.md", "# Facts\n")
+        result = check(tmp_path, "[f](facts.md)\n")
+        assert [r for r, _ in result] == ["reference.path-case-mismatch"]
+        assert "Facts.md" in result[0][1]
+
+    def test_exact_case_passes(self, tmp_path):
+        write_doc(tmp_path, "Facts.md", "# Facts\n")
+        assert rules(tmp_path, "[f](Facts.md)\n") == []
+
+
+class TestAnchors:
+    def test_same_file_anchor_found(self, tmp_path):
+        assert rules(tmp_path, "# Install\n\n[back](#install)\n") == []
+
+    def test_same_file_anchor_missing_warns(self, tmp_path):
+        assert rules(tmp_path, "# Install\n\n[back](#remove)\n") == ["reference.anchor-missing"]
+
+    def test_cross_file_anchor_found(self, tmp_path):
+        assert (
+            rules(
+                tmp_path,
+                "[x](other.md#setup)\n",
+                [("other.md", "# Setup\n")],
+            )
+            == []
+        )
+
+    def test_cross_file_anchor_missing_warns(self, tmp_path):
+        assert rules(
+            tmp_path,
+            "[x](other.md#nope)\n",
+            [("other.md", "# Setup\n")],
+        ) == ["reference.anchor-missing"]
+
+    def test_dedup_anchor_with_suffix_found(self, tmp_path):
+        # The collision itself warns (two Install headings), but the
+        # suffixed anchor still resolves — no anchor-missing.
+        assert rules(tmp_path, "# Install\n## Install\n[l](#install-1)\n") == [
+            "reference.slug-collision"
+        ]
+
+    def test_case_sensitive_anchor_match(self, tmp_path):
+        # GitHub slugs are lowercase; a mixed-case fragment must not match.
+        assert rules(tmp_path, "# Setup\n[x](#Setup)\n") == ["reference.anchor-missing"]
+
+    def test_anchor_in_non_markdown_target_skipped(self, tmp_path):
+        (tmp_path / "page.html").write_text("<html></html>", encoding="utf-8")
+        assert rules(tmp_path, "[x](page.html#frag)\n") == []
+
+
+class TestSlugCollision:
+    def test_textually_different_headings_collide(self, tmp_path):
+        result = check(tmp_path, "# A-B\n\n# A B\n")
+        assert [r for r, _ in result] == ["reference.slug-collision"]
+        assert "a-b" in result[0][1]
+
+    def test_identical_headings_collide(self, tmp_path):
+        assert rules(tmp_path, "# Install\n\n## Install\n") == ["reference.slug-collision"]
+
+    def test_unique_headings_pass(self, tmp_path):
+        assert rules(tmp_path, "# A\n\n## B\n") == []
+
+
+class TestMailto:
+    def test_valid_mailto_passes(self, tmp_path):
+        assert rules(tmp_path, "[m](mailto:someone@example.org)\n") == []
+
+    def test_invalid_mailto_warns(self, tmp_path):
+        assert rules(tmp_path, "[m](mailto:not-an-address)\n") == ["reference.mailto-invalid"]

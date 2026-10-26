@@ -1,0 +1,174 @@
+"""Document parsing, slug, anchor, frontmatter, and link extraction tests."""
+
+from __future__ import annotations
+
+from md_check.document import (
+    discover,
+    github_slug,
+    href_to_pure_posix,
+    iter_links,
+    latex_delimiter_positions,
+    prose_line_spans,
+)
+from tests.conftest import write_doc
+
+
+class TestGithubSlug:
+    def test_basic(self):
+        assert github_slug("Installation & Setup") == "installation--setup"
+
+    def test_hyphen_and_space_collision(self):
+        assert github_slug("A-B") == github_slug("A B") == "a-b"
+
+    def test_unicode_kept(self):
+        assert github_slug("中文 标题") == "中文-标题"
+
+    def test_punctuation_dropped(self):
+        assert github_slug("What's New?") == "whats-new"
+
+
+class TestHeadingsAndAnchors:
+    def test_headings_extracted_with_levels_and_lines(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "# One\n\ntext\n\n### Three\n")
+        headings = doc.headings()
+        assert [(h.level, h.text, h.line) for h in headings] == [
+            (1, "One", 1),
+            (3, "Three", 5),
+        ]
+
+    def test_effective_anchors_dedup_with_suffix(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "# Install\n\n## Install\n\n## Install\n")
+        assert doc.effective_anchors() == ["install", "install-1", "install-2"]
+
+    def test_heading_text_includes_code_span_content(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "# Using `md-check` CLI\n")
+        assert doc.headings()[0].text == "Using md-check CLI"
+
+
+class TestFrontmatter:
+    def test_no_frontmatter(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "# Just a heading\n")
+        assert doc.frontmatter_range is None
+
+    def test_closed_frontmatter(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "---\ntitle: T\n---\n\n# H\n")
+        assert doc.frontmatter_range == (0, 3)
+
+    def test_dots_close_marker(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "---\ntitle: T\n...\n")
+        assert doc.frontmatter_range == (0, 3)
+
+    def test_unclosed_frontmatter(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "---\ntitle: T\n")
+        assert doc.frontmatter_range == (0, None)
+
+
+class TestProseLineSpans:
+    def test_code_and_math_blocks_excluded(self, tmp_path):
+        doc = write_doc(
+            tmp_path,
+            "a.md",
+            "intro\n\n```\nfenced\n```\n\n$$\nx=y\n$$\n\noutro\n",
+        )
+        kept = [line for _, line in prose_line_spans(doc)]
+        assert "intro" in kept
+        assert "outro" in kept
+        assert "fenced" not in kept
+        assert "x=y" not in kept
+
+    def test_inline_code_masked(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "see `code $x$` end\n")
+        lines = [text for _, text in prose_line_spans(doc)]
+        assert "$" not in lines[0]
+        assert len(lines[0]) == len("see `code $x$` end")
+
+    def test_frontmatter_excluded(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "---\nTODO: meta\n---\nbody\n")
+        kept = [line for _, line in prose_line_spans(doc)]
+        assert "TODO: meta" not in kept
+        assert "body" in kept
+
+
+class TestLatexDelimiterPositions:
+    def test_real_and_escaped_delimiters(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", R"\(x\) and \\(y) and \[z\]" + "\n")
+        positions = [(line, char) for line, _, char in latex_delimiter_positions(doc)]
+        assert positions == [(0, "("), (0, ")"), (0, "["), (0, "]")]
+
+    def test_delimiters_in_code_spans_ignored(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "code `\\(x\\)` plain \\(y\\)\n")
+        positions = [char for _, _, char in latex_delimiter_positions(doc)]
+        assert positions == ["(", ")"]
+
+
+class TestIterLinks:
+    def test_links_images_and_fragments(self, tmp_path):
+        doc = write_doc(
+            tmp_path,
+            "a.md",
+            "[text](other.md#sec) and ![alt](img/pic.png) and <https://x.y/z>\n",
+        )
+        hrefs = {href for href, _ in iter_links(doc)}
+        assert hrefs == {"other.md#sec", "img/pic.png", "https://x.y/z"}
+
+    def test_link_inside_code_span_not_reported(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "use `[x](missing.md)` verbosely\n")
+        assert list(iter_links(doc)) == []
+
+
+class TestHrefToPurePosix:
+    def test_decode_and_normalize(self):
+        path = href_to_pure_posix("docs/my%20file.md")
+        assert path.parts == ("docs", "my file.md")
+
+
+class TestDiscover:
+    def test_directory_recursion_and_dedup(self, tmp_path):
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "a.md").write_text("a", encoding="utf-8")
+        (tmp_path / "b.md").write_text("b", encoding="utf-8")
+        (tmp_path / "node_modules").mkdir()
+        (tmp_path / "node_modules" / "skipped.md").write_text("s", encoding="utf-8")
+        (tmp_path / "c.txt").write_text("not markdown", encoding="utf-8")
+        found = discover([tmp_path, tmp_path / "b.md"])
+        assert {p.name for p in found} == {"a.md", "b.md"}
+
+    def test_hidden_directories_skipped(self, tmp_path):
+        (tmp_path / ".claude").mkdir()
+        (tmp_path / ".claude" / "plan.md").write_text("p", encoding="utf-8")
+        (tmp_path / ".git").mkdir()
+        (tmp_path / ".git" / "msg.md").write_text("g", encoding="utf-8")
+        (tmp_path / "real.md").write_text("r", encoding="utf-8")
+        assert [p.name for p in discover([tmp_path])] == ["real.md"]
+
+    def test_explicit_file_in_hidden_dir_still_checked(self, tmp_path):
+        hidden = tmp_path / ".claude" / "plan.md"
+        hidden.parent.mkdir()
+        hidden.write_text("p", encoding="utf-8")
+        assert [p.name for p in discover([hidden])] == ["plan.md"]
+
+    def test_exclude_patterns_filter_discovery(self, tmp_path):
+        (tmp_path / "inbox").mkdir()
+        (tmp_path / "inbox" / "notes.md").write_text("n", encoding="utf-8")
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "guide.md").write_text("g", encoding="utf-8")
+        found = discover([tmp_path], exclude=["inbox"])
+        assert [p.name for p in found] == ["guide.md"]
+
+    def test_exclude_glob_over_path(self, tmp_path):
+        (tmp_path / "drafts").mkdir()
+        (tmp_path / "drafts" / "wip.md").write_text("w", encoding="utf-8")
+        assert discover([tmp_path], exclude=["drafts/*.md"]) == []
+
+    def test_exclude_does_not_drop_explicit_files(self, tmp_path):
+        doc = tmp_path / "notes.md"
+        doc.write_text("n", encoding="utf-8")
+        assert [p.name for p in discover([doc], exclude=["notes.md"])] == ["notes.md"]
+
+    def test_missing_path_raises(self, tmp_path):
+        try:
+            discover([tmp_path / "nope.md"])
+        except FileNotFoundError:
+            pass
+        else:
+            raise AssertionError("expected FileNotFoundError")

@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      MD_CHECK_CACHE: ${{ github.workspace }}/.md-check-cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: Unit tests
+        run: pytest -q
+      - name: Runtime cache
+        uses: actions/cache@v4
+        with:
+          path: .md-check-cache
+          key: md-check-runtime-${{ runner.os }}-${{ hashFiles('src/md_check/runtime/npmpkg.py') }}
+      - name: Integration tests (real node toolchain)
+        run: pytest tests/test_integration.py -q
+        env:
+          MD_CHECK_ITEST: "1"
+          MD_CHECK_ITEST_CACHE: ${{ github.workspace }}/.md-check-cache
+      - name: Self-check (md-check on its own docs)
+        run: md-check --no-color

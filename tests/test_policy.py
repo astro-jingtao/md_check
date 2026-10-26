@@ -1,0 +1,97 @@
+"""Policy provider tests: frontmatter, forbidden words, alt length."""
+
+from __future__ import annotations
+
+from md_check.config import Config, FrontmatterConfig, PolicyConfig
+from md_check.providers import policy
+from tests.conftest import make_context, write_doc
+
+
+def check(tmp_path, text: str, policy_cfg: PolicyConfig | None = None) -> list[tuple[str, str]]:
+    """Run the policy provider over one document; return (rule, message)."""
+    config = Config()
+    if policy_cfg is not None:
+        config.policy = policy_cfg
+    doc = write_doc(tmp_path, "a.md", text)
+    findings = policy.check_documents([doc], make_context(tmp_path, config=config))
+    return [(f.rule, f.message) for f in findings]
+
+
+class TestFrontmatter:
+    def test_valid_frontmatter_passes(self, tmp_path):
+        result = check(tmp_path, "---\ntitle: T\n---\n\n# H\n")
+        assert result == []
+
+    def test_missing_required_key_warns(self, tmp_path):
+        cfg = PolicyConfig(frontmatter=FrontmatterConfig(required=["title", "order"]))
+        result = check(tmp_path, "---\ntitle: T\n---\n", cfg)
+        assert [r for r, _ in result] == ["policy.frontmatter-missing-key"]
+        assert "order" in result[0][1]
+
+    def test_unclosed_frontmatter_warns(self, tmp_path):
+        assert [r for r, _ in check(tmp_path, "---\ntitle: T\n")] == ["policy.frontmatter-invalid"]
+
+    def test_invalid_yaml_warns(self, tmp_path):
+        result = check(tmp_path, "---\n: :\n[]\n---\n")
+        assert [r for r, _ in result] == ["policy.frontmatter-invalid"]
+        assert "YAML" in result[0][1]
+
+    def test_non_mapping_frontmatter_warns(self, tmp_path):
+        result = check(tmp_path, "---\n- a\n- b\n---\n")
+        assert [r for r, _ in result] == ["policy.frontmatter-invalid"]
+        assert "mapping" in result[0][1]
+
+    def test_empty_frontmatter_reports_all_required(self, tmp_path):
+        cfg = PolicyConfig(frontmatter=FrontmatterConfig(required=["title"]))
+        assert [r for r, _ in check(tmp_path, "---\n---\n", cfg)] == [
+            "policy.frontmatter-missing-key"
+        ]
+
+    def test_no_frontmatter_no_required_error(self, tmp_path):
+        cfg = PolicyConfig(frontmatter=FrontmatterConfig(required=["title"]))
+        assert check(tmp_path, "# Plain\n", cfg) == []
+
+
+class TestForbiddenWords:
+    def test_word_in_prose_flagged_with_position(self, tmp_path):
+        cfg = PolicyConfig(forbidden_words=["TODO"])
+        result = check(tmp_path, "some TODO here\n", cfg)
+        assert [r for r, _ in result] == ["policy.forbidden-word"]
+        assert "TODO" in result[0][1]
+
+    def test_word_in_code_block_ignored(self, tmp_path):
+        cfg = PolicyConfig(forbidden_words=["TODO"])
+        assert check(tmp_path, "```\nTODO\n```\n", cfg) == []
+
+    def test_word_in_inline_code_ignored(self, tmp_path):
+        cfg = PolicyConfig(forbidden_words=["TODO"])
+        assert check(tmp_path, "use `TODO` macro\n", cfg) == []
+
+    def test_word_in_frontmatter_ignored(self, tmp_path):
+        cfg = PolicyConfig(forbidden_words=["title"])
+        assert check(tmp_path, "---\ntitle: T\n---\n", cfg) == []
+
+    def test_multiple_occurrences_each_flagged(self, tmp_path):
+        cfg = PolicyConfig(forbidden_words=["FIXME"])
+        assert len(check(tmp_path, "a FIXME b\n\nc FIXME d\n", cfg)) == 2
+
+    def test_matching_is_case_sensitive(self, tmp_path):
+        cfg = PolicyConfig(forbidden_words=["TODO"])
+        assert check(tmp_path, "a todo b\n", cfg) == []
+
+
+class TestAltLength:
+    def test_short_alt_flagged(self, tmp_path):
+        cfg = PolicyConfig(alt_min_length=5)
+        assert [r for r, _ in check(tmp_path, "![ab](x.png)\n", cfg)] == ["policy.image-alt-short"]
+
+    def test_long_enough_alt_passes(self, tmp_path):
+        cfg = PolicyConfig(alt_min_length=5)
+        assert check(tmp_path, "![a diagram](x.png)\n", cfg) == []
+
+    def test_disabled_by_default(self, tmp_path):
+        assert check(tmp_path, "![x](y.png)\n") == []
+
+    def test_zero_disables(self, tmp_path):
+        cfg = PolicyConfig(alt_min_length=0)
+        assert check(tmp_path, "![x](y.png)\n", cfg) == []

@@ -1,0 +1,132 @@
+"""Integration tests: real node, real npm packages, golden fixtures.
+
+Gated behind MD_CHECK_ITEST=1 — they need the runtime cache (first run
+installs ~60 MB of npm packages). The cache root comes from
+MD_CHECK_ITEST_CACHE when set, else a temp directory shared across runs.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import tempfile
+
+import pytest
+
+from md_check.cli import main
+from md_check.config import RuntimeConfig
+from md_check.runtime import ensure_all, is_ready
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("MD_CHECK_ITEST") != "1",
+    reason="set MD_CHECK_ITEST=1 to run integration tests",
+)
+
+
+def cache_root() -> Path:
+    """The integration cache root (shared across runs unless overridden)."""
+    env = os.environ.get("MD_CHECK_ITEST_CACHE")
+    if env:
+        return Path(env)
+    return Path(tempfile.gettempdir()) / "md-check-itest" / "cache"
+
+
+@pytest.fixture(scope="session")
+def runtime_cache() -> Path:
+    """A cache with all tool packages installed."""
+    root = cache_root()
+    root.mkdir(parents=True, exist_ok=True)
+    if not all(is_ready(root, tool) for tool in ("markdownlint", "katex", "mermaid")):
+        ensure_all(root, RuntimeConfig(), print)
+    return root
+
+
+@pytest.fixture
+def run(monkeypatch, runtime_cache, tmp_path, capsys):
+    """Run the CLI with the integration cache over a temp document."""
+
+    def _run(doc_text: str, extra_args: list[str] | None = None) -> tuple[int, str]:
+        doc = tmp_path / "doc.md"
+        doc.write_text(doc_text, encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main([*(extra_args or []), "--no-color", str(doc)])
+        return code, capsys.readouterr().out
+
+    return _run
+
+
+class TestStyleEngine:
+    def test_markdownlint_finding_mapped(self, run):
+        code, out = run("```\nnaked\n```\n")
+        assert "style.MD040" in out
+        assert code == 0  # style findings default to warn
+
+    def test_clean_document_no_style_findings(self, run):
+        _, out = run("# Title\n\ntext\n")
+        assert "style." not in out
+
+    def test_user_config_passthrough_disables_rule(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        rules = tmp_path / "rules.json"
+        rules.write_text('{"MD040": false}\n', encoding="utf-8")
+        config = tmp_path / "passthrough.toml"
+        config.write_text('[style.markdownlint]\nconfig = "rules.json"\n', encoding="utf-8")
+        doc = tmp_path / "doc.md"
+        doc.write_text("```\nnaked\n```\n", encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["--no-color", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 0
+        assert "MD040" not in out
+
+
+class TestMathEngine:
+    def test_broken_formula_reported(self, run):
+        code, out = run("bad $\\frac{$ here\n")
+        assert "render.math-katex" in out
+        assert "KaTeX parse error" in out
+        assert code == 1
+
+    def test_good_formula_passes(self, run):
+        _, out = run("good $\\frac{1}{2}$ here\n")
+        assert "math-katex" not in out
+
+    def test_display_block_and_math_fence_checked(self, run):
+        code, out = run("$$\n\\sqrt{\n$$\n\n```math\n\\begin{nope}\n```\n")
+        assert out.count("render.math-katex") == 2
+        assert code == 1
+
+
+class TestMermaidEngine:
+    def test_broken_diagram_reported(self, run):
+        code, out = run("```mermaid\nflowchart TD\n  A[Hi --> B\n```\n")
+        assert "render.mermaid-syntax" in out
+        assert "Parse error" in out
+        assert code == 1
+
+    def test_good_diagram_passes(self, run):
+        _, out = run("```mermaid\nflowchart TD\n  A --> B\n```\n")
+        assert "mermaid-syntax" not in out
+
+
+class TestFullPipeline:
+    def test_every_layer_fires_on_kitchen_sink(self, run):
+        code, out = run("PESM$Callback 5$\n\n```\nnaked\n```\n\n[dead](gone.md)\n")
+        assert "render.math-adjacency" in out
+        assert "style.MD040" in out
+        assert "reference.link-missing" in out
+        assert code == 1
+
+    def test_engine_off_via_config(self, run, tmp_path, monkeypatch):
+        config = tmp_path / "off.toml"
+        config.write_text(
+            '[render]\nmath_engine = "off"\nmermaid_engine = "off"\n'
+            '[style]\nengine = "off"\n[reference]\nurl_check = "off"\n',
+            encoding="utf-8",
+        )
+        doc = tmp_path / "doc.md"
+        doc.write_text("bad $\\frac{$\n", encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(cache_root()))
+        code = main(["--no-color", "--config", str(config), str(doc)])
+        assert code == 0  # nothing checks math with the engine off

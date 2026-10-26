@@ -1,0 +1,14 @@
+# md-check's own configuration — dogfooding target.
+# URL checks stay off for deterministic local runs; enable ad hoc when needed.
+# inbox/ holds reference material (the prototype and its review), not
+# delivery documents.
+
+[files]
+exclude = ["inbox"]
+
+[reference]
+url_check = "off"
+
+[severity]
+# The README documents the MD051 / reference.anchor-missing overlap; keep both
+# visible while the tool is young.

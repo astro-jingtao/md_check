@@ -1,0 +1,125 @@
+"""Render built-in tests: fence closing, $ adjacency, delimiter shapes.
+
+The adjacency cases come verbatim from the verified adjacency-core record
+(store: markdown-dollar-math-adjacency): what every math-aware renderer
+swallows must be flagged; what every renderer shows literally must stay
+silent.
+"""
+
+from __future__ import annotations
+
+from md_check.finding import Severity
+from md_check.providers import render
+from tests.conftest import make_context, write_doc
+
+
+def rules_for(tmp_path, text: str) -> list[tuple[str, int]]:
+    """Run the render provider over one document; return (rule, line) pairs."""
+    doc = write_doc(tmp_path, "a.md", text)
+    findings = render.check_documents([doc], make_context(tmp_path))
+    return [(f.rule, f.line) for f in findings]
+
+
+class TestFenceClosing:
+    def test_closed_fence_passes(self, tmp_path):
+        assert rules_for(tmp_path, "a\n\n```py\nx = 1\n```\n\nb\n") == []
+
+    def test_unclosed_fence_flagged_at_open_line(self, tmp_path):
+        assert rules_for(tmp_path, "a\n\n```py\nx = 1") == [("render.fence-unclosed", 3)]
+
+    def test_lonely_fence_line_flagged(self, tmp_path):
+        assert rules_for(tmp_path, "text\n\n```") == [("render.fence-unclosed", 3)]
+
+    def test_blockquote_closed_passes(self, tmp_path):
+        assert rules_for(tmp_path, "> ```py\n> x\n> ```\n") == []
+
+    def test_blockquote_unclosed_flagged(self, tmp_path):
+        assert rules_for(tmp_path, "> ```py\n> x\n") == [("render.fence-unclosed", 1)]
+
+    def test_tilde_fence_unclosed_flagged(self, tmp_path):
+        assert rules_for(tmp_path, "~~~\ncode\n") == [("render.fence-unclosed", 1)]
+
+    def test_shorter_marker_does_not_close(self, tmp_path):
+        assert rules_for(tmp_path, "````\ncode\n```\nstill inside") == [
+            ("render.fence-unclosed", 1)
+        ]
+
+    def test_fence_with_info_text_after_closer_ignored(self, tmp_path):
+        # `` ``` junk `` is not a closing fence (info strings belong to openers)
+        assert rules_for(tmp_path, "```\ncode\n``` junk\n") == [("render.fence-unclosed", 1)]
+
+
+class TestMathAdjacency:
+    def test_word_internal_pair_swallowed_and_flagged(self, tmp_path):
+        assert rules_for(tmp_path, "PESM$Callback 5$ tail\n") == [("render.math-adjacency", 1)]
+
+    def test_single_letter_pair_flagged(self, tmp_path):
+        assert rules_for(tmp_path, "a$b$c\n") == [("render.math-adjacency", 1)]
+
+    def test_cjk_word_internal_flagged(self, tmp_path):
+        assert rules_for(tmp_path, "价$值$测\n") == [("render.math-adjacency", 1)]
+
+    def test_currency_pair_stays_silent(self, tmp_path):
+        assert rules_for(tmp_path, "it costs $5 and $10 total\n") == []
+
+    def test_space_padded_pair_stays_silent(self, tmp_path):
+        assert rules_for(tmp_path, "$ a $\n") == []
+
+    def test_digit_before_opener_stays_silent(self, tmp_path):
+        assert rules_for(tmp_path, "I have 1$ and you have $2\n") == []
+
+    def test_intended_math_in_parens_passes(self, tmp_path):
+        assert rules_for(tmp_path, "value is ($x^2$) here\n") == []
+
+    def test_plain_math_passes(self, tmp_path):
+        assert rules_for(tmp_path, "a $x^2$ b\n") == []
+
+    def test_code_span_math_excluded(self, tmp_path):
+        assert rules_for(tmp_path, "run `$a$` now\n") == []
+
+    def test_escaped_dollar_excluded(self, tmp_path):
+        assert rules_for(tmp_path, "\\$x\\$ literal\n") == []
+
+    def test_lone_dollar_and_unclosed_opener_silent(self, tmp_path):
+        assert rules_for(tmp_path, "$5\n") == []
+
+    def test_adjacency_column_reported(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "PESM$Callback 5$ tail\n")
+        findings = render.check_documents([doc], make_context(tmp_path))
+        assert findings[0].col == 5
+        assert findings[0].severity == Severity.ERROR
+
+    def test_second_pair_in_same_paragraph_checked(self, tmp_path):
+        assert rules_for(tmp_path, "ok $a$ ok$b$c\n") == [("render.math-adjacency", 1)]
+
+
+class TestMathDelimiterShapes:
+    def test_paired_display_block_passes(self, tmp_path):
+        assert rules_for(tmp_path, "$$\na = b\n$$\n") == []
+
+    def test_unpaired_display_dollar_flagged(self, tmp_path):
+        assert rules_for(tmp_path, "$$\na = b\n") == [("render.math-delimiters", 1)]
+
+    def test_inline_display_pair_passes(self, tmp_path):
+        assert rules_for(tmp_path, "x $$y$$ z\n") == []
+
+    def test_latex_inline_pair_passes(self, tmp_path):
+        assert rules_for(tmp_path, R"\(x^2\) text" + "\n") == []
+
+    def test_unclosed_latex_inline_flagged(self, tmp_path):
+        assert rules_for(tmp_path, R"\(x^2 text" + "\n") == [("render.math-delimiters", 1)]
+
+    def test_unmatched_latex_close_flagged(self, tmp_path):
+        assert rules_for(tmp_path, R"x\) text" + "\n") == [("render.math-delimiters", 1)]
+
+    def test_unclosed_latex_bracket_flagged(self, tmp_path):
+        assert rules_for(tmp_path, R"\[x" + "\n") == [("render.math-delimiters", 1)]
+
+    def test_double_backslash_not_a_delimiter(self, tmp_path):
+        assert rules_for(tmp_path, R"literal \\(paren" + "\n") == []
+
+    def test_delimiters_inside_code_ignored(self, tmp_path):
+        assert rules_for(tmp_path, "code block:\n\n```\n$$\n```\n\nafter\n") == []
+
+    def test_math_fence_not_double_counted(self, tmp_path):
+        assert rules_for(tmp_path, "```math\na=b\n```\n") == []

@@ -1,0 +1,75 @@
+"""Report rendering: text for humans, JSON for agents."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import sys
+
+from md_check.finding import Finding, Severity
+
+_SEVERITY_COLOR = {
+    Severity.ERROR: "\x1b[31m",
+    Severity.WARN: "\x1b[33m",
+    Severity.INFO: "\x1b[36m",
+}
+_RESET = "\x1b[0m"
+
+
+def render_text(findings: list[Finding], color: bool) -> str:
+    """Render findings as ``file:line: severity: rule: message`` lines plus a summary."""
+    lines: list[str] = []
+    for finding in findings:
+        position = f"{finding.file}:{finding.line}"
+        if finding.col is not None:
+            position += f":{finding.col}"
+        severity = finding.severity.value
+        if color:
+            severity = _SEVERITY_COLOR[finding.severity] + severity + _RESET
+        lines.append(f"{position}: {severity}: {finding.rule}: {finding.message}")
+    errors = sum(1 for f in findings if f.severity == Severity.ERROR)
+    warnings = sum(1 for f in findings if f.severity == Severity.WARN)
+    infos = sum(1 for f in findings if f.severity == Severity.INFO)
+    parts = [f"{errors} error{'' if errors == 1 else 's'}"]
+    if warnings:
+        parts.append(f"{warnings} warning{'' if warnings == 1 else 's'}")
+    if infos:
+        parts.append(f"{infos} info")
+    lines.append("")
+    lines.append(", ".join(parts))
+    return "\n".join(lines)
+
+
+def render_json(findings: list[Finding]) -> str:
+    """Render findings as a JSON document with a summary."""
+    payload = {
+        "findings": [
+            {
+                "file": f.file,
+                "line": f.line,
+                "col": f.col,
+                "severity": f.severity.value,
+                "rule": f.rule,
+                "message": f.message,
+            }
+            for f in findings
+        ],
+        "summary": {
+            "errors": sum(1 for f in findings if f.severity == Severity.ERROR),
+            "warnings": sum(1 for f in findings if f.severity == Severity.WARN),
+            "infos": sum(1 for f in findings if f.severity == Severity.INFO),
+        },
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def emit(text: str) -> None:
+    """Write report text to stdout with explicit UTF-8 handling.
+
+    On Windows a redirected stdout can default to a legacy code page; math
+    and CJK content in findings must survive the pipe.
+    """
+    stream = sys.stdout
+    with contextlib.suppress(AttributeError, OSError):
+        stream.reconfigure(encoding="utf-8")
+    print(text)

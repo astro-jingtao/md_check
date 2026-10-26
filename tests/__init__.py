@@ -1,0 +1,1 @@
+"""md-check test suite."""

@@ -1,0 +1,145 @@
+"""CLI end-to-end tests over temp documents, with engines off (no network).
+
+The no-degradation contract is asserted here at the process level: the style
+engine enabled with no package cache and downloads disabled must exit 2
+with guidance — never silently run without markdownlint.
+"""
+
+from __future__ import annotations
+
+import json
+
+from md_check.cli import main
+
+ENGINES_OFF = """
+[render]
+math_engine = "off"
+mermaid_engine = "off"
+
+[style]
+engine = "off"
+
+[reference]
+url_check = "off"
+"""
+
+
+def run(tmp_path, capsys, doc_text: str, extra_args: list[str] | None = None) -> tuple[int, str]:
+    """Run md-check over one temp document; return (exit_code, stdout)."""
+    doc = tmp_path / "doc.md"
+    doc.write_text(doc_text, encoding="utf-8")
+    config = tmp_path / "test.toml"
+    config.write_text(ENGINES_OFF, encoding="utf-8")
+    code = main([*(extra_args or []), "--config", str(config), str(doc)])
+    captured = capsys.readouterr()
+    return code, captured.out
+
+
+class TestExitCodes:
+    def test_clean_document_exits_zero(self, tmp_path, capsys):
+        code, out = run(tmp_path, capsys, "# Title\n\nbody [link](#title)\n")
+        assert code == 0
+        assert "0 errors" in out
+
+    def test_error_findings_exit_one(self, tmp_path, capsys):
+        code, out = run(tmp_path, capsys, "# T\n\n[missing](gone.md)\n")
+        assert code == 1
+        assert "reference.link-missing" in out
+
+    def test_warning_only_exits_zero(self, tmp_path, capsys):
+        code, out = run(tmp_path, capsys, "# A\n\n[x](#nope)\n")
+        assert code == 0
+        assert "1 warning" in out
+
+
+class TestLayers:
+    def test_layer_selection_skips_reference(self, tmp_path, capsys):
+        code, out = run(
+            tmp_path,
+            capsys,
+            "# T\n\n[missing](gone.md)\n",
+            extra_args=["--layers", "render"],
+        )
+        assert code == 0
+        assert "link-missing" not in out
+
+    def test_unknown_layer_is_config_error(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["--layers", "render,stylez", "--config", str(config), str(doc)])
+        assert code == 2
+        assert "stylez" in capsys.readouterr().err
+
+    def test_no_render_skips_fence_error(self, tmp_path, capsys):
+        code, _ = run(
+            tmp_path,
+            capsys,
+            "# T\n\n```\nunclosed\n",
+            extra_args=["--no-render"],
+        )
+        assert code == 0
+
+
+class TestJsonReport:
+    def test_json_output_shape(self, tmp_path, capsys):
+        code, out = run(tmp_path, capsys, "# T\n\n[missing](gone.md)\n", extra_args=["--json"])
+        payload = json.loads(out)
+        assert code == 1
+        assert payload["summary"]["errors"] == 1
+        assert payload["findings"][0]["rule"] == "reference.link-missing"
+        assert payload["findings"][0]["severity"] == "error"
+
+
+class TestSeverityOverride:
+    def test_rule_override_applies(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_text("# A\n\n[x](#nope)\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            ENGINES_OFF + '\n[severity]\n"reference.anchor-missing" = "error"\n',
+            encoding="utf-8",
+        )
+        code = main(["--config", str(config), str(doc)])
+        assert code == 1
+        assert "anchor-missing" in capsys.readouterr().out
+
+
+class TestNoDegradationContract:
+    def test_style_engine_missing_without_download_exits_two(self, tmp_path, capsys, monkeypatch):
+        monkeypatch.setenv("MD_CHECK_CACHE", str(tmp_path / "empty-cache"))
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            """
+[render]
+math_engine = "off"
+mermaid_engine = "off"
+[reference]
+url_check = "off"
+""",
+            encoding="utf-8",
+        )
+        code = main(["--no-runtime-download", "--config", str(config), str(doc)])
+        captured = capsys.readouterr()
+        assert code == 2
+        assert "markdownlint" in captured.err
+        assert "md-check runtime ensure" in captured.err
+        # Nothing ran in place of markdownlint: no findings were reported.
+        assert captured.out == ""
+
+
+class TestUsageErrors:
+    def test_missing_path_exits_two(self, tmp_path, capsys):
+        code = main([str(tmp_path / "absent.md")])
+        assert code == 2
+        assert "does not exist" in capsys.readouterr().err
+
+    def test_bad_config_exits_two(self, tmp_path, capsys):
+        config = tmp_path / "broken.toml"
+        config.write_text("[render]\nmath_engine = 'nope'\n", encoding="utf-8")
+        code = main(["--config", str(config), str(tmp_path)])
+        assert code == 2
+        assert "config error" in capsys.readouterr().err

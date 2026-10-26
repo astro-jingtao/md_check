@@ -1,0 +1,373 @@
+"""Document discovery, parsing, and token-level utilities.
+
+Every rule is built on the markdown-it token stream; regex scanning appears
+only where the AST carries no positions (inline math columns, ``$$`` and
+``\\(`` shape checks), always over prose lines already narrowed by token maps.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from fnmatch import fnmatch
+from pathlib import Path, PurePosixPath
+import re
+from urllib.parse import unquote
+
+from markdown_it import MarkdownIt
+from markdown_it.token import Token
+from mdit_py_plugins.dollarmath import dollarmath_plugin
+
+#: Directory names never descended into during directory discovery.
+SKIP_DIRS = frozenset({"node_modules", "__pycache__"})
+
+#: Extensions picked up when a directory is passed on the command line.
+MARKDOWN_SUFFIXES = (".md", ".markdown")
+
+_HEADING_TAG_RE = re.compile(r"^h([1-6])$")
+
+
+def make_parser() -> MarkdownIt:
+    """Build the shared parser: CommonMark + tables + strict dollarmath.
+
+    The dollarmath configuration (``allow_space=False``,
+    ``allow_digits=False``, ``allow_labels=False``) matches the adjacency
+    core shared by Pandoc ``tex_math_dollars``, the commonmark-hs texmath
+    suite behind GitHub's math pipeline, and Obsidian: opening ``$`` followed
+    by a non-space, closing ``$`` preceded by a non-space and not followed by
+    a digit, pairing scoped to one inline block. Renderers without adjacency
+    rules pair more aggressively, so what this strict configuration
+    tokenizes is exactly the span every math-aware renderer swallows.
+    """
+    md = MarkdownIt("commonmark").enable("table")
+    md.use(
+        dollarmath_plugin,
+        allow_space=False,
+        allow_digits=False,
+        allow_labels=False,
+        allow_blank_lines=False,
+    )
+    return md
+
+
+def github_slug(text: str) -> str:
+    """Slugify heading text the GitHub anchor way.
+
+    Lowercase, drop everything that is not a word character, space, or
+    hyphen, then replace spaces with hyphens (github-slugger behavior).
+    """
+    stripped = re.sub(r"[^\w\- ]", "", text.lower(), flags=re.UNICODE)
+    return stripped.replace(" ", "-")
+
+
+@dataclass(frozen=True)
+class Heading:
+    """One heading with its GitHub-style base slug (before dedup suffixes)."""
+
+    level: int
+    text: str
+    slug: str
+    line: int  # 1-based line of the heading marker
+
+
+def inline_text(token: Token) -> str:
+    """Render the children of an inline token to plain text.
+
+    Code spans contribute their content; soft and hard breaks contribute a
+    space, matching the text GitHub derives anchors from.
+    """
+    parts: list[str] = []
+    for child in token.children or []:
+        if child.type in ("text", "code_inline", "math_inline", "math_inline_double"):
+            parts.append(child.content)
+        elif child.type in ("softbreak", "hardbreak"):
+            parts.append(" ")
+        elif child.type == "html_inline":
+            continue
+    return "".join(parts)
+
+
+class Document:
+    """One Markdown file: raw text plus its parsed token stream.
+
+    Parameters
+    ----------
+    path : Path
+        Path as passed on the command line (kept verbatim for display);
+        resolved against the process working directory when relative.
+    """
+
+    def __init__(self, path: Path) -> None:
+        """Read and parse one Markdown file.
+
+        Parameters
+        ----------
+        path : Path
+            Path as passed on the command line (kept verbatim for display);
+            resolved against the process working directory when relative.
+        """
+        self.path = path
+        self.absolute_path = path.resolve()
+        self.text = path.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff")
+        self.lines = self.text.splitlines()
+        self.tokens = make_parser().parse(self.text)
+        self.frontmatter_range = self._find_frontmatter()
+
+    @property
+    def base_dir(self) -> Path:
+        """Directory reference targets in this document resolve against."""
+        return self.absolute_path.parent
+
+    def _find_frontmatter(self) -> tuple[int, int | None]:
+        """Return the (start, end) line span of a leading frontmatter block.
+
+        The span covers the opening ``---`` line up to and including the
+        closing ``---`` (or ``...``) line, 0-based. None when the document
+        does not start with ``---``; an unclosed block yields end None.
+        """
+        if not self.lines or self.lines[0].strip() != "---":
+            return None
+        for idx in range(1, len(self.lines)):
+            if self.lines[idx].strip() in ("---", "..."):
+                return (0, idx + 1)
+        return (0, None)
+
+    def headings(self) -> list[Heading]:
+        """Extract all headings with base slugs, in document order."""
+        result: list[Heading] = []
+        tokens = self.tokens
+        for idx, token in enumerate(tokens):
+            match = _HEADING_TAG_RE.match(token.tag)
+            if token.type == "heading_open" and match and idx + 1 < len(tokens):
+                inline = tokens[idx + 1]
+                text = inline_text(inline)
+                line = token.map[0] + 1 if token.map else 1
+                result.append(
+                    Heading(
+                        level=int(match.group(1)),
+                        text=text,
+                        slug=github_slug(text),
+                        line=line,
+                    )
+                )
+        return result
+
+    def effective_anchors(self) -> list[str]:
+        """Anchors this document exposes, GitHub dedup semantics included.
+
+        The first ``## Install`` yields ``install``, a second one yields
+        ``install-1``, and so on.
+        """
+        counts: dict[str, int] = {}
+        anchors: list[str] = []
+        for heading in self.headings():
+            if not heading.slug:
+                continue
+            seen = counts.get(heading.slug, 0)
+            counts[heading.slug] = seen + 1
+            anchors.append(heading.slug if seen == 0 else f"{heading.slug}-{seen}")
+        return anchors
+
+    def fenced_blocks(self) -> list[tuple[str, Token]]:
+        """Yield (info_word, token) for fenced code blocks.
+
+        ``info_word`` is the first word of the info string (``mermaid``,
+        ``math``, ``python``, ...); the token carries ``.content`` and
+        ``.map``.
+        """
+        for token in self.tokens:
+            if token.type == "fence" and token.info:
+                yield token.info.strip().split()[0].lower(), token
+
+    def line_of_offset(self, inline_token: Token, offset: int) -> tuple[int, int]:
+        """Map a 0-based offset inside an inline token's content to line and column.
+
+        Parameters
+        ----------
+        inline_token : Token
+            The ``inline`` token whose ``.content`` the offset points into.
+        offset : int
+            0-based offset within ``inline_token.content``.
+
+        Returns
+        -------
+        tuple[int, int]
+            1-based (line, column) in this document.
+        """
+        base_line = inline_token.map[0] if inline_token.map else 0
+        before = inline_token.content[:offset]
+        newlines = before.count("\n")
+        line = base_line + newlines
+        col = offset - (before.rfind("\n") + 1)
+        return line + 1, col + 1
+
+
+def discover(paths: list[Path], exclude: list[str] | None = None) -> list[Path]:
+    """Expand command-line paths into a sorted, deduplicated document list.
+
+    Directories are searched recursively for Markdown suffixes, skipping
+    hidden and build directories; plain files are accepted whatever their
+    suffix. ``exclude`` holds fnmatch patterns — a file is dropped when a
+    pattern matches the slash-separated path relative to its discovery root
+    (``*`` crosses directory boundaries) or any single component.
+
+    Raises
+    ------
+    FileNotFoundError
+        A passed path does not exist.
+    """
+    result: list[Path] = []
+    seen: set[Path] = set()
+    patterns = exclude or []
+    for path in paths:
+        if not path.exists():
+            raise FileNotFoundError(f"path does not exist: {path}")
+        if path.is_dir():
+            for candidate in sorted(path.rglob("*")):
+                if not candidate.is_file():
+                    continue
+                relative = candidate.relative_to(path)
+                if _is_skipped(relative) or _is_excluded(relative, patterns):
+                    continue
+                if candidate.suffix.lower() in MARKDOWN_SUFFIXES:
+                    key = candidate.resolve()
+                    if key not in seen:
+                        seen.add(key)
+                        result.append(candidate)
+        else:
+            key = path.resolve()
+            if key not in seen:
+                seen.add(key)
+                result.append(path)
+    return result
+
+
+def _is_skipped(relative: Path) -> bool:
+    """True when any directory component of a found file is skipped.
+
+    Hidden directories (dot-prefixed: ``.git``, ``.claude``, ``.venv`` ...)
+    and known build/tool directories never contribute documents; files
+    passed explicitly are exempt from this filter.
+    """
+    return any(part in SKIP_DIRS or part.startswith(".") for part in relative.parts[:-1])
+
+
+def _is_excluded(relative: Path, patterns: list[str]) -> bool:
+    """True when any exclude pattern matches the relative path or a component."""
+    posix = relative.as_posix()
+    for pattern in patterns:
+        if fnmatch(posix, pattern) or any(fnmatch(part, pattern) for part in relative.parts):
+            return True
+    return False
+
+
+def href_to_pure_posix(href: str) -> PurePosixPath:
+    """Normalize a link target to a PurePosixPath (URL-decoded, forward slashes)."""
+    return PurePosixPath(unquote(href))
+
+
+#: Block-level token types whose lines are not prose.
+_NON_PROSE_BLOCKS = frozenset(
+    {"fence", "code_block", "math_block", "math_block_label", "html_block"}
+)
+
+#: Inline code span, approximated for masking (the AST carries no positions).
+_CODE_SPAN_RE = re.compile(r"`+[^`]*`+")
+
+#: LaTeX inline/display delimiter: run of backslashes plus one bracket.
+_LATEX_DELIM_RE = re.compile(r"(\\+)([()\[\]])")
+
+
+def prose_line_spans(doc: Document) -> list[tuple[int, str]]:
+    """Yield (line_index, masked_text) for every prose line of a document.
+
+    Lines inside fenced/indented code, math blocks, HTML blocks, and a closed
+    frontmatter block are dropped; inline code spans on kept lines are
+    blanked with spaces (columns preserved). The mask is a regex
+    approximation where markdown-it exposes no positions.
+    """
+    excluded: set[int] = set()
+    for token in doc.tokens:
+        if token.type in _NON_PROSE_BLOCKS and token.map:
+            excluded.update(range(token.map[0], token.map[1]))
+    if doc.frontmatter_range is not None:
+        excluded.add(0)
+        if doc.frontmatter_range[1] is not None:
+            excluded.update(range(doc.frontmatter_range[1]))
+    spans: list[tuple[int, str]] = []
+    for index, line in enumerate(doc.lines):
+        if index in excluded:
+            continue
+        masked = _CODE_SPAN_RE.sub(lambda match: " " * len(match.group()), line)
+        spans.append((index, masked))
+    return spans
+
+
+def latex_delimiter_positions(doc: Document) -> list[tuple[int, int, str]]:
+    """Locate real ``\\(``/`\\)``/``\\[``/`\\]`` delimiters on prose lines.
+
+    A delimiter is real when its backslash run has odd length; ``\\\\(`` is
+    a literal backslash before a plain bracket. Positions come from the
+    code-span-masked lines, so delimiters inside code spans are not seen.
+    """
+    positions: list[tuple[int, int, str]] = []
+    for line_idx, text in prose_line_spans(doc):
+        for match in _LATEX_DELIM_RE.finditer(text):
+            backslashes, char = match.groups()
+            if len(backslashes) % 2 == 1:
+                positions.append((line_idx, match.start(2), char))
+    return positions
+
+
+def iter_links(doc: Document) -> Iterator[tuple[str, int]]:
+    """Yield (href, line) for every link and image target in the document."""
+    for token in doc.tokens:
+        if token.type != "inline":
+            continue
+        line = token.map[0] + 1 if token.map else 1
+        for child in token.children or []:
+            if child.type == "link_open":
+                href = child.attrGet("href")
+            elif child.type == "image":
+                href = child.attrGet("src")
+            else:
+                continue
+            if href:
+                yield href, line
+
+
+@dataclass(frozen=True)
+class InlineMath:
+    """One inline math token located in its parent block's raw content."""
+
+    child: Token  # the math_inline token
+    inline: Token  # the parent inline token
+    offset: int  # 0-based offset of the opening $ within inline.content
+    line: int  # 1-based document line of the opening $
+    col: int  # 1-based column of the opening $
+
+
+def iter_inline_math(doc: Document) -> list[InlineMath]:
+    """Locate every inline math token with its source position.
+
+    Positions come from a cursor-based search of each inline block's raw
+    content (markdown-it gives inline children no positions); a token whose
+    content defeats naive location (escaped ``\\$`` inside) is dropped
+    rather than placed at a wrong position.
+    """
+    result: list[InlineMath] = []
+    for token in doc.tokens:
+        if token.type != "inline":
+            continue
+        cursor = 0
+        for child in token.children or []:
+            if child.type != "math_inline":
+                continue
+            delimited = f"${child.content}$"
+            pos = token.content.find(delimited, cursor)
+            if pos < 0:
+                continue
+            cursor = pos + len(delimited)
+            line, col = doc.line_of_offset(token, pos)
+            result.append(InlineMath(child=child, inline=token, offset=pos, line=line, col=col))
+    return result

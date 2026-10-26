@@ -1,0 +1,130 @@
+"""URL backend: httpx HEAD-then-GET reachability checks with result cache.
+
+Network checking is the one reference job a library does better than hand
+rolled sockets: httpx owns redirects, TLS, and timeouts. Results cache in
+the md-check cache directory for a day so repeated runs do not re-fetch.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+import json
+from pathlib import Path
+import time
+from urllib.parse import urlsplit
+
+import httpx
+
+from md_check.document import Document, iter_links
+from md_check.finding import Finding, Severity
+from md_check.providers.base import CheckContext
+
+RULE_URL_UNREACHABLE = "reference.url-unreachable"
+
+#: How long a cached URL verdict stays fresh (seconds).
+CACHE_TTL_S = 24 * 3600
+
+
+def check_documents(docs: list[Document], context: CheckContext) -> list[Finding]:
+    """Check every http/https link in all documents for reachability."""
+    occurrences: dict[str, list[tuple[Document, int]]] = {}
+    for doc in docs:
+        for href, line in _iter_urls(doc):
+            occurrences.setdefault(href, []).append((doc, line))
+    if not occurrences:
+        return []
+
+    cache_path = context.cache_root / "url-cache.json"
+    cache = _load_cache(cache_path)
+    now = time.time()
+    findings: list[Finding] = []
+    dirty = False
+    with httpx.Client(
+        timeout=context.config.reference.url.timeout_ms / 1000,
+        follow_redirects=True,
+    ) as client:
+        for url, places in occurrences.items():
+            entry = cache.get(url)
+            if isinstance(entry, dict) and now - entry.get("checked", 0) < CACHE_TTL_S:
+                verdict = entry
+            else:
+                verdict = _check_url(url, client, context)
+                cache[url] = {**verdict, "checked": now}
+                dirty = True
+            if not verdict.get("ok"):
+                for doc, line in places:
+                    findings.append(
+                        Finding(
+                            file=str(doc.path),
+                            line=line,
+                            severity=Severity.WARN,
+                            rule=RULE_URL_UNREACHABLE,
+                            message=f"URL {verdict.get('reason') or 'unreachable'}: {url}",
+                        )
+                    )
+    if dirty:
+        _save_cache(cache_path, cache)
+    return findings
+
+
+def _iter_urls(doc: Document) -> Iterator[tuple[str, int]]:
+    """Yield (url, line) for http/https links in one document."""
+    for href, line in iter_links(doc):
+        split = urlsplit(href)
+        if split.scheme in ("http", "https"):
+            yield href, line
+
+
+def _check_url(url: str, client: httpx.Client, context: CheckContext) -> dict:
+    """One URL through the configured methods; one retry on transport errors.
+
+    A definitive HTTP failure (every method answered >= 400) is returned
+    without retry — it is a verdict, not a hiccup. Transport errors are
+    retried once after half a second.
+
+    Returns
+    -------
+    dict
+        ``{"ok": bool, "status": int | None, "reason": str | None}``.
+    """
+    methods = context.config.reference.url.methods
+    for attempt in range(2):
+        try:
+            status: int | None = None
+            for method in methods:
+                response = client.request(method, url)
+                status = response.status_code
+                if status < 400:
+                    return {"ok": True, "status": status, "reason": None}
+                if method == "head" and status in (404, 405, 501):
+                    continue  # HEAD-blind server; the next method answers
+            verdict = {
+                "ok": False,
+                "status": status,
+                "reason": f"unreachable (HTTP {status})",
+            }
+        except httpx.HTTPError as err:
+            if attempt == 1:
+                return {
+                    "ok": False,
+                    "status": None,
+                    "reason": f"check failed ({type(err).__name__})",
+                }
+            time.sleep(0.5)
+            continue
+        return verdict
+    return {"ok": False, "status": None, "reason": "check failed"}
+
+
+def _load_cache(cache_path: Path) -> dict:
+    """Read the URL cache, tolerating absence and corruption."""
+    try:
+        return json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _save_cache(cache_path: Path, cache: dict) -> None:
+    """Write the URL cache, creating the parent directory when needed."""
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(json.dumps(cache, indent=2, sort_keys=True), encoding="utf-8")

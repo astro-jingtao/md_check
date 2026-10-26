@@ -1,0 +1,229 @@
+"""Reference layer: link/image targets, anchors, slug collisions, path case.
+
+External tools do not do cross-file reference analysis: markdownlint checks
+style only (MD051 covers same-file fragments), and URL checkers do not
+resolve project-relative targets against the filesystem, let alone with
+Windows/Linux case awareness. Everything in this provider is built on the
+markdown-it token stream.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import os
+from pathlib import Path, PurePosixPath
+import re
+from urllib.parse import urlsplit
+
+from md_check.document import Document, href_to_pure_posix, iter_links
+from md_check.finding import Finding, Severity
+from md_check.providers.base import CheckContext
+
+RULE_LINK_MISSING = "reference.link-missing"
+RULE_ANCHOR_MISSING = "reference.anchor-missing"
+RULE_SLUG_COLLISION = "reference.slug-collision"
+RULE_PATH_CASE = "reference.path-case-mismatch"
+RULE_MAILTO = "reference.mailto-invalid"
+
+_MAILTO_RE = re.compile(r"^mailto:[^\s@]+@[^\s@]+$")
+
+
+def check_documents(docs: list[Document], context: CheckContext) -> list[Finding]:
+    """Check slug collisions and every link/image target in all documents."""
+    findings: list[Finding] = []
+    index = {doc.absolute_path: doc for doc in docs}
+    for doc in docs:
+        findings.extend(_check_slug_collisions(doc))
+        resolver = _LinkResolver(doc, index, context.notify)
+        for href, line in iter_links(doc):
+            findings.extend(resolver.check(href, line))
+    return findings
+
+
+def _check_slug_collisions(doc: Document) -> list[Finding]:
+    """Warn on headings whose base slug collides with an earlier heading.
+
+    GitHub disambiguates duplicates to ``slug-1``, ``slug-2``; two headings
+    claiming one anchor text means links to the bare slug silently target
+    the first — MD024 does not catch textually different headings that
+    slug-collide (``A-B`` vs ``A B``).
+    """
+    findings: list[Finding] = []
+    first_line: dict[str, int] = {}
+    for heading in doc.headings():
+        if not heading.slug or heading.slug not in first_line:
+            first_line.setdefault(heading.slug, heading.line)
+            continue
+        findings.append(
+            Finding(
+                file=str(doc.path),
+                line=heading.line,
+                severity=Severity.WARN,
+                rule=RULE_SLUG_COLLISION,
+                message=(
+                    f"heading slug '{heading.slug}' collides with the heading "
+                    f"at line {first_line[heading.slug]} "
+                    "(GitHub disambiguates this one to "
+                    f"'{heading.slug}-1')"
+                ),
+            )
+        )
+    return findings
+
+
+class _LinkResolver:
+    """Resolves one document's link targets against the run's documents.
+
+    Parameters
+    ----------
+    doc : Document
+        The document whose links are being checked.
+    index : dict[Path, Document]
+        Documents of this run, by resolved path.
+    notify : Callable[[str], None]
+        Visible note channel for unparseable anchor targets.
+    """
+
+    def __init__(
+        self,
+        doc: Document,
+        index: dict[Path, Document],
+        notify: Callable[[str], None],
+    ) -> None:
+        self.doc = doc
+        self.index = index
+        self.notify = notify
+        self.parsed: dict[Path, Document] = {}
+
+    def check(self, href: str, line: int) -> list[Finding]:
+        """Classify one href and run the checks that apply to it."""
+        split = urlsplit(href)
+        if split.scheme in ("http", "https"):
+            return []  # URL backend owns these (url_check provider)
+        if split.scheme == "mailto":
+            return self._mailto(href, line)
+        if split.scheme and len(split.scheme) > 1:
+            return []  # unknown scheme (ftp:, vscode:, ...) — not verifiable here
+        return self._local(href, line)
+
+    def _mailto(self, href: str, line: int) -> list[Finding]:
+        """Format-check a mailto link."""
+        if _MAILTO_RE.match(href):
+            return []
+        return [
+            _finding(
+                self.doc,
+                line,
+                Severity.WARN,
+                RULE_MAILTO,
+                f"invalid mailto address: {href}",
+            )
+        ]
+
+    def _local(self, href: str, line: int) -> list[Finding]:
+        """Resolve a project-local target and verify its anchor."""
+        target, _, fragment = href.partition("#")
+        doc = self.doc
+        if not target:
+            # Page-internal fragment; empty fragment ('#' or '') anchors nowhere.
+            if fragment:
+                return self._check_anchor(fragment, doc, line)
+            return []
+
+        resolved, mismatches = _resolve_case_sensitive(doc.base_dir, href_to_pure_posix(target))
+        if resolved is None:
+            return [
+                _finding(
+                    doc,
+                    line,
+                    Severity.ERROR,
+                    RULE_LINK_MISSING,
+                    f"link target does not exist: {href}",
+                )
+            ]
+        findings = [
+            _finding(
+                doc,
+                line,
+                Severity.WARN,
+                RULE_PATH_CASE,
+                f"path segment case mismatch: wrote '{written}', actual '{actual}' "
+                "(works on Windows, 404 on case-sensitive systems)",
+            )
+            for written, actual in mismatches
+        ]
+        if fragment and resolved.suffix.lower() in (".md", ".markdown"):
+            target_doc = self._document_for(resolved)
+            if target_doc is not None:
+                findings.extend(self._check_anchor(fragment, target_doc, line))
+            else:
+                self.notify(
+                    f"note: {doc.path}:{line}: cannot parse {resolved} for anchor "
+                    f"verification of '#{fragment}'"
+                )
+        return findings
+
+    def _check_anchor(self, fragment: str, target_doc: Document, line: int) -> list[Finding]:
+        """Verify a fragment against the target document's GitHub anchors."""
+        if fragment in target_doc.effective_anchors():
+            return []
+        return [
+            _finding(
+                self.doc,
+                line,
+                Severity.WARN,
+                RULE_ANCHOR_MISSING,
+                f"anchor '#{fragment}' not found in {target_doc.path}",
+            )
+        ]
+
+    def _document_for(self, resolved: Path) -> Document | None:
+        """Return the parsed document for a resolved path, parsing on demand."""
+        if resolved in self.index:
+            return self.index[resolved]
+        if resolved in self.parsed:
+            return self.parsed[resolved]
+        try:
+            document = Document(resolved)
+        except OSError:
+            return None
+        self.parsed[resolved] = document
+        return document
+
+
+def _resolve_case_sensitive(
+    base: Path, rel: PurePosixPath
+) -> tuple[Path | None, list[tuple[str, str]]]:
+    """Walk a relative path segment by segment against the real filesystem.
+
+    Exact segment names pass through; a segment that only differs in case
+    from the real entry resolves but is recorded as a mismatch; a segment
+    with no case-insensitive match aborts with None.
+    """
+    current = base
+    mismatches: list[tuple[str, str]] = []
+    for segment in rel.parts:
+        if segment in ("", "."):
+            continue
+        if segment == "..":
+            current = current.parent
+            continue
+        try:
+            entries = {entry.name for entry in os.scandir(current)}
+        except OSError:
+            return None, mismatches
+        if segment in entries:
+            current = current / segment
+            continue
+        folded = {name.casefold(): name for name in entries}
+        actual = folded.get(segment.casefold())
+        if actual is None:
+            return None, mismatches
+        mismatches.append((segment, actual))
+        current = current / actual
+    return current, mismatches
+
+
+def _finding(doc: Document, line: int, severity: Severity, rule: str, message: str) -> Finding:
+    """Assemble a finding anchored to a document line."""
+    return Finding(file=str(doc.path), line=line, severity=severity, rule=rule, message=message)

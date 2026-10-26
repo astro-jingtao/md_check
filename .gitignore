@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Claude Code machine state (plans, knowledge mounts)
+.claude/
+
+# md-check runtime cache if placed locally during experiments
+.md-check-cache/
