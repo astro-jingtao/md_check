@@ -1,8 +1,8 @@
-"""Policy provider tests: frontmatter, forbidden words, alt length, required titles."""
+"""Policy provider tests: frontmatter, required titles, forbidden words, alt length."""
 
 from __future__ import annotations
 
-from md_check.config import Config, FrontmatterConfig, PolicyConfig
+from md_check.config import Config, FrontmatterConfig, PolicyConfig, RequiredTitle
 from md_check.finding import Finding
 from md_check.providers import policy
 from tests.conftest import make_context, write_doc
@@ -61,6 +61,50 @@ class TestFrontmatter:
     def test_no_frontmatter_no_required_error(self, tmp_path):
         cfg = PolicyConfig(frontmatter=FrontmatterConfig(required=["title"]))
         assert check(tmp_path, "# Plain\n", cfg) == []
+
+
+class TestRequiredTitles:
+    def test_disabled_by_default(self, tmp_path):
+        assert check(tmp_path, "# Guide\n") == []
+
+    def test_missing_title_flagged(self, tmp_path):
+        cfg = PolicyConfig(required_titles=[RequiredTitle(title="Installation")])
+        result = check(tmp_path, "# Guide\n", cfg)
+        assert result == [("policy.required-title", "required title 'Installation' is missing")]
+
+    def test_present_title_passes(self, tmp_path):
+        cfg = PolicyConfig(required_titles=[RequiredTitle(title="Usage")])
+        assert check(tmp_path, "# Guide\n\n## Usage\n", cfg) == []
+
+    def test_level_constraint_passes(self, tmp_path):
+        cfg = PolicyConfig(required_titles=[RequiredTitle(title="Usage", level=2)])
+        assert check(tmp_path, "# Guide\n\n## Usage\n", cfg) == []
+
+    def test_wrong_level_flagged_at_heading_line(self, tmp_path):
+        cfg = PolicyConfig(required_titles=[RequiredTitle(title="Usage", level=2)])
+        findings = check_findings(tmp_path, "# Guide\n\n### Usage\n", cfg)
+        assert findings[0].rule == "policy.required-title"
+        assert findings[0].line == 3
+        assert "must be at level 2" in findings[0].message
+
+    def test_parent_constraint_passes(self, tmp_path):
+        cfg = PolicyConfig(required_titles=[RequiredTitle(title="Usage", parent="Guide")])
+        assert check(tmp_path, "# Guide\n\n## Usage\n", cfg) == []
+
+    def test_parent_is_transitive(self, tmp_path):
+        cfg = PolicyConfig(required_titles=[RequiredTitle(title="Install", parent="Guide")])
+        assert check(tmp_path, "# Guide\n\n## Setup\n\n### Install\n", cfg) == []
+
+    def test_missing_parent_flagged(self, tmp_path):
+        cfg = PolicyConfig(required_titles=[RequiredTitle(title="Usage", parent="Guide")])
+        result = check(tmp_path, "# Other\n\n## Usage\n", cfg)
+        assert result == [
+            ("policy.required-title", "required title 'Usage' is not nested under 'Guide'")
+        ]
+
+    def test_any_occurrence_satisfies(self, tmp_path):
+        cfg = PolicyConfig(required_titles=[RequiredTitle(title="Setup", level=3)])
+        assert check(tmp_path, "## Setup\n\n# Other\n\n### Setup\n", cfg) == []
 
 
 class TestForbiddenWords:

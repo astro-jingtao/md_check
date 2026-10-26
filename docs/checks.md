@@ -221,6 +221,25 @@ required = ["title", "date"]   # checked when frontmatter exists
 
 Reported as: `doc.md:1: warn: policy.frontmatter-missing-key: frontmatter is missing required key 'date'`.
 
+### `policy.required-title` — built-in
+
+Flags a required title that no heading satisfies: the text is absent, sits at the wrong level, or is not nested under the required parent. A requirement is met when any one heading with the text meets every constraint; the empty list runs no check. markdownlint's MD043 cannot express this — it matches the document's whole heading sequence against a template, with no order-free "must contain".
+
+```toml
+[[policy.required_titles]]
+title = "Installation"          # required heading text
+level = 2                       # optional: exact heading level (1-6)
+parent = "Getting started"      # optional: must nest under this heading text
+```
+
+````markdown
+# Guide
+
+## Usage
+````
+
+With `title = "Installation"` configured, reported as: `doc.md:1: warn: policy.required-title: required title 'Installation' is missing`. A wrong level reports `must be at level 2 but is at level 3` anchored at the heading's line; a failed parent reports `is not nested under 'Getting started'`.
+
 ### `policy.forbidden-word` — built-in
 
 Flags each configured word found in prose. Matching is case-sensitive and substring-based (`TODO` also matches `TODOS`). Scanned: prose lines. Excluded: fenced and indented code, HTML blocks, a closed frontmatter block, inline code spans, and math — display-math blocks and inline `$…$` spans alike.

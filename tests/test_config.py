@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from md_check.config import ConfigError, load_config
+from md_check.config import ConfigError, RequiredTitle, load_config
 
 
 def load(tmp_path, toml_text: str):
@@ -61,6 +61,12 @@ forbidden_words = ["TODO", "FIXME"]
 alt_min_length = 4
 [policy.frontmatter]
 required = ["title"]
+[[policy.required_titles]]
+title = "Usage"
+level = 2
+parent = "Guide"
+[[policy.required_titles]]
+title = "License"
 
 [severity]
 "reference.anchor-missing" = "error"
@@ -73,6 +79,10 @@ required = ["title"]
         assert config.runtime.npm_registry == "https://registry.npmmirror.com"
         assert config.policy.alt_min_length == 4
         assert config.policy.frontmatter.required == ["title"]
+        assert config.policy.required_titles == [
+            RequiredTitle(title="Usage", level=2, parent="Guide"),
+            RequiredTitle(title="License"),
+        ]
         assert config.severity == {
             "reference.anchor-missing": "error",
             "style.MD013": "off",
@@ -91,6 +101,10 @@ class TestInvalidValues:
             ("[reference.url]\nmethods = []\n", "must not be empty"),
             ('[reference.url]\nmethods = ["post"]\n', "unknown methods"),
             ("[policy]\nalt_min_length = -1\n", ">= 0"),
+            ('[policy]\nrequired_titles = "Usage"\n', "array of tables"),
+            ("[[policy.required_titles]]\nlevel = 2\n", "title"),
+            ('[[policy.required_titles]]\ntitle = "Usage"\nlevel = 7\n', "1-6"),
+            ('[[policy.required_titles]]\ntitle = "Usage"\nlevl = 2\n', "unknown keys"),
             ('[runtime]\nauto_download = "yes"\n', "boolean"),
             ('[severity]\n"x" = "fatal"\n', "severity"),
             ("[render]\nmath_engine = 3\n", "string"),

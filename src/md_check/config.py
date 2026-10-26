@@ -140,12 +140,26 @@ class FrontmatterConfig:
 
 
 @dataclass
+class RequiredTitle:
+    """One heading text every document must carry, with optional shape rules.
+
+    ``level`` pins the heading level (1-6); ``parent`` requires the heading
+    to be nested somewhere under a heading with that text.
+    """
+
+    title: str
+    level: int | None = None
+    parent: str | None = None
+
+
+@dataclass
 class PolicyConfig:
     """Project policy rules markdownlint does not cover."""
 
     forbidden_words: list[str] = field(default_factory=list)
     alt_min_length: int = 0  # 0 disables the alt-length check
     frontmatter: FrontmatterConfig = field(default_factory=FrontmatterConfig)
+    required_titles: list[RequiredTitle] = field(default_factory=list)
 
 
 @dataclass
@@ -457,6 +471,38 @@ def _build_policy(path: Path, raw: dict, config: Config) -> None:
         config.policy.frontmatter.required = _expect_str_list(
             path, frontmatter, "required", "policy.frontmatter"
         )
+    if "required_titles" in policy:
+        config.policy.required_titles = _required_titles(path, policy["required_titles"])
+
+
+def _required_titles(path: Path, raw: object) -> list[RequiredTitle]:
+    """Parse and validate the [[policy.required_titles]] array of tables."""
+    where = "policy.required_titles"
+    if not isinstance(raw, list) or not all(isinstance(entry, dict) for entry in raw):
+        msg = f"{path}: {where} must be an array of tables ([[...]] in TOML)"
+        raise ConfigError(msg)
+    titles: list[RequiredTitle] = []
+    for index, entry in enumerate(raw):
+        unknown = set(entry) - {"title", "level", "parent"}
+        if unknown:
+            msg = f"{path}: {where}[{index}]: unknown keys {sorted(unknown)}"
+            raise ConfigError(msg)
+        title = entry.get("title")
+        if not isinstance(title, str) or not title:
+            msg = f"{path}: {where}[{index}].title must be a non-empty string"
+            raise ConfigError(msg)
+        level = entry.get("level")
+        if level is not None and (
+            not isinstance(level, int) or isinstance(level, bool) or not 1 <= level <= 6
+        ):
+            msg = f"{path}: {where}[{index}].level must be an integer 1-6"
+            raise ConfigError(msg)
+        parent = entry.get("parent")
+        if parent is not None and not isinstance(parent, str):
+            msg = f"{path}: {where}[{index}].parent must be a string"
+            raise ConfigError(msg)
+        titles.append(RequiredTitle(title=title, level=level, parent=parent))
+    return titles
 
 
 def _build_files(path: Path, raw: dict, config: Config) -> None:

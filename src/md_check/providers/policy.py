@@ -1,9 +1,10 @@
 """Policy layer: project rules markdownlint does not cover.
 
-Frontmatter content, forbidden words in prose, and image alt length are
-project-policy concerns; markdownlint stops at style. required_headings is
-deliberately absent here — markdownlint's MD043 already covers it and the
-style config is passed through.
+Frontmatter content, forbidden words in prose, image alt length, and
+required titles are project-policy concerns; markdownlint stops at style.
+required_titles covers what markdownlint's MD043 cannot express: MD043
+matches a document's whole heading sequence against a template, never an
+order-free "must contain this title" with level and nesting constraints.
 """
 
 from __future__ import annotations
@@ -11,13 +12,14 @@ from __future__ import annotations
 from markdown_it.token import Token
 import yaml
 
-from md_check.config import PolicyConfig
-from md_check.document import Document, prose_line_spans
+from md_check.config import PolicyConfig, RequiredTitle
+from md_check.document import Document, Heading, prose_line_spans
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
 
 RULE_FRONTMATTER_INVALID = "policy.frontmatter-invalid"
 RULE_FRONTMATTER_KEY = "policy.frontmatter-missing-key"
+RULE_REQUIRED_TITLE = "policy.required-title"
 RULE_FORBIDDEN_WORD = "policy.forbidden-word"
 RULE_ALT_SHORT = "policy.image-alt-short"
 
@@ -28,6 +30,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     findings: list[Finding] = []
     for doc in docs:
         findings.extend(_check_frontmatter(doc, policy))
+        findings.extend(_check_required_titles(doc, policy))
         findings.extend(_check_forbidden_words(doc, policy))
         findings.extend(_check_alt_length(doc, policy))
     return findings
@@ -104,6 +107,81 @@ def _yaml_finding(file: str, start: int, err: yaml.YAMLError) -> Finding:
         rule=RULE_FRONTMATTER_INVALID,
         message=f"frontmatter is not valid YAML: {detail}",
     )
+
+
+def _check_required_titles(doc: Document, policy: PolicyConfig) -> list[Finding]:
+    """Flag required titles that are missing or break their shape rules.
+
+    A requirement is met when any one heading with the required text
+    satisfies every constraint; when none does, the first matching heading's
+    first failing constraint is reported (level before parent).
+    """
+    if not policy.required_titles:
+        return []
+    headings = doc.headings()
+    chains = _ancestor_chains(headings)
+    file = str(doc.path)
+    findings: list[Finding] = []
+    for req in policy.required_titles:
+        matches = [
+            (index, heading) for index, heading in enumerate(headings) if heading.text == req.title
+        ]
+        if not matches:
+            findings.append(
+                Finding(
+                    file=file,
+                    line=1,
+                    severity=Severity.WARN,
+                    rule=RULE_REQUIRED_TITLE,
+                    message=f"required title '{req.title}' is missing",
+                )
+            )
+            continue
+        satisfied = any(_title_satisfies(heading, chains[index], req) for index, heading in matches)
+        if satisfied:
+            continue
+        first = matches[0][1]
+        if req.level is not None and first.level != req.level:
+            message = (
+                f"required title '{req.title}' must be at level {req.level} "
+                f"but is at level {first.level}"
+            )
+        else:
+            message = f"required title '{req.title}' is not nested under '{req.parent}'"
+        findings.append(
+            Finding(
+                file=file,
+                line=first.line,
+                severity=Severity.WARN,
+                rule=RULE_REQUIRED_TITLE,
+                message=message,
+            )
+        )
+    return findings
+
+
+def _ancestor_chains(headings: list[Heading]) -> list[list[Heading]]:
+    """For each heading, the chain of headings it nests under.
+
+    A heading nests under its nearest preceding heading of smaller level,
+    transitively — the stack left after popping every heading of equal or
+    greater level.
+    """
+    chains: list[list[Heading]] = []
+    stack: list[Heading] = []
+    for heading in headings:
+        while stack and stack[-1].level >= heading.level:
+            stack.pop()
+        chains.append(list(stack))
+        stack.append(heading)
+    return chains
+
+
+def _title_satisfies(heading: Heading, chain: list[Heading], req: RequiredTitle) -> bool:
+    """True when one heading occurrence meets the level and parent rules."""
+    if req.level is not None and heading.level != req.level:
+        return False
+    return req.parent is None or req.parent in {ancestor.text for ancestor in chain}
 
 
 def _check_forbidden_words(doc: Document, policy: PolicyConfig) -> list[Finding]:
