@@ -80,66 +80,26 @@ md-check reads `.md-check.toml` from the working directory or any ancestor
 (`--config FILE` overrides). CLI flags win over the file.
 
 ```toml
-[render]
-math_engine = "katex"        # katex | off — no built-in engine exists
-mermaid_engine = "mermaid"   # mermaid | off
-
-[style]
-engine = "markdownlint"      # markdownlint | off
-[style.markdownlint.config]  # markdownlint-cli2 settings, embedded here —
-MD047 = false                # rule ids at this level, options nested:
-[style.markdownlint.config.MD013]
-line_length = 120            # path-bearing keys (config.extends,
-                             # customRules, modulePaths, markdownItPlugins)
-                             # resolve against this file's directory
-
-[reference]
-url_check = "builtin"        # builtin | off
-[reference.url]
-timeout_ms = 10000
-methods = ["head", "get"]
-
-[runtime]
-auto_download = true
-npm_registry = ""            # e.g. https://registry.npmmirror.com
-proxy = ""                   # e.g. http://127.0.0.1:10800
-
 [files]
-exclude = ["inbox"]          # fnmatch patterns; * crosses directory boundaries
+exclude = ["inbox"]            # fnmatch patterns; * crosses directories
+
+[style.markdownlint.config]    # markdownlint-cli2 settings, embedded here
+MD047 = false                  # rule ids at this level, options nested
 
 [policy]
 forbidden_words = ["TODO", "FIXME"]
-alt_min_length = 0           # 0 disables the check
-[policy.frontmatter]
-required = ["title"]         # checked when frontmatter exists
 
-[severity]                   # any rule id can be re-leveled or disabled
-"reference.anchor-missing" = "error"
+[severity]                     # any rule id can be re-leveled or disabled
 "style.MD013" = "off"
 
-[per-file."docs/legacy/*.md"]  # extra handling for files a glob selects
-ignore = ["MD013", "policy."]  # rule ids, bare MD names, or layer prefixes
-[per-file."README.md".severity]  # per-file severity outranks [severity]
-"style.MD040" = "error"
+[per-file."docs/legacy/*.md"]  # per-glob ignores and severity overrides
+ignore = ["MD013"]
 ```
 
-The markdownlint-cli2 linting-semantics keys (`config`, `overrides`,
-`customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`,
-`noInlineConfig`) are the embedded surface; a `.markdownlint-cli2.*` file
-discovered next to a linted file overrides the embedded settings. Keys
-steering the engine's output, file discovery, or fixing
-(`outputFormatters`, `fix`, `globs`, `ignores`, `gitignore`, `noBanner`,
-`noProgress`, `showFound`) are rejected — those jobs belong to md-check.
-
-`[per-file."<glob>"]` sections add per-glob rule handling on top of
-`[severity]`: `ignore` silences rules (exact ids, bare `MD###` names, or
-layer prefixes like `policy.`) for matching files only, and a `severity`
-table re-levels or disables rules per file — outranking the global table.
-Globs match the path as md-check displays it (also its absolute and
-working-directory-relative spellings); `*` crosses `/`.
-
-Per-rule reference with examples and every disabling switch:
-**[docs/checks.md](docs/checks.md)**.
+The complete reference — every section and key, the embedded
+markdownlint-cli2 surface (including `overrides`), and per-file rule
+matching — is **[docs/config.md](docs/config.md)**. Per-rule examples and
+every disabling switch: **[docs/checks.md](docs/checks.md)**.
 
 The cache location defaults to the platform user cache
 (`%LOCALAPPDATA%\md-check` on Windows, `~/.cache/md-check` elsewhere) and

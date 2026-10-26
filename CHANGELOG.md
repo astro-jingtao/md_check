@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- docs/config.md: centralized configuration reference — every `.md-check.toml`
+  section and key, the embedded markdownlint-cli2 surface with a full
+  `overrides` explainer (`filter`, `config`, `combine`), and per-file rule
+  matching. README's configuration section and docs/checks.md now point at
+  it instead of duplicating the details.
+- `[per-file."<glob>"]` sections: `ignore` silences rules (exact ids, bare
+  `MD###` names, layer prefixes) for the files a glob selects, and a
+  per-file `severity` table re-levels or disables rules per file —
+  outranking the global `[severity]` table, so a globally disabled rule can
+  be re-enabled for selected files.
+- `policy.required-title`: required headings with optional constraints —
+  `[[policy.required_titles]]` carries `title`, optional `level` (1-6), and
+  optional `parent` (must nest under that heading text, transitively);
+  satisfied when any heading with the text meets every constraint. Covers
+  the containment shape markdownlint's MD043 (a full-sequence template)
+  cannot express.
+- Inline math `$…$` content is no longer scanned as prose: forbidden-word,
+  `$$` parity, and LaTeX delimiter checks all skip it. This also removes
+  two false positives — `$x$$y$` miscounted as an unpaired `$$`, and a
+  `\(` inside `$…$` misread as an unclosed display delimiter.
+- `policy.frontmatter-invalid` anchors at the YAML parser's own error line
+  and reports the parser's defect wording (the body was already parsed
+  with `yaml.safe_load`).
 - `[style.markdownlint]` embeds the project's markdownlint-cli2
   configuration directly in `.md-check.toml` — one config file for the
   whole tool: rule settings under `[style.markdownlint.config]` (with

@@ -8,19 +8,22 @@ Every finding md-check reports carries a rule id of the form `<layer>.<name>` �
 
 Exit code `2` never reports findings — it means usage, configuration, or environment failure.
 
-Every rule can be re-leveled or disabled from `.md-check.toml`:
+Every rule can be re-leveled or disabled from `.md-check.toml` — globally, or per file:
 
 ```toml
 [severity]
 "reference.anchor-missing" = "error"   # error | warn | info | off
 "style.MD013" = "off"                  # off removes the rule's findings
+
+[per-file."docs/legacy/*.md"]          # silences rules for matching files
+ignore = ["MD013", "policy."]
 ```
 
-Three coarser switches exist next to that:
+The complete configuration reference — every section and key, the embedded markdownlint-cli2 surface, and per-file rule matching — is [config.md](config.md). Three coarser switches exist next to the severity table:
 
 - **Engines** — `[render] math_engine`, `[render] mermaid_engine`, `[style] engine`, `[reference] url_check` accept `off`. Turning an engine off stops its rules only; the built-in rules of the layer keep running.
 - **Layers** — `--no-render` / `--no-reference` / `--no-style` / `--no-policy`, or `--layers render,reference`.
-- **Policy data** — the policy rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, an empty `frontmatter.required` list checks no keys.
+- **Policy data** — the policy rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles.
 
 ## Render layer
 
@@ -173,26 +176,7 @@ Reports markdownlint's full rule set (MD001 through MD059), rule documentation a
 
 Reported as: `doc.md:3: warn: style.MD025: Multiple top-level headings in the same document` (rule description as markdownlint words it).
 
-Rule settings live in `.md-check.toml` under `[style.markdownlint]` — the markdownlint-cli2 configuration, embedded:
-
-```toml
-[style]
-engine = "markdownlint"        # markdownlint | off
-
-[style.markdownlint.config]    # rule settings; rule ids at this level
-MD047 = false                  # disable a rule
-
-[style.markdownlint.config.MD013]  # a rule's options nest under its id
-line_length = 120
-
-[[style.markdownlint.overrides]]
-filter = ["docs/*.md"]         # project-relative globs
-combine = "replace"
-[style.markdownlint.overrides.config]
-MD013 = true
-```
-
-Relative paths (`config.extends = "shared-rules.json"`, `customRules`, `modulePaths`, `markdownItPlugins`) resolve against the .md-check.toml directory. A `.markdownlint-cli2.*` file discovered next to a linted file overrides the embedded settings, exactly as it overrides a project-root config file. Keys steering the engine's output, file discovery, or fixing (`outputFormatters`, `fix`, `globs`, `ignores`, `gitignore`, `noBanner`, `noProgress`, `showFound`) are rejected — those jobs belong to md-check.
+Rule settings live in `.md-check.toml` under `[style.markdownlint]` — the markdownlint-cli2 configuration, embedded verbatim: rule settings under `[style.markdownlint.config]` (rule ids at that level, a rule's options nested under its id), per-glob patches under `[[style.markdownlint.overrides]]`, and the other linting-semantics keys (`customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`, `noInlineConfig`). The full embedded surface — including what an `overrides` entry's `filter`, `config`, and `combine` each mean — is expanded in [config.md](config.md#stylemarkdownlint--embedded-markdownlint-cli2-configuration).
 
 ## Policy layer
 
