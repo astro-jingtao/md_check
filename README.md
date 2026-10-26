@@ -116,6 +116,11 @@ required = ["title"]         # checked when frontmatter exists
 [severity]                   # any rule id can be re-leveled or disabled
 "reference.anchor-missing" = "error"
 "style.MD013" = "off"
+
+[per-file."docs/legacy/*.md"]  # extra handling for files a glob selects
+ignore = ["MD013", "policy."]  # rule ids, bare MD names, or layer prefixes
+[per-file."README.md".severity]  # per-file severity outranks [severity]
+"style.MD040" = "error"
 ```
 
 The markdownlint-cli2 linting-semantics keys (`config`, `overrides`,
@@ -125,6 +130,13 @@ discovered next to a linted file overrides the embedded settings. Keys
 steering the engine's output, file discovery, or fixing
 (`outputFormatters`, `fix`, `globs`, `ignores`, `gitignore`, `noBanner`,
 `noProgress`, `showFound`) are rejected — those jobs belong to md-check.
+
+`[per-file."<glob>"]` sections add per-glob rule handling on top of
+`[severity]`: `ignore` silences rules (exact ids, bare `MD###` names, or
+layer prefixes like `policy.`) for matching files only, and a `severity`
+table re-levels or disables rules per file — outranking the global table.
+Globs match the path as md-check displays it (also its absolute and
+working-directory-relative spellings); `*` crosses `/`.
 
 Per-rule reference with examples and every disabling switch:
 **[docs/checks.md](docs/checks.md)**.

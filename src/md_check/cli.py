@@ -16,7 +16,7 @@ import sys
 from md_check import __version__
 from md_check.config import Config, ConfigError, discover_and_load
 from md_check.document import Document, discover
-from md_check.finding import Finding, Severity, apply_overrides
+from md_check.finding import Finding, Severity, apply_overrides, apply_per_file
 from md_check.providers import (
     base,
     math_katex,
@@ -141,7 +141,10 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
     for provider in _providers(config, layers, runtimes):
         findings.extend(provider.check_documents(documents, context))
 
-    findings = apply_overrides(findings, config.severity)
+    if config.per_file:
+        findings = apply_per_file(findings, config.per_file, config.severity)
+    else:
+        findings = apply_overrides(findings, config.severity)
     color = not args.no_color and sys.stdout.isatty()
     if args.json:
         emit(render_json(findings))

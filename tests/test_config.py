@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from md_check.config import ConfigError, RequiredTitle, load_config
+from md_check.finding import PerFileRules
 
 
 def load(tmp_path, toml_text: str):
@@ -71,6 +72,12 @@ title = "License"
 [severity]
 "reference.anchor-missing" = "error"
 "style.MD013" = "off"
+
+[per-file."docs/legacy/*.md"]
+ignore = ["MD013", "policy.forbidden-word"]
+
+[per-file."README.md".severity]
+"style.MD040" = "error"
 """,
         )
         assert config.render.math_engine == "off"
@@ -86,6 +93,10 @@ title = "License"
         assert config.severity == {
             "reference.anchor-missing": "error",
             "style.MD013": "off",
+        }
+        assert config.per_file == {
+            "docs/legacy/*.md": PerFileRules(ignore=["MD013", "policy.forbidden-word"]),
+            "README.md": PerFileRules(severity={"style.MD040": "error"}),
         }
 
 
@@ -105,6 +116,9 @@ class TestInvalidValues:
             ("[[policy.required_titles]]\nlevel = 2\n", "title"),
             ('[[policy.required_titles]]\ntitle = "Usage"\nlevel = 7\n', "1-6"),
             ('[[policy.required_titles]]\ntitle = "Usage"\nlevl = 2\n', "unknown keys"),
+            ('[per-file."x.md"]\nignore = "MD013"\n', "list of strings"),
+            ('[per-file."x.md".severity]\nMD013 = "fatal"\n', "not one of"),
+            ('[per-file."x.md"]\nignor = ["MD013"]\n', "unknown keys"),
             ('[runtime]\nauto_download = "yes"\n', "boolean"),
             ('[severity]\n"x" = "fatal"\n', "severity"),
             ("[render]\nmath_engine = 3\n", "string"),

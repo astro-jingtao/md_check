@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import tomllib
 
-from md_check.finding import OVERRIDE_VALUES
+from md_check.finding import OVERRIDE_VALUES, PerFileRules
 
 #: File name searched for while walking up from the working directory.
 CONFIG_FILENAME = ".md-check.toml"
@@ -180,6 +180,7 @@ class Config:
     policy: PolicyConfig = field(default_factory=PolicyConfig)
     files: FilesConfig = field(default_factory=FilesConfig)
     severity: dict[str, str] = field(default_factory=dict)
+    per_file: dict[str, PerFileRules] = field(default_factory=dict)
 
 
 def load_config(path: Path) -> Config:
@@ -226,6 +227,7 @@ def _build(path: Path, raw: dict) -> Config:
         "policy",
         "files",
         "severity",
+        "per-file",
     }
     unknown = set(raw) - known_sections
     if unknown:
@@ -240,6 +242,7 @@ def _build(path: Path, raw: dict) -> Config:
     _build_policy(path, raw, config)
     _build_files(path, raw, config)
     _build_severity(path, raw, config)
+    _build_per_file(path, raw, config)
     return config
 
 
@@ -525,6 +528,41 @@ def _build_severity(path: Path, raw: dict, config: Config) -> None:
             msg = f"{path}: severity.{rule}: {value!r} is not one of {sorted(OVERRIDE_VALUES)}"
             raise ConfigError(msg)
         config.severity[rule] = value
+
+
+def _build_per_file(path: Path, raw: dict, config: Config) -> None:
+    """Validate and apply the [per-file."<glob>"] sections."""
+    if "per-file" not in raw:
+        return
+    section = raw["per-file"]
+    if not isinstance(section, dict):
+        msg = f"{path}: [per-file] must be a table of per-glob tables"
+        raise ConfigError(msg)
+    for glob, entry in section.items():
+        where = f'per-file."{glob}"'
+        if not isinstance(entry, dict):
+            msg = f"{path}: [{where}] must be a table"
+            raise ConfigError(msg)
+        unknown = set(entry) - {"ignore", "severity"}
+        if unknown:
+            msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
+            raise ConfigError(msg)
+        rules = PerFileRules()
+        if "ignore" in entry:
+            rules.ignore = _expect_str_list(path, entry, "ignore", where)
+        severity = entry.get("severity", {})
+        if not isinstance(severity, dict):
+            msg = f"{path}: {where}.severity must be a table"
+            raise ConfigError(msg)
+        for rule, value in severity.items():
+            if not isinstance(value, str) or value not in OVERRIDE_VALUES:
+                msg = (
+                    f"{path}: {where}.severity.{rule}: "
+                    f"{value!r} is not one of {sorted(OVERRIDE_VALUES)}"
+                )
+                raise ConfigError(msg)
+            rules.severity[rule] = value
+        config.per_file[glob] = rules
 
 
 def _table(path: Path, parent: dict, name: str) -> dict:

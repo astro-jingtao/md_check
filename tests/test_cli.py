@@ -120,6 +120,37 @@ class TestSeverityOverride:
         assert "0 errors" in out
 
 
+class TestPerFileRules:
+    def test_per_file_ignore_silences_one_file(self, tmp_path, capsys):
+        loud = tmp_path / "loud.md"
+        loud.write_text("# T\n\n```\nunclosed\n", encoding="utf-8")
+        legacy = tmp_path / "legacy.md"
+        legacy.write_text("# T\n\n```\nunclosed\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            ENGINES_OFF + '\n[per-file."*legacy.md"]\nignore = ["render.fence-unclosed"]\n',
+            encoding="utf-8",
+        )
+        code = main(["--config", str(config), str(loud), str(legacy)])
+        out = capsys.readouterr().out
+        assert code == 1
+        assert "loud.md" in out
+        assert "legacy.md" not in out
+
+    def test_per_file_severity_upgrades_to_error(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_text("# A\n\n[x](#nope)\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            ENGINES_OFF + '\n[per-file."*doc.md".severity]\n"reference.anchor-missing" = "error"\n',
+            encoding="utf-8",
+        )
+        code = main(["--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 1
+        assert "error: reference.anchor-missing" in out
+
+
 class TestNoDegradationContract:
     def test_style_engine_missing_without_download_exits_two(self, tmp_path, capsys, monkeypatch):
         monkeypatch.setenv("MD_CHECK_CACHE", str(tmp_path / "empty-cache"))
