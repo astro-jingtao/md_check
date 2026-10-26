@@ -53,16 +53,7 @@ def _check_frontmatter(doc: Document, policy: PolicyConfig) -> list[Finding]:
     try:
         data = yaml.safe_load(body)
     except yaml.YAMLError as err:
-        first = str(err).splitlines()[0]
-        return [
-            Finding(
-                file=file,
-                line=start + 1,
-                severity=Severity.WARN,
-                rule=RULE_FRONTMATTER_INVALID,
-                message=f"frontmatter is not valid YAML: {first}",
-            )
-        ]
+        return [_yaml_finding(file, start, err)]
     if data is None:
         data = {}
     if not isinstance(data, dict):
@@ -86,6 +77,33 @@ def _check_frontmatter(doc: Document, policy: PolicyConfig) -> list[Finding]:
         )
         for key in missing
     ]
+
+
+def _yaml_finding(file: str, start: int, err: yaml.YAMLError) -> Finding:
+    """Map a YAML error onto an anchored frontmatter-invalid finding.
+
+    The frontmatter body is parsed for real (``yaml.safe_load``), so marked
+    errors — scanner/parser failures — carry the offending position inside
+    the body, which starts one line below the opening ``---``; the finding
+    anchors there. Unmarked errors anchor at the block's first line. The
+    message states the parser's own defect wording (``expected ',' or ']'``),
+    not the str(err) context preamble.
+    """
+    line = start + 1
+    detail = str(err).splitlines()[0]
+    if isinstance(err, yaml.MarkedYAMLError):
+        mark = err.problem_mark or err.context_mark
+        if mark is not None:
+            line = start + 2 + mark.line
+        if err.problem:
+            detail = err.problem
+    return Finding(
+        file=file,
+        line=line,
+        severity=Severity.WARN,
+        rule=RULE_FRONTMATTER_INVALID,
+        message=f"frontmatter is not valid YAML: {detail}",
+    )
 
 
 def _check_forbidden_words(doc: Document, policy: PolicyConfig) -> list[Finding]:

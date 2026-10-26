@@ -1,20 +1,25 @@
-"""Policy provider tests: frontmatter, forbidden words, alt length."""
+"""Policy provider tests: frontmatter, forbidden words, alt length, required titles."""
 
 from __future__ import annotations
 
 from md_check.config import Config, FrontmatterConfig, PolicyConfig
+from md_check.finding import Finding
 from md_check.providers import policy
 from tests.conftest import make_context, write_doc
 
 
 def check(tmp_path, text: str, policy_cfg: PolicyConfig | None = None) -> list[tuple[str, str]]:
     """Run the policy provider over one document; return (rule, message)."""
+    return [(f.rule, f.message) for f in check_findings(tmp_path, text, policy_cfg)]
+
+
+def check_findings(tmp_path, text: str, policy_cfg: PolicyConfig | None = None) -> list[Finding]:
+    """Run the policy provider over one document; return the findings."""
     config = Config()
     if policy_cfg is not None:
         config.policy = policy_cfg
     doc = write_doc(tmp_path, "a.md", text)
-    findings = policy.check_documents([doc], make_context(tmp_path, config=config))
-    return [(f.rule, f.message) for f in findings]
+    return policy.check_documents([doc], make_context(tmp_path, config=config))
 
 
 class TestFrontmatter:
@@ -35,6 +40,12 @@ class TestFrontmatter:
         result = check(tmp_path, "---\n: :\n[]\n---\n")
         assert [r for r, _ in result] == ["policy.frontmatter-invalid"]
         assert "YAML" in result[0][1]
+
+    def test_invalid_yaml_anchors_at_error_line(self, tmp_path):
+        findings = check_findings(tmp_path, "---\ntitle: T\nbad: [unclosed\n---\n")
+        assert findings[0].rule == "policy.frontmatter-invalid"
+        assert findings[0].line == 3  # the flow-sequence error is on body line 2
+        assert "expected" in findings[0].message
 
     def test_non_mapping_frontmatter_warns(self, tmp_path):
         result = check(tmp_path, "---\n- a\n- b\n---\n")

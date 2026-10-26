@@ -200,7 +200,7 @@ Policy asks whether project rules on content are satisfied. Each policy rule run
 
 ### `policy.frontmatter-invalid` — built-in
 
-Flags a frontmatter block (the document's first line is exactly `---`, closed by a later `---` or `...` line) that never closes, whose body is not valid YAML, or whose YAML is not a mapping of keys to values.
+Flags a frontmatter block (the document's first line is exactly `---`, closed by a later `---` or `...` line) that never closes, whose body is not valid YAML, or whose YAML is not a mapping of keys to values. The body is parsed with a real YAML parser (`yaml.safe_load`), and a parse failure is reported with the parser's own defect wording, anchored at the offending line of the frontmatter body.
 
 ````markdown
 ---
@@ -208,7 +208,7 @@ title: [unclosed flow
 ---
 ````
 
-Reported as: `doc.md:1: warn: policy.frontmatter-invalid: frontmatter is not valid YAML: …`.
+Reported as: `doc.md:2: warn: policy.frontmatter-invalid: frontmatter is not valid YAML: expected ',' or ']', but got '<stream end>'`.
 
 ### `policy.frontmatter-missing-key` — built-in
 
