@@ -46,6 +46,14 @@ Exit codes: `0` no errors (warnings allowed), `1` error findings, `2`
 usage, configuration, or environment failure (including an enabled engine
 whose packages cannot be made available).
 
+### Claude Code skill
+
+The package ships a Claude Agent Skill that runs md-check as a project's
+Markdown gate. `python -m md_check.skills` prints the skill directory and
+the deployment guide (`SKILL-DEPLOY.md` inside the package); link the
+directory into `~/.claude/skills/` or a project's `.claude/skills/` per
+that guide. Code reaches the directory through `md_check.skills.skill_dir()`.
+
 ## Layers and rules
 
 | Layer | Rule | Source | What it checks |

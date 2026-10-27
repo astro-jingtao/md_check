@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The package ships a Claude Agent Skill under `md_check.skills`:
+  `python -m md_check.skills` prints the skill directory and the
+  deployment guide (`SKILL-DEPLOY.md`, also inside the package), and
+  `md_check.skills.skill_dir()` returns the deployable directory for
+  programmatic linking.
 - docs/config.md: centralized configuration reference — every `.md-check.toml`
   section and key, the embedded markdownlint-cli2 surface with a full
   `overrides` explainer (`filter`, `config`, `combine`), and per-file rule
