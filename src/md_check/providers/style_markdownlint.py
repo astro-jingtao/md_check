@@ -13,6 +13,7 @@ the project says so via ``[severity]``.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -20,7 +21,7 @@ import subprocess
 import nodejs_wheel
 
 from md_check.document import Document
-from md_check.finding import Finding, Severity
+from md_check.finding import Finding, Severity, match_per_file_entry
 from md_check.providers.base import CheckContext
 from md_check.runtime import ToolFailureError
 from md_check.util import scratch_dir
@@ -64,20 +65,25 @@ def _run_batch(
     suffix (markdownlint-cli2 parses by file name); it embeds the project's
     ``[style.markdownlint]`` settings verbatim below md-check's output
     formatter, which stays the last key so it can never be overridden from
-    the TOML side (the loader already rejects the reserved key). The process
-    runs with the config file's directory as working directory, so the
-    engine names files project-relative — the form ``overrides`` filters
-    match against, exactly as in a project-run markdownlint-cli2.
+    the TOML side (the loader already rejects the reserved key). Per-file
+    ``markdownlint`` settings join as engine ``overrides`` whose filters
+    name the matching batch files exactly, spelled relative to the engine's
+    working directory. The process runs with the config file's directory as
+    working directory, so those spellings stay project-relative, exactly as
+    in a project-run markdownlint-cli2.
     """
     run_cwd = (
         context.config.source.parent if context.config.source is not None else Path.cwd()
     ).resolve()
+    overrides = _per_file_overrides(batch, context, run_cwd)
     with scratch_dir() as scratch:
         results_path = scratch / "markdownlint-results.json"
         base_config = {
             **context.config.style.markdownlint.settings,
             "outputFormatters": [["markdownlint-cli2-formatter-json", {"name": str(results_path)}]],
         }
+        if overrides:
+            base_config["overrides"] = overrides
         config_path = scratch / "md-check-base.markdownlint-cli2.jsonc"
         config_path.write_text(json.dumps(base_config, ensure_ascii=False), encoding="utf-8")
         args = [
@@ -110,6 +116,50 @@ def _run_batch(
             )
         raw = json.loads(results_path.read_text(encoding="utf-8"))
     return _map_findings(raw, by_path, run_cwd)
+
+
+def _per_file_overrides(batch: list[Document], context: CheckContext, run_cwd: Path) -> list[dict]:
+    """Translate per-file ``markdownlint`` settings into engine overrides.
+
+    md-check owns the file list, so no glob ever reaches the engine: each
+    entry's filter names the batch files its section selects, spelled
+    relative to the engine's working directory (the form the engine matches
+    against). A file is claimed by the first section whose glob matches it —
+    the same ``match_per_file_entry`` the finding pipeline uses — so
+    engine-level and finding-level handling always agree on which section
+    governs a file. Sections selecting nothing in this batch contribute no
+    entry.
+    """
+    per_file = context.config.per_file
+    entries: list[dict] = []
+    for rules in per_file.values():
+        if rules.markdownlint is None:
+            continue
+        matched = [doc for doc in batch if match_per_file_entry(str(doc.path), per_file) is rules]
+        if not matched:
+            continue
+        entries.append(
+            {
+                "filter": [_engine_relative(doc.absolute_path, run_cwd) for doc in matched],
+                "config": rules.markdownlint.config,
+                "combine": rules.markdownlint.combine,
+            }
+        )
+    return entries
+
+
+def _engine_relative(path: Path, run_cwd: Path) -> str:
+    """Spell a document path the way the engine matches filter globs.
+
+    Relative to the engine's working directory, forward slashes; across
+    drives (Windows) there is no relative spelling, and the absolute one is
+    returned — the same name the engine itself reports such files under.
+    """
+    try:
+        relative = os.path.relpath(path, run_cwd)
+    except ValueError:
+        return path.as_posix()
+    return relative.replace("\\", "/")
 
 
 def _map_findings(raw: list[dict], by_path: dict[Path, Document], run_cwd: Path) -> list[Finding]:

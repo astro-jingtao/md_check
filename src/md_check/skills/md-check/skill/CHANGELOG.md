@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-10-28
+
+### Changed
+
+- Configuration map: per-glob markdownlint rule settings now live under `[per-file."<glob>".markdownlint]` (`config` + optional `combine`), and `[[style.markdownlint.overrides]]` is no longer accepted — the config table rows reflect the single per-file entry.
+
 ## 2026-10-27
 
 ### Added

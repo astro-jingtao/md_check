@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import tomllib
 
-from md_check.finding import OVERRIDE_VALUES, PerFileRules
+from md_check.finding import OVERRIDE_VALUES, PerFileMarkdownlint, PerFileRules
 
 #: File name searched for while walking up from the working directory.
 CONFIG_FILENAME = ".md-check.toml"
@@ -37,14 +37,14 @@ MARKDOWNLINT_ALLOWED_KEYS = frozenset(
         "markdownItPlugins",
         "modulePaths",
         "noInlineConfig",
-        "overrides",
     }
 )
 
 #: Reserved markdownlint-cli2 keys and the reason md-check rejects them:
 #: md-check wires the engine's JSON output formatter (the engine's console
 #: output is captured, never shown), owns which files get linted
-#: (``[files]``), and never rewrites the documents it checks.
+#: (``[files]``), never rewrites the documents it checks, and keeps
+#: per-file rule patches in one place (``[per-file]``).
 _MARKDOWNLINT_RESERVED_REASONS = {
     "outputFormatters": "md-check wires its own JSON output formatter",
     "noBanner": "the engine's console output is captured, not shown",
@@ -54,6 +54,7 @@ _MARKDOWNLINT_RESERVED_REASONS = {
     "globs": "file selection belongs to md-check's [files] section",
     "ignores": "file selection belongs to md-check's [files] section",
     "gitignore": "file selection belongs to md-check's [files] section",
+    "overrides": 'per-glob rule settings belong in [per-file."<glob>".markdownlint]',
 }
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -77,16 +78,16 @@ class MarkdownlintConfig:
 
     ``settings`` carries a project's markdownlint-cli2 configuration written
     verbatim as TOML under ``[style.markdownlint]`` — the linting-semantics
-    keys of a ``.markdownlint-cli2.jsonc`` file (``config``, ``overrides``,
+    keys of a ``.markdownlint-cli2.jsonc`` file (``config``,
     ``customRules``, ``frontMatter``, ``markdownItPlugins``, ``modulePaths``,
     ``noInlineConfig``). md-check feeds it to markdownlint-cli2 as the base
     configuration; ``.markdownlint-cli2.*`` files discovered next to linted
-    files still override it. Keys steering output, file discovery, or fixing
-    are reserved and rejected at load time, values must be
-    JSON-representable, and relative paths and globs (``config.extends``,
-    ``overrides`` filters, ``customRules``, ``modulePaths``,
-    ``markdownItPlugins`` module references) resolve against the directory
-    of the .md-check.toml they came from.
+    files still override it. Keys steering output, file discovery, fixing,
+    or per-file patching are reserved and rejected at load time, values must
+    be JSON-representable, and relative paths (``config.extends``,
+    ``customRules``, ``modulePaths``, ``markdownItPlugins`` module
+    references) resolve against the directory of the .md-check.toml they
+    came from.
     """
 
     settings: dict = field(default_factory=dict)
@@ -299,37 +300,8 @@ def _markdownlint_settings(path: Path, table: dict) -> dict:
         raise ConfigError(msg)
     settings = dict(table)
     _validate_jsonish(path, settings, "style.markdownlint")
-    _validate_overrides(path, settings.get("overrides"))
     _resolve_markdownlint_paths(settings, path.parent.resolve())
     return settings
-
-
-def _validate_overrides(path: Path, overrides: object) -> None:
-    """Check the overrides shape markdownlint-cli2 requires.
-
-    Each entry needs ``filter`` (a list of globs), ``config`` (a table), and
-    ``combine`` (``merge`` or ``replace``); anything else reaches the engine
-    and dies inside it as an opaque TypeError, so md-check rejects it here.
-    """
-    if overrides is None:
-        return
-    where = "style.markdownlint.overrides"
-    if not isinstance(overrides, list):
-        msg = f"{path}: {where} must be an array of override tables ([[...]] in TOML)"
-        raise ConfigError(msg)
-    for index, entry in enumerate(overrides):
-        if not isinstance(entry, dict):
-            msg = f"{path}: {where}[{index}] must be a table"
-            raise ConfigError(msg)
-        if not isinstance(entry.get("filter"), list) or not isinstance(entry.get("config"), dict):
-            msg = (
-                f"{path}: {where}[{index}] needs a 'filter' list of globs and a "
-                "'config' table of rule settings"
-            )
-            raise ConfigError(msg)
-        if entry.get("combine") not in ("merge", "replace"):
-            msg = f'{path}: {where}[{index}].combine must be "merge" or "replace"'
-            raise ConfigError(msg)
 
 
 def _validate_jsonish(path: Path, value: object, where: str) -> None:
@@ -366,10 +338,7 @@ def _resolve_markdownlint_paths(settings: dict, base: Path) -> None:
     it reads them from (``customRules``, ``modulePaths``,
     ``markdownItPlugins`` module references, ``config.extends``) are
     rewritten against ``base``, because the config md-check generates lives
-    in a scratch directory. ``overrides`` filters stay verbatim: the engine
-    matches them against paths relative to its working directory, which
-    md-check sets to the config file's directory, so project-relative globs
-    work as written. Everything else passes through untouched.
+    in a scratch directory. Everything else passes through untouched.
     """
     if isinstance(settings.get("customRules"), list):
         settings["customRules"] = [
@@ -539,30 +508,64 @@ def _build_per_file(path: Path, raw: dict, config: Config) -> None:
         msg = f"{path}: [per-file] must be a table of per-glob tables"
         raise ConfigError(msg)
     for glob, entry in section.items():
-        where = f'per-file."{glob}"'
-        if not isinstance(entry, dict):
-            msg = f"{path}: [{where}] must be a table"
+        config.per_file[glob] = _per_file_rules(path, glob, entry)
+
+
+def _per_file_rules(path: Path, glob: str, entry: object) -> PerFileRules:
+    """Parse one ``[per-file."<glob>"]`` table into PerFileRules."""
+    where = f'per-file."{glob}"'
+    if not isinstance(entry, dict):
+        msg = f"{path}: [{where}] must be a table"
+        raise ConfigError(msg)
+    unknown = set(entry) - {"ignore", "severity", "markdownlint"}
+    if unknown:
+        msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
+        raise ConfigError(msg)
+    rules = PerFileRules()
+    if "ignore" in entry:
+        rules.ignore = _expect_str_list(path, entry, "ignore", where)
+    if "markdownlint" in entry:
+        rules.markdownlint = _per_file_markdownlint(path, entry["markdownlint"], where)
+    severity = entry.get("severity", {})
+    if not isinstance(severity, dict):
+        msg = f"{path}: {where}.severity must be a table"
+        raise ConfigError(msg)
+    for rule, value in severity.items():
+        if not isinstance(value, str) or value not in OVERRIDE_VALUES:
+            msg = (
+                f"{path}: {where}.severity.{rule}: "
+                f"{value!r} is not one of {sorted(OVERRIDE_VALUES)}"
+            )
             raise ConfigError(msg)
-        unknown = set(entry) - {"ignore", "severity"}
-        if unknown:
-            msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
-            raise ConfigError(msg)
-        rules = PerFileRules()
-        if "ignore" in entry:
-            rules.ignore = _expect_str_list(path, entry, "ignore", where)
-        severity = entry.get("severity", {})
-        if not isinstance(severity, dict):
-            msg = f"{path}: {where}.severity must be a table"
-            raise ConfigError(msg)
-        for rule, value in severity.items():
-            if not isinstance(value, str) or value not in OVERRIDE_VALUES:
-                msg = (
-                    f"{path}: {where}.severity.{rule}: "
-                    f"{value!r} is not one of {sorted(OVERRIDE_VALUES)}"
-                )
-                raise ConfigError(msg)
-            rules.severity[rule] = value
-        config.per_file[glob] = rules
+        rules.severity[rule] = value
+    return rules
+
+
+def _per_file_markdownlint(path: Path, table: object, where: str) -> PerFileMarkdownlint:
+    """Parse the ``markdownlint`` sub-table of one per-file section.
+
+    ``config`` holds the rule settings (same shape as
+    ``[style.markdownlint.config]``), ``combine`` how they meet the base
+    table; the shape is checked here so a wrong value never reaches the
+    engine, where it would die as an opaque TypeError.
+    """
+    if not isinstance(table, dict):
+        msg = f"{path}: {where}.markdownlint must be a table"
+        raise ConfigError(msg)
+    unknown = set(table) - {"config", "combine"}
+    if unknown:
+        msg = f"{path}: {where}.markdownlint: unknown keys {sorted(unknown)}"
+        raise ConfigError(msg)
+    combine = table.get("combine", "merge")
+    if combine not in ("merge", "replace"):
+        msg = f'{path}: {where}.markdownlint.combine must be "merge" or "replace"'
+        raise ConfigError(msg)
+    config = table.get("config", {})
+    if not isinstance(config, dict):
+        msg = f"{path}: {where}.markdownlint.config must be a table of rule settings"
+        raise ConfigError(msg)
+    _validate_jsonish(path, config, f"{where}.markdownlint.config")
+    return PerFileMarkdownlint(config=dict(config), combine=combine)
 
 
 def _table(path: Path, parent: dict, name: str) -> dict:

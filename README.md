@@ -100,13 +100,16 @@ forbidden_words = ["TODO", "FIXME"]
 [severity]                     # any rule id can be re-leveled or disabled
 "style.MD013" = "off"
 
-[per-file."docs/legacy/*.md"]  # per-glob ignores and severity overrides
+[per-file."docs/legacy/*.md"]  # per-glob ignores, severity, and rule settings
 ignore = ["MD013"]
+
+[per-file."CHANGELOG.md".markdownlint.config]
+MD013 = { line_length = 120 }  # engine-level settings, only for these files
 ```
 
 The complete reference — every section and key, the embedded
-markdownlint-cli2 surface (including `overrides`), and per-file rule
-matching — is **[docs/config.md](docs/config.md)**. Per-rule examples and
+markdownlint-cli2 surface, and per-file rule matching — is
+**[docs/config.md](docs/config.md)**. Per-rule examples and
 every disabling switch: **[docs/checks.md](docs/checks.md)**.
 
 The cache location defaults to the platform user cache

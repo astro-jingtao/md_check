@@ -51,6 +51,22 @@ class Finding:
 
 
 @dataclass
+class PerFileMarkdownlint:
+    """Engine-level markdownlint settings for the files a per-file glob selects.
+
+    ``config`` holds a markdownlint rule-settings table (the shape of
+    ``[style.markdownlint.config]``); ``combine`` says how it meets the base
+    table — ``merge`` (default) layers it on top, ``replace`` lints matching
+    files with only this table. Unlike ``ignore``/``severity``, which act on
+    findings after the engine produced them, this changes what the engine
+    does: rule parameters and enable/disable at the source.
+    """
+
+    config: dict = field(default_factory=dict)
+    combine: str = "merge"
+
+
+@dataclass
 class PerFileRules:
     """Rule handling for the files a per-file glob selects.
 
@@ -58,10 +74,14 @@ class PerFileRules:
     files; ``severity`` holds per-rule severity entries that outrank the
     global ``[severity]`` table — a rule disabled globally can be enabled
     again here, and ``"off"`` here disables it for these files alone.
+    ``markdownlint`` carries engine-level rule settings applied before
+    findings exist (parameters, enable/disable), merged into the style
+    engine's configuration for these files alone.
     """
 
     ignore: list[str] = field(default_factory=list)
     severity: dict[str, str] = field(default_factory=dict)
+    markdownlint: PerFileMarkdownlint | None = None
 
 
 def apply_overrides(findings: list[Finding], overrides: dict[str, str]) -> list[Finding]:
@@ -123,7 +143,7 @@ def apply_per_file(
     """
     result: list[Finding] = []
     for original in findings:
-        entry = _match_entry(original.file, per_file)
+        entry = match_per_file_entry(original.file, per_file)
         override: str | None = None
         if entry is not None:
             override = _selected(entry.severity, original.rule)
@@ -173,8 +193,13 @@ def _selected(overrides: dict[str, str], rule: str) -> str | None:
     return None
 
 
-def _match_entry(file: str, per_file: dict[str, PerFileRules]) -> PerFileRules | None:
-    """The first entry whose glob selects this file."""
+def match_per_file_entry(file: str, per_file: dict[str, PerFileRules]) -> PerFileRules | None:
+    """The first per-file entry whose glob selects this file.
+
+    Shared by the finding pipeline (severity/ignore application) and the
+    style provider (engine-level ``markdownlint`` settings), so both agree
+    on which section governs a file when several globs match.
+    """
     if not per_file:
         return None
     candidates = _glob_candidates(file)

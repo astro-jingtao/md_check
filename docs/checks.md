@@ -176,7 +176,7 @@ Reports markdownlint's full rule set (MD001 through MD059), rule documentation a
 
 Reported as: `doc.md:3: warn: style.MD025: Multiple top-level headings in the same document` (rule description as markdownlint words it).
 
-Rule settings live in `.md-check.toml` under `[style.markdownlint]` — the markdownlint-cli2 configuration, embedded verbatim: rule settings under `[style.markdownlint.config]` (rule ids at that level, a rule's options nested under its id), per-glob patches under `[[style.markdownlint.overrides]]`, and the other linting-semantics keys (`customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`, `noInlineConfig`). The full embedded surface — including what an `overrides` entry's `filter`, `config`, and `combine` each mean — is expanded in [config.md](config.md#stylemarkdownlint--embedded-markdownlint-cli2-configuration).
+Rule settings live in `.md-check.toml` under `[style.markdownlint]` — the markdownlint-cli2 configuration, embedded verbatim: rule settings under `[style.markdownlint.config]` (rule ids at that level, a rule's options nested under its id) and the other linting-semantics keys (`customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`, `noInlineConfig`); per-file rule settings — parameters, per-file enable/disable — live under `[per-file."<glob>".markdownlint]`. The full embedded surface is expanded in [config.md](config.md#stylemarkdownlint--embedded-markdownlint-cli2-configuration).
 
 ## Policy layer
 

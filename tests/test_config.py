@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from md_check.config import ConfigError, RequiredTitle, load_config
-from md_check.finding import PerFileRules
+from md_check.finding import PerFileMarkdownlint, PerFileRules
 
 
 def load(tmp_path, toml_text: str):
@@ -76,6 +76,9 @@ title = "License"
 [per-file."docs/legacy/*.md"]
 ignore = ["MD013", "policy.forbidden-word"]
 
+[per-file."CHANGELOG.md".markdownlint.config]
+MD013 = { line_length = 120 }
+
 [per-file."README.md".severity]
 "style.MD040" = "error"
 """,
@@ -96,6 +99,9 @@ ignore = ["MD013", "policy.forbidden-word"]
         }
         assert config.per_file == {
             "docs/legacy/*.md": PerFileRules(ignore=["MD013", "policy.forbidden-word"]),
+            "CHANGELOG.md": PerFileRules(
+                markdownlint=PerFileMarkdownlint(config={"MD013": {"line_length": 120}})
+            ),
             "README.md": PerFileRules(severity={"style.MD040": "error"}),
         }
 
@@ -119,6 +125,14 @@ class TestInvalidValues:
             ('[per-file."x.md"]\nignore = "MD013"\n', "list of strings"),
             ('[per-file."x.md".severity]\nMD013 = "fatal"\n', "not one of"),
             ('[per-file."x.md"]\nignor = ["MD013"]\n', "unknown keys"),
+            ('[per-file."x.md"]\nmarkdownlint = "MD040"\n', "must be a table"),
+            ('[per-file."x.md".markdownlint]\nconfig = "x"\n', "table of rule settings"),
+            ('[per-file."x.md".markdownlint]\ncombine = "mix"\n', "merge"),
+            ('[per-file."x.md".markdownlint]\nfilters = ["x"]\n', "unknown keys"),
+            (
+                '[per-file."x.md".markdownlint.config]\nMD013 = 1979-05-27\n',
+                "representable in JSON",
+            ),
             ('[runtime]\nauto_download = "yes"\n', "boolean"),
             ('[severity]\n"x" = "fatal"\n', "severity"),
             ("[render]\nmath_engine = 3\n", "string"),
@@ -164,26 +178,39 @@ class TestMarkdownlintEmbed:
         extends = config.style.markdownlint.settings["config"]["extends"]
         assert extends == [absolute, (tmp_path / "shared.json").resolve().as_posix()]
 
-    def test_overrides_filters_stay_verbatim(self, tmp_path):
+    def test_per_file_markdownlint_defaults_to_merge(self, tmp_path):
         config = load(
             tmp_path,
-            "[[style.markdownlint.overrides]]\n"
-            'filter = ["docs/**", "!docs/keep.md"]\n'
-            'combine = "replace"\n'
-            "[style.markdownlint.overrides.config]\nMD040 = false\n",
+            '[per-file."docs/**"]\nignore = ["MD013"]\n\n'
+            '[per-file."docs/**".markdownlint.config]\nMD040 = false\n',
         )
-        assert config.style.markdownlint.settings["overrides"][0]["filter"] == [
-            "docs/**",
-            "!docs/keep.md",
-        ]
+        rules = config.per_file["docs/**"]
+        assert rules.markdownlint == PerFileMarkdownlint(config={"MD040": False})
+        assert "overrides" not in config.style.markdownlint.settings
 
-    def test_overrides_object_shape_rejected(self, tmp_path):
-        with pytest.raises(ConfigError, match="overrides"):
+    def test_per_file_markdownlint_replace_round_trips(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[per-file."CHANGELOG.md".markdownlint]\ncombine = "replace"\n\n'
+            '[per-file."CHANGELOG.md".markdownlint.config]\n'
+            "MD013 = { line_length = 120 }\n",
+        )
+        assert config.per_file["CHANGELOG.md"].markdownlint == PerFileMarkdownlint(
+            config={"MD013": {"line_length": 120}}, combine="replace"
+        )
+
+    def test_style_markdownlint_overrides_rejected_with_migration_hint(self, tmp_path):
+        with pytest.raises(ConfigError) as excinfo:
             load(
                 tmp_path,
-                '[style.markdownlint]\noverrides = { filter = ["x"], combine = "merge", '
-                "config = {} }\n",
+                "[[style.markdownlint.overrides]]\n"
+                'filter = ["doc.md"]\n'
+                'combine = "merge"\n'
+                "[style.markdownlint.overrides.config]\nMD040 = false\n",
             )
+        message = str(excinfo.value)
+        assert "reserved by md-check" in message
+        assert 'per-file."<glob>".markdownlint' in message
 
     def test_custom_rules_split_packages_from_paths(self, tmp_path):
         config = load(

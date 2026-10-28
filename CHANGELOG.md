@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Per-glob markdownlint rule settings moved into `[per-file."<glob>"]`:
+  a `markdownlint` sub-table carries `config` (rule settings, same shape
+  as `[style.markdownlint.config]`) and optional `combine`
+  (`merge` default, `replace`), changing what the engine does for matching
+  files — parameters, enable/disable, or wholesale replacement of the base
+  settings. md-check translates these sections into the engine's own
+  per-file mechanism internally: no glob reaches the engine, so the engine's
+  glob dialect (`*` not crossing `/`) never applies, and the section's
+  first-match rule governs `ignore`, `severity`, and `markdownlint`
+  together. `[[style.markdownlint.overrides]]` is no longer accepted — a
+  config carrying it fails with a pointer to the new spelling. This keeps
+  one per-file entry: permissions (`ignore`/`severity`, all layers) and
+  engine rule settings share the `[per-file]` sections.
+
 - The package ships a Claude Agent Skill under `md_check.skills`:
   `python -m md_check.skills` prints the skill directory and the
   deployment guide (`SKILL-DEPLOY.md`, also inside the package), and

@@ -76,15 +76,50 @@ class TestStyleEngine:
         assert code == 0
         assert "MD040" not in out
 
-    def test_embedded_override_applies_by_relative_filter(
+    def test_per_file_markdownlint_disables_rule_for_matching_file_only(
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
         config = tmp_path / "override.toml"
         config.write_text(
-            "[[style.markdownlint.overrides]]\n"
-            'filter = ["doc.md"]\n'
-            'combine = "replace"\n'
-            "[style.markdownlint.overrides.config]\nMD040 = false\n",
+            '[per-file."*doc.md".markdownlint.config]\nMD040 = false\n',
+            encoding="utf-8",
+        )
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n\n```\nnaked\n```\n", encoding="utf-8")
+        other = tmp_path / "other.md"
+        other.write_text("# T\n\n```\nnaked\n```\n", encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["--no-color", "--config", str(config), str(doc), str(other)])
+        out = capsys.readouterr().out
+        assert code == 0
+        assert str(other) in out  # unmatched file keeps the finding
+        assert "MD040" in out
+        assert str(doc) not in out  # matching file produced nothing
+
+    def test_per_file_markdownlint_reenables_base_disabled_rule(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        config = tmp_path / "reenable.toml"
+        config.write_text(
+            "[style.markdownlint.config]\nMD040 = false\n"
+            '[per-file."*doc.md".markdownlint.config]\nMD040 = true\n',
+            encoding="utf-8",
+        )
+        doc = tmp_path / "doc.md"
+        doc.write_text("```\nnaked\n```\n", encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["--no-color", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 0  # style findings stay warn
+        assert "MD040" in out
+
+    def test_per_file_markdownlint_replace_discards_base(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        config = tmp_path / "replace.toml"
+        config.write_text(
+            "[style.markdownlint.config]\nMD040 = false\n"
+            '[per-file."*doc.md".markdownlint]\ncombine = "replace"\n',
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"
@@ -93,7 +128,7 @@ class TestStyleEngine:
         code = main(["--no-color", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
         assert code == 0
-        assert "MD040" not in out
+        assert "MD040" in out
 
     def test_user_config_passthrough_disables_rule(
         self, monkeypatch, runtime_cache, tmp_path, capsys

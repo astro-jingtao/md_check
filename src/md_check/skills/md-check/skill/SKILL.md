@@ -32,10 +32,10 @@ You run the `md-check` CLI as this project's Markdown quality gate and act on wh
 | `[render]` | `math_engine` (`katex` \| `off`), `mermaid_engine` (`mermaid` \| `off`) — `off` stops that engine only, the layer's built-in rules keep running |
 | `[reference]` | `url_check` (`builtin` \| `off`); `[reference.url]` `timeout_ms`, `methods` (default HEAD then GET) |
 | `[runtime]` | `auto_download`, `npm_registry`, `proxy` — npm cache behavior for the engines |
-| `[style]` | `engine` (`markdownlint` \| `off`); `[style.markdownlint]` embeds the markdownlint-cli2 configuration: rule settings under `.config` (rule ids at that level, options nested), per-glob patches under `[[style.markdownlint.overrides]]` (`filter` globs, `config`, `combine` = `merge` \| `replace`), plus `customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`, `noInlineConfig` |
+| `[style]` | `engine` (`markdownlint` \| `off`); `[style.markdownlint]` embeds the markdownlint-cli2 configuration: rule settings under `.config` (rule ids at that level, options nested), plus `customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`, `noInlineConfig` |
 | `[policy]` | `forbidden_words`; `alt_min_length` (0 disables); `[policy.frontmatter] required` keys; `[[policy.required_titles]]` (`title`, optional `level` 1-6, optional `parent`) |
 | `[severity]` | any rule id → `error` \| `warn` \| `info` \| `off` |
-| `[per-file."<glob>"]` | `ignore` (exact ids, bare `MD###` names, layer prefixes) and a `severity` table for matching files only — outranks `[severity]` |
+| `[per-file."<glob>"]` | the per-glob section: `ignore` (exact ids, bare `MD###` names, layer prefixes), a `severity` table (outranks `[severity]`), and `markdownlint.config` + optional `markdownlint.combine` (`merge` \| `replace`) — engine-level rule settings (parameters, enable/disable) for matching files only |
 
 Every rule also has a per-rule switch in the tool's check reference (`docs/checks.md` in the md-check source repository); `md-check --help` is the always-present command reference.
 
