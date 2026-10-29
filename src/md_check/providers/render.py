@@ -31,7 +31,6 @@ RULE_FENCE_UNCLOSED = "render.fence-unclosed"
 RULE_MATH_ADJACENCY = "render.math-adjacency"
 RULE_MATH_DELIMITERS = "render.math-delimiters"
 
-_FENCE_MARKER_RE = re.compile(r"(`{3,}|~{3,})")
 _WORD_CHAR_RE = re.compile(r"\w")
 _DISPLAY_DELIM_RE = re.compile(r"\${2}")
 
@@ -51,20 +50,17 @@ def _check_fences(doc: Document) -> list[Finding]:
 
     markdown-it gives an unclosed fence the same token shape as a closed
     one; the difference is that the last line of its map is arbitrary
-    content instead of a closing fence. Each fence token's final line is
-    verified against a closing-fence pattern (same marker character, at
-    least the opening length, nothing but container prefixes around it).
+    content instead of a closing fence. The fence token's markup carries the
+    opening marker, and each fence's final line is verified against a
+    closing-fence pattern (same marker character, at least the opening
+    length, nothing but container prefixes around it).
     """
     findings: list[Finding] = []
     for token in doc.tokens:
         if token.type != "fence" or not token.map:
             continue
         start, end = token.map
-        open_line = doc.lines[start] if start < len(doc.lines) else ""
-        match = _FENCE_MARKER_RE.search(open_line)
-        if match is None:
-            continue
-        marker = match.group(1)
+        marker = token.markup
         closer = re.compile(rf"^[ \t>]*{re.escape(marker[0])}{{{len(marker)},}}[ \t]*$")
         # A single-line fence (end - 1 == start) is open-only by construction.
         last = end - 1

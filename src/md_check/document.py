@@ -1,13 +1,16 @@
 """Document discovery, parsing, and token-level utilities.
 
-Every rule is built on the markdown-it token stream; regex scanning appears
-only where the AST carries no positions (inline math columns, ``$$`` and
-``\\(`` shape checks), always over prose lines already narrowed by token maps.
+Every rule is built on the markdown-it token stream. Inline constructs are
+masked from their token spans — math and code spans alike — located in the
+block's raw content and aligned to the raw document lines. Regex scanning
+survives only where no token exists at all: ``$$`` and ``\\(`` shapes the
+parser leaves as plain text, always over prose lines already narrowed by
+token maps and masking.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
@@ -271,9 +274,6 @@ _NON_PROSE_BLOCKS = frozenset(
     {"fence", "code_block", "math_block", "math_block_label", "html_block"}
 )
 
-#: Inline code span, approximated for masking (the AST carries no positions).
-_CODE_SPAN_RE = re.compile(r"`+[^`]*`+")
-
 #: LaTeX inline/display delimiter: run of backslashes plus one bracket.
 _LATEX_DELIM_RE = re.compile(r"(\\+)([()\[\]])")
 
@@ -284,9 +284,9 @@ def prose_line_spans(doc: Document) -> list[tuple[int, str]]:
     Lines inside fenced/indented code, math blocks, HTML blocks, and a closed
     frontmatter block are dropped; on kept lines, inline code spans and
     inline math ``$…$`` spans are blanked with spaces (columns preserved).
-    Both masks are approximations where markdown-it exposes no positions —
-    code spans by per-line regex, math by token content located in its
-    block and aligned to the raw lines.
+    Both masks come from the token stream — markdown-it exposes no positions
+    for inline children, so each span is located in its block's raw content
+    and aligned to the raw document lines.
     """
     excluded: set[int] = set()
     for token in doc.tokens:
@@ -296,26 +296,30 @@ def prose_line_spans(doc: Document) -> list[tuple[int, str]]:
         excluded.add(0)
         if doc.frontmatter_range[1] is not None:
             excluded.update(range(doc.frontmatter_range[1]))
-    math_blanks = _inline_math_blanks(doc)
+    math_blanks = _inline_span_blanks(doc, _math_spans)
+    code_blanks = _inline_span_blanks(doc, _code_spans)
     spans: list[tuple[int, str]] = []
     for index, line in enumerate(doc.lines):
         if index in excluded:
             continue
-        masked = _CODE_SPAN_RE.sub(lambda match: " " * len(match.group()), line)
-        for start, end in math_blanks.get(index, []):
+        masked = line
+        for start, end in (*math_blanks.get(index, []), *code_blanks.get(index, [])):
             masked = masked[:start] + " " * (end - start) + masked[end:]
         spans.append((index, masked))
     return spans
 
 
-def _inline_math_blanks(doc: Document) -> dict[int, list[tuple[int, int]]]:
-    """Map 0-based line index to 0-based [start, end) columns of inline math.
+def _inline_span_blanks(
+    doc: Document, spans_of: Callable[[Token], list[tuple[int, int]]]
+) -> dict[int, list[tuple[int, int]]]:
+    """Map 0-based line index to 0-based [start, end) columns of inline spans.
 
-    Each math span is located in its block's raw content and aligned to the
-    raw document lines by suffix match, so blocks whose raw line carries a
-    prefix (a list marker, heading hashes, a blockquote bracket) blank the
-    math, not the prefix. A content line that is not a suffix of its raw
-    line is left unblanked — visible math, never corrupted text.
+    Each span is located in its block's raw content and aligned to the raw
+    document lines by suffix match, so blocks whose raw line carries a prefix
+    (a list marker, heading hashes, a blockquote bracket) blank the span, not
+    the prefix. A content line that is not a suffix of its raw line is left
+    unblanked — visible content, never corrupted text. Spans may cross line
+    boundaries; each line blanks its own slice of the span.
     """
     blanks: dict[int, list[tuple[int, int]]] = {}
     for token in doc.tokens:
@@ -325,13 +329,12 @@ def _inline_math_blanks(doc: Document) -> dict[int, list[tuple[int, int]]]:
         content_lines = token.content.split("\n")
         starts = _line_starts(content_lines)
         raw_lines = doc.lines[base : base + len(content_lines)]
-        for pos, child in _located_math(token):
-            end = pos + len(child.content) + 2
+        for start, end in spans_of(token):
             for index, content_line in enumerate(content_lines):
                 if index >= len(raw_lines) or not raw_lines[index].endswith(content_line):
                     continue
                 prefix = len(raw_lines[index]) - len(content_line)
-                low = max(pos - starts[index], 0)
+                low = max(start - starts[index], 0)
                 high = min(end - starts[index], len(content_line))
                 if high > low:
                     blanks.setdefault(base + index, []).append((prefix + low, prefix + high))
@@ -344,6 +347,67 @@ def _line_starts(lines: list[str]) -> list[int]:
     for line in lines[:-1]:
         starts.append(starts[-1] + len(line) + 1)
     return starts
+
+
+def _math_spans(token: Token) -> list[tuple[int, int]]:
+    """(start, end) offsets of the inline math spans, delimiters included."""
+    return [(pos, pos + len(child.content) + 2) for pos, child in _located_math(token)]
+
+
+#: Backtick run — the delimiter strings of a code span, of arbitrary length.
+_BACKTICK_RUN_RE = re.compile(r"`+")
+
+
+def _code_spans(token: Token) -> list[tuple[int, int]]:
+    """(start, end) offsets of the code spans, delimiters included.
+
+    markdown-it gives inline children no positions and normalizes code span
+    content (newlines become spaces, one flanking space pair is stripped), so
+    a token's content cannot be searched for directly. Instead the backtick
+    runs of the block's raw content are paired exactly the way the parser
+    does — an opening run closes at the first later run of equal length, and
+    a run with no equal-length close is literal text — and the reconstructed
+    spans are validated against the token's ``code_inline`` children (same
+    count, same normalized contents). A block whose spans do not check out
+    is left unblanked rather than masked at guessed positions.
+    """
+    content = token.content
+    runs = [(match.start(), match.end()) for match in _BACKTICK_RUN_RE.finditer(content)]
+    spans: list[tuple[int, int]] = []
+    inners: list[str] = []
+    opening = 0
+    while opening < len(runs):
+        length = runs[opening][1] - runs[opening][0]
+        closing = opening + 1
+        while closing < len(runs) and runs[closing][1] - runs[closing][0] != length:
+            closing += 1
+        if closing < len(runs):
+            spans.append((runs[opening][0], runs[closing][1]))
+            inners.append(content[runs[opening][1] : runs[closing][0]])
+            opening = closing + 1
+        else:
+            opening += 1
+    children = [child for child in token.children or [] if child.type == "code_inline"]
+    if len(children) != len(spans) or any(
+        _normalize_code_span(inner) != child.content
+        for inner, child in zip(inners, children, strict=True)
+    ):
+        return []
+    return spans
+
+
+def _normalize_code_span(raw: str) -> str:
+    """Apply the parser's code-span content normalization to a raw slice.
+
+    Newlines become spaces; a string that both starts and ends with a space
+    without consisting entirely of spaces loses one space on each side —
+    the CommonMark content rules markdown-it applies when it builds the
+    ``code_inline`` token, re-applied here to validate reconstructed spans.
+    """
+    flattened = raw.replace("\n", " ")
+    if len(flattened) >= 2 and flattened[0] == " " and flattened[-1] == " " and flattened.strip():
+        return flattened[1:-1]
+    return flattened
 
 
 def latex_delimiter_positions(doc: Document) -> list[tuple[int, int, str]]:

@@ -129,5 +129,10 @@ class TestMathDelimiterShapes:
     def test_delimiters_inside_code_ignored(self, tmp_path):
         assert rules_for(tmp_path, "code block:\n\n```\n$$\n```\n\nafter\n") == []
 
+    def test_delimiters_inside_multiline_code_span_ignored(self, tmp_path):
+        # A code span wrapping onto a second line is one literal span to every
+        # renderer; its content never reaches the $$ parity check.
+        assert rules_for(tmp_path, "reported as `…$$\nunpaired…` end\n") == []
+
     def test_math_fence_not_double_counted(self, tmp_path):
         assert rules_for(tmp_path, "```math\na=b\n```\n") == []

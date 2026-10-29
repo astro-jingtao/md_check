@@ -101,6 +101,42 @@ class TestProseLineSpans:
         assert lines[0] == "para   "
         assert lines[1] == "   tail"
 
+    def test_multiline_code_span_masked(self, tmp_path):
+        # A code span may wrap onto the next line; the token-span mask blanks
+        # each line's slice of the span.
+        doc = write_doc(tmp_path, "a.md", "bad `$$\nunpaired` tail\n")
+        lines = dict(prose_line_spans(doc))
+        assert lines[0] == "bad    "
+        assert lines[1] == "          tail"
+
+    def test_double_backtick_code_span_masked_whole(self, tmp_path):
+        # The span's delimiters are two backticks with a single backtick
+        # inside; the whole span blanks, inner backtick included.
+        doc = write_doc(tmp_path, "a.md", "a ``x ` y`` b TODO\n")
+        lines = [text for _, text in prose_line_spans(doc)]
+        assert lines[0] == "a           b TODO"
+
+    def test_code_span_masked_keeps_line_prefix(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "- item `code` tail\n## `h` head\n")
+        lines = dict(prose_line_spans(doc))
+        assert lines[0] == "- item        tail"
+        assert lines[1] == "##     head"
+
+    def test_unpaired_backtick_left_visible(self, tmp_path):
+        # No code span exists, so nothing is blanked — the parser's children
+        # decide, not the raw backtick characters.
+        doc = write_doc(tmp_path, "a.md", "unclosed ` backtick\n")
+        lines = dict(prose_line_spans(doc))
+        assert lines[0] == "unclosed ` backtick"
+
+    def test_padded_multiline_code_span_masked(self, tmp_path):
+        # Parser-normalized content (newline flattened, flanking space
+        # stripped) still locates its span: pairing, not content search.
+        doc = write_doc(tmp_path, "a.md", "x ` a\nb ` y\n")
+        lines = dict(prose_line_spans(doc))
+        assert lines[0] == "x    "
+        assert lines[1] == "    y"
+
     def test_frontmatter_excluded(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "---\nTODO: meta\n---\nbody\n")
         kept = [line for _, line in prose_line_spans(doc)]

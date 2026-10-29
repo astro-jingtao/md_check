@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Inline code spans are masked from their token spans, like inline math
+  before them: prose-line scanning (forbidden words, `$$` parity, LaTeX
+  delimiter shapes) no longer sees code span content — including spans that
+  wrap onto a second line, which the previous per-line approximation missed,
+  and double-backtick spans, which it masked only partially. Span positions
+  are reconstructed by pairing backtick runs exactly as the parser does and
+  validated against the `code_inline` children; an inline block whose spans
+  do not validate is left visible rather than masked at guessed positions.
+- `render.fence-unclosed` reads the fence marker from the token's markup
+  instead of re-scanning the opening line with a regex.
+
 - Per-glob markdownlint rule settings moved into `[per-file."<glob>"]`:
   a `markdownlint` sub-table carries `config` (rule settings, same shape
   as `[style.markdownlint.config]`) and optional `combine`
