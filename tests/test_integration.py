@@ -81,7 +81,7 @@ class TestStyleEngine:
     ):
         config = tmp_path / "override.toml"
         config.write_text(
-            '[per-file."*doc.md".markdownlint.config]\nMD040 = false\n',
+            '[lint.per-file."*doc.md".markdownlint]\nMD040 = false\n',
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"
@@ -102,7 +102,7 @@ class TestStyleEngine:
         config = tmp_path / "reenable.toml"
         config.write_text(
             "[style.markdownlint.config]\nMD040 = false\n"
-            '[per-file."*doc.md".markdownlint.config]\nMD040 = true\n',
+            '[lint.per-file."*doc.md".markdownlint]\nMD040 = true\n',
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"
@@ -113,22 +113,30 @@ class TestStyleEngine:
         assert code == 0  # style findings stay warn
         assert "MD040" in out
 
-    def test_per_file_markdownlint_replace_discards_base(
+    def test_per_file_markdownlint_parameter_overrides_base(
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
-        config = tmp_path / "replace.toml"
+        # Per-file settings merge onto the base table: the matching file lints
+        # at the overridden parameter, the unmatched file at the base value.
+        # (The fixture line carries spaces — MD013 exempts unbreakable lines.)
+        config = tmp_path / "parameter.toml"
         config.write_text(
-            "[style.markdownlint.config]\nMD040 = false\n"
-            '[per-file."*doc.md".markdownlint]\ncombine = "replace"\n',
+            "[style.markdownlint.config]\nMD013 = { line_length = 30 }\n"
+            '[lint.per-file."*doc.md".markdownlint]\nMD013 = { line_length = 120 }\n',
             encoding="utf-8",
         )
+        long_line = "# T\n\n" + "word " * 12 + "end\n"
         doc = tmp_path / "doc.md"
-        doc.write_text("```\nnaked\n```\n", encoding="utf-8")
+        doc.write_text(long_line, encoding="utf-8")
+        other = tmp_path / "other.md"
+        other.write_text(long_line, encoding="utf-8")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
-        code = main(["--no-color", "--config", str(config), str(doc)])
+        code = main(["--no-color", "--config", str(config), str(doc), str(other)])
         out = capsys.readouterr().out
         assert code == 0
-        assert "MD040" in out
+        assert str(other) in out
+        assert "MD013" in out
+        assert str(doc) not in out
 
     def test_user_config_passthrough_disables_rule(
         self, monkeypatch, runtime_cache, tmp_path, capsys

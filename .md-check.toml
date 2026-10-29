@@ -14,6 +14,7 @@ url_check = "off"
 # writing style; everything else runs at markdownlint defaults.
 MD013 = false
 
-[severity]
+[lint]
 # The README documents the MD051 / reference.anchor-missing overlap; keep both
-# visible while the tool is young.
+# visible while the tool is young — nothing re-leveled yet.
+ignore = []

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from md_check.config import Config, FrontmatterConfig, PolicyConfig, RequiredTitle
-from md_check.finding import Finding
+from md_check.finding import Finding, PerFileRules, PolicyOverrides
 from md_check.providers import policy
 from tests.conftest import make_context, write_doc
 
@@ -154,3 +154,77 @@ class TestAltLength:
     def test_zero_disables(self, tmp_path):
         cfg = PolicyConfig(alt_min_length=0)
         assert check(tmp_path, "![x](y.png)\n", cfg) == []
+
+
+class TestPerFilePolicy:
+    def _run(self, tmp_path, name: str, text: str, per_file: dict) -> list[Finding]:
+        config = Config()
+        config.lint.per_file = per_file
+        doc = write_doc(tmp_path, name, text)
+        return policy.check_documents([doc], make_context(tmp_path, config=config))
+
+    def test_per_file_required_titles_apply_to_matching_file(self, tmp_path):
+        per_file = {
+            "*guides/*.md": PerFileRules(
+                policy=PolicyOverrides(required_titles=[RequiredTitle(title="Usage")])
+            )
+        }
+        findings = self._run(tmp_path, "guides/a.md", "# Guide\n", per_file)
+        assert [f.rule for f in findings] == ["policy.required-title"]
+
+    def test_per_file_required_titles_leave_other_files(self, tmp_path):
+        per_file = {
+            "*guides/*.md": PerFileRules(
+                policy=PolicyOverrides(required_titles=[RequiredTitle(title="Usage")])
+            )
+        }
+        assert self._run(tmp_path, "other.md", "# Guide\n", per_file) == []
+
+    def test_per_file_replaces_global_list_not_extends(self, tmp_path):
+        config_glob = PolicyConfig(required_titles=[RequiredTitle(title="Global Only")])
+        per_file = {
+            "*guides/*.md": PerFileRules(
+                policy=PolicyOverrides(required_titles=[RequiredTitle(title="Usage")])
+            )
+        }
+        doc = write_doc(tmp_path, "guides/a.md", "## Usage\n")
+        config = Config()
+        config.policy = config_glob
+        config.lint.per_file = per_file
+        findings = policy.check_documents([doc], make_context(tmp_path, config=config))
+        # "Global Only" no longer applies to this file; "Usage" is satisfied.
+        assert findings == []
+
+    def test_per_file_forbidden_words_replace_global(self, tmp_path):
+        config = Config()
+        config.policy = PolicyConfig(forbidden_words=["TODO"])
+        config.lint.per_file = {
+            "*notes/*.md": PerFileRules(policy=PolicyOverrides(forbidden_words=["FIXME"]))
+        }
+        notes = write_doc(tmp_path, "notes/a.md", "a TODO b\n")
+        other = write_doc(tmp_path, "main.md", "a TODO b\n")
+        findings = policy.check_documents([notes, other], make_context(tmp_path, config=config))
+        assert [(f.file, f.rule) for f in findings] == [(str(other.path), "policy.forbidden-word")]
+
+    def test_per_file_alt_min_zero_overrides_global(self, tmp_path):
+        # alt_min_length = 0 is a valid override, not an unset field.
+        config = Config()
+        config.policy = PolicyConfig(alt_min_length=10)
+        config.lint.per_file = {"*.md": PerFileRules(policy=PolicyOverrides(alt_min_length=0))}
+        doc = write_doc(tmp_path, "a.md", "![x](y.png)\n")
+        assert policy.check_documents([doc], make_context(tmp_path, config=config)) == []
+
+    def test_sections_overlay_in_config_order(self, tmp_path):
+        per_file = {
+            "*.md": PerFileRules(policy=PolicyOverrides(forbidden_words=["TODO"])),
+            "*a.md": PerFileRules(policy=PolicyOverrides(forbidden_words=["FIXME"])),
+        }
+        findings = self._run(tmp_path, "a.md", "a TODO b FIXME c\n", per_file)
+        assert [f.message for f in findings] == ["forbidden word 'FIXME'"]
+
+    def test_per_file_frontmatter_required(self, tmp_path):
+        per_file = {
+            "*docs/*.md": PerFileRules(policy=PolicyOverrides(frontmatter_required=["title"]))
+        }
+        findings = self._run(tmp_path, "docs/a.md", "---\nauthor: X\n---\n", per_file)
+        assert [f.rule for f in findings] == ["policy.frontmatter-missing-key"]

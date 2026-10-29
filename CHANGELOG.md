@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Breaking**: rule handling moves into one ruff-shaped `[lint]` section —
+  `select` (rule patterns, default `["all"]`) and `ignore` admit and veto
+  rules; `[lint.severity]` (was `[severity]`) re-levels rule ids to
+  `error`/`warn`/`info` with no `off` value (disabling is `ignore`);
+  `[lint.per-file."<glob>"]` (was `[per-file."<glob>"]`) carries `ignore`
+  plus two per-file settings tables: `markdownlint` (engine rule settings,
+  the old `markdownlint.config` table one level flatter) and `policy`
+  (any `[policy]` key — `forbidden_words`, `alt_min_length`,
+  `frontmatter.required`, `required_titles` — replaced for the matching
+  files, so required titles can now be demanded per glob). `combine` is
+  gone: per-file markdownlint settings always merge onto the base table,
+  markdownlint-cli2's own override semantics. Every matching per-file
+  section now contributes (union, like ruff's per-file-ignores) instead of
+  the first section winning; per-file `severity` tables no longer exist —
+  silence per file with `ignore`, re-level globally with
+  `[lint.severity]`. A selection that cannot admit a layer's rules skips
+  that layer's engine entirely. The old top-level `[severity]` and
+  `[per-file]` sections fail with a migration hint; the full mapping is in
+  docs/config.md.
 - Inline code spans are masked from their token spans, like inline math
   before them: prose-line scanning (forbidden words, `$$` parity, LaTeX
   delimiter shapes) no longer sees code span content — including spans that
@@ -10,22 +29,12 @@
   are reconstructed by pairing backtick runs exactly as the parser does and
   validated against the `code_inline` children; an inline block whose spans
   do not validate is left visible rather than masked at guessed positions.
+  Raw-line alignment generalizes from suffix matching to cursor-ordered
+  substring location, so table rows — whose cells are middle segments of
+  one raw line — are masked too, inline math in table cells included
+  (previously left visible).
 - `render.fence-unclosed` reads the fence marker from the token's markup
   instead of re-scanning the opening line with a regex.
-
-- Per-glob markdownlint rule settings moved into `[per-file."<glob>"]`:
-  a `markdownlint` sub-table carries `config` (rule settings, same shape
-  as `[style.markdownlint.config]`) and optional `combine`
-  (`merge` default, `replace`), changing what the engine does for matching
-  files — parameters, enable/disable, or wholesale replacement of the base
-  settings. md-check translates these sections into the engine's own
-  per-file mechanism internally: no glob reaches the engine, so the engine's
-  glob dialect (`*` not crossing `/`) never applies, and the section's
-  first-match rule governs `ignore`, `severity`, and `markdownlint`
-  together. `[[style.markdownlint.overrides]]` is no longer accepted — a
-  config carrying it fails with a pointer to the new spelling. This keeps
-  one per-file entry: permissions (`ignore`/`severity`, all layers) and
-  engine rule settings share the `[per-file]` sections.
 
 - The package ships a Claude Agent Skill under `md_check.skills`:
   `python -m md_check.skills` prints the skill directory and the
@@ -33,21 +42,17 @@
   `md_check.skills.skill_dir()` returns the deployable directory for
   programmatic linking.
 - docs/config.md: centralized configuration reference — every `.md-check.toml`
-  section and key, the embedded markdownlint-cli2 surface with a full
-  `overrides` explainer (`filter`, `config`, `combine`), and per-file rule
-  matching. README's configuration section and docs/checks.md now point at
+  section and key, the embedded markdownlint-cli2 surface, per-file rule
+  matching, and the migration table from the pre-`[lint]` spelling.
+  README's configuration section and docs/checks.md now point at
   it instead of duplicating the details.
-- `[per-file."<glob>"]` sections: `ignore` silences rules (exact ids, bare
-  `MD###` names, layer prefixes) for the files a glob selects, and a
-  per-file `severity` table re-levels or disables rules per file —
-  outranking the global `[severity]` table, so a globally disabled rule can
-  be re-enabled for selected files.
 - `policy.required-title`: required headings with optional constraints —
   `[[policy.required_titles]]` carries `title`, optional `level` (1-6), and
   optional `parent` (must nest under that heading text, transitively);
   satisfied when any heading with the text meets every constraint. Covers
   the containment shape markdownlint's MD043 (a full-sequence template)
-  cannot express.
+  cannot express. Per-glob requirement lists live under
+  `[lint.per-file."<glob>".policy]`.
 - Inline math `$…$` content is no longer scanned as prose: forbidden-word,
   `$$` parity, and LaTeX delimiter checks all skip it. This also removes
   two false positives — `$x$$y$` miscounted as an unpaired `$$`, and a
@@ -58,13 +63,13 @@
 - `[style.markdownlint]` embeds the project's markdownlint-cli2
   configuration directly in `.md-check.toml` — one config file for the
   whole tool: rule settings under `[style.markdownlint.config]` (with
-  `extends` referencing a rules file), plus `overrides`, `customRules`,
-  `frontMatter`, `markdownItPlugins`, `modulePaths`, `noInlineConfig`.
-  Relative paths resolve against the .md-check.toml directory. Keys
-  steering engine output, file discovery, or fixing are rejected with a
+  `extends` referencing a rules file), plus `customRules`, `frontMatter`,
+  `markdownItPlugins`, `modulePaths`, `noInlineConfig`. Relative paths
+  resolve against the .md-check.toml directory. Keys steering engine
+  output, file discovery, fixing, or per-file patching are rejected with a
   pointer to the md-check section that owns the job (`outputFormatters`,
   `fix`, `globs`, `ignores`, `gitignore`, `noBanner`, `noProgress`,
-  `showFound`), and unknown keys are a configuration error.
+  `showFound`, `overrides`), and unknown keys are a configuration error.
 - The previous `[style.markdownlint] config = "file"` spelling is now
   `[style.markdownlint.config] extends = "file"`.
 - docs/checks.md: per-check reference — what every rule flags, a

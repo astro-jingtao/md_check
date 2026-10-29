@@ -7,6 +7,10 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from fnmatch import fnmatch
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from md_check.config import RequiredTitle
 
 
 class Severity(StrEnum):
@@ -17,8 +21,12 @@ class Severity(StrEnum):
     INFO = "info"
 
 
-#: Severity values accepted in the ``[severity]`` config table; ``off`` disables a rule.
-OVERRIDE_VALUES = frozenset((*Severity, "off"))
+#: Severity values accepted in the ``[lint.severity]`` config table. Disabling
+#: a rule is not a severity — ``[lint] ignore`` owns that.
+SEVERITY_VALUES = frozenset(Severity)
+
+#: Layer names of rule ids (``<layer>.<name>``); also the CLI's layer set.
+LAYER_NAMES = ("render", "reference", "style", "policy")
 
 
 @dataclass(frozen=True)
@@ -51,19 +59,32 @@ class Finding:
 
 
 @dataclass
-class PerFileMarkdownlint:
-    """Engine-level markdownlint settings for the files a per-file glob selects.
+class PolicyOverrides:
+    """Per-file policy settings; every field left None keeps the global value.
 
-    ``config`` holds a markdownlint rule-settings table (the shape of
-    ``[style.markdownlint.config]``); ``combine`` says how it meets the base
-    table — ``merge`` (default) layers it on top, ``replace`` lints matching
-    files with only this table. Unlike ``ignore``/``severity``, which act on
-    findings after the engine produced them, this changes what the engine
-    does: rule parameters and enable/disable at the source.
+    ``[lint.per-file."<glob>".policy]`` produces one of these. When several
+    sections select a file, their tables overlay in config order — a later
+    section's set field replaces an earlier one's.
     """
 
-    config: dict = field(default_factory=dict)
-    combine: str = "merge"
+    forbidden_words: list[str] | None = None
+    alt_min_length: int | None = None
+    frontmatter_required: list[str] | None = None
+    required_titles: list[RequiredTitle] | None = None
+
+    def merged(self, later: PolicyOverrides) -> PolicyOverrides:
+        """Overlay another section's table onto this one."""
+        return PolicyOverrides(
+            forbidden_words=_last_set(self.forbidden_words, later.forbidden_words),
+            alt_min_length=_last_set(self.alt_min_length, later.alt_min_length),
+            frontmatter_required=_last_set(self.frontmatter_required, later.frontmatter_required),
+            required_titles=_last_set(self.required_titles, later.required_titles),
+        )
+
+
+def _last_set(earlier: object, later: object) -> object:
+    """The later value when set, else the earlier one."""
+    return later if later is not None else earlier
 
 
 @dataclass
@@ -71,40 +92,78 @@ class PerFileRules:
     """Rule handling for the files a per-file glob selects.
 
     ``ignore`` holds rule patterns whose findings are dropped for matching
-    files; ``severity`` holds per-rule severity entries that outrank the
-    global ``[severity]`` table — a rule disabled globally can be enabled
-    again here, and ``"off"`` here disables it for these files alone.
-    ``markdownlint`` carries engine-level rule settings applied before
-    findings exist (parameters, enable/disable), merged into the style
-    engine's configuration for these files alone.
+    files; ``markdownlint`` carries engine-level rule settings merged onto
+    the base ``[style.markdownlint.config]`` for these files alone (change
+    rule parameters, enable a disabled rule, disable an enabled one);
+    ``policy`` carries policy settings overriding the global ``[policy]``
+    table for these files alone. Sections apply cumulatively: every section
+    whose glob matches a file contributes, and a later section's setting
+    replaces an earlier one's.
     """
 
     ignore: list[str] = field(default_factory=list)
-    severity: dict[str, str] = field(default_factory=dict)
-    markdownlint: PerFileMarkdownlint | None = None
+    markdownlint: dict | None = None
+    policy: PolicyOverrides | None = None
+
+
+def apply_selection(findings: list[Finding], select: list[str], ignore: list[str]) -> list[Finding]:
+    """Keep findings whose rule the selection admits.
+
+    Both lists hold rule patterns: exact ids (``policy.forbidden-word``),
+    bare markdownlint names (``MD013``), or layer prefixes (``policy``).
+    ``select`` (default ``["all"]``) admits; ``ignore`` vetoes what it
+    selected.
+    """
+    return [f for f in findings if _selected(f.rule, select, ignore)]
+
+
+def _selected(rule: str, select: list[str], ignore: list[str]) -> bool:
+    """True when select admits the rule and no ignore pattern vetoes it."""
+    if "all" not in select and not any(_rule_matches(pattern, rule) for pattern in select):
+        return False
+    return not any(_rule_matches(pattern, rule) for pattern in ignore)
+
+
+def selection_admits_layer(select: list[str], ignore: list[str], layer: str) -> bool:
+    """True when the selection can still admit any finding from a layer.
+
+    Conservative by construction: ``"all"``, the layer's own prefixes, and
+    bare layer-less rule names (``MD013``, which no layer prefix spells)
+    keep a layer possible; only a select list whose every pattern belongs to
+    another layer, or an ignore pattern equal to the whole layer, rules it
+    out. Callers use it to skip spawning an engine whose findings would all
+    be filtered away.
+    """
+    if any(pattern == layer or pattern == f"{layer}." for pattern in ignore):
+        return False
+    if "all" in select:
+        return True
+    return any(
+        pattern == layer
+        or pattern.startswith(f"{layer}.")
+        or ("." not in pattern and pattern not in LAYER_NAMES)
+        for pattern in select
+    )
 
 
 def apply_overrides(findings: list[Finding], overrides: dict[str, str]) -> list[Finding]:
-    """Apply per-rule severity overrides; ``off`` drops the finding.
+    """Apply per-rule severity re-leveling from ``[lint.severity]``.
 
     Parameters
     ----------
     findings : list[Finding]
         Findings with provider-default severities.
     overrides : dict[str, str]
-        Rule id to severity name (``error``/``warn``/``info``/``off``).
+        Rule id to severity name (``error``/``warn``/``info``).
 
     Returns
     -------
     list[Finding]
-        Findings with overridden severities, disabled ones removed, sorted
-        by file, line, rule.
+        Findings with re-leveled severities, sorted by file, line, rule.
     """
     result: list[Finding] = []
     for original in findings:
         override = overrides.get(original.rule)
-        if override == "off":
-            continue
         finding = original
         if override is not None:
             finding = _relevel(original, override)
@@ -115,46 +174,47 @@ def apply_overrides(findings: list[Finding], overrides: dict[str, str]) -> list[
 def apply_per_file(
     findings: list[Finding], per_file: dict[str, PerFileRules], global_overrides: dict[str, str]
 ) -> list[Finding]:
-    """Apply per-file ignores and severity overrides over the global table.
+    """Apply per-file ignores, then the global severity table.
 
     A per-file glob matches a finding when it fnmatches any spelling of the
     finding's path — the display path as reported (POSIX-normalized), the
     absolute path, or the path relative to the working directory; ``*``
     crosses ``/``, as in ``[files] exclude``. Rule patterns select by exact
     id (``policy.forbidden-word``), bare markdownlint name (``MD013``), or
-    layer prefix (``policy.``). Per-file entries outrank the global
-    ``[severity]`` table; ``ignore`` outranks a per-file severity entry.
+    layer prefix (``policy.``). Every matching section's ``ignore``
+    contributes — a finding is dropped when any of them selects its rule.
+    Severity comes from ``[lint.severity]`` alone; per-file re-leveling does
+    not exist, per-file rule removal is ``ignore``.
 
     Parameters
     ----------
     findings : list[Finding]
         Findings with provider-default severities.
     per_file : dict[str, PerFileRules]
-        Glob to rule handling, from ``[per-file."<glob>"]`` sections.
+        Glob to rule handling, from ``[lint.per-file."<glob>"]`` sections.
     global_overrides : dict[str, str]
-        The global ``[severity]`` table, applied where no per-file entry
-        selected the rule.
+        The ``[lint.severity]`` table.
 
     Returns
     -------
     list[Finding]
-        Findings with effective severities, disabled ones removed, sorted
+        Findings with effective severities, ignored ones removed, sorted
         by file, line, rule.
     """
+    ignores: dict[str, list[str]] = {}
     result: list[Finding] = []
     for original in findings:
-        entry = match_per_file_entry(original.file, per_file)
-        override: str | None = None
-        if entry is not None:
-            override = _selected(entry.severity, original.rule)
-            if override == "off" or any(
-                _rule_matches(pattern, original.rule) for pattern in entry.ignore
-            ):
-                continue
-        if override is None:
-            override = global_overrides.get(original.rule)
-        if override == "off":
+        patterns = ignores.get(original.file)
+        if patterns is None:
+            patterns = [
+                pattern
+                for entry in matching_per_file_entries(original.file, per_file)
+                for pattern in entry.ignore
+            ]
+            ignores[original.file] = patterns
+        if any(_rule_matches(pattern, original.rule) for pattern in patterns):
             continue
+        override = global_overrides.get(original.rule)
         finding = original
         if override is not None:
             finding = _relevel(original, override)
@@ -185,28 +245,24 @@ def _rule_matches(pattern: str, rule: str) -> bool:
     return rule == pattern or rule.startswith(prefix) or rule.endswith("." + pattern)
 
 
-def _selected(overrides: dict[str, str], rule: str) -> str | None:
-    """The first per-file severity entry selecting a rule, if any."""
-    for pattern, value in overrides.items():
-        if _rule_matches(pattern, rule):
-            return value
-    return None
+def matching_per_file_entries(file: str, per_file: dict[str, PerFileRules]) -> list[PerFileRules]:
+    """Every per-file entry whose glob selects this file, in config order.
 
-
-def match_per_file_entry(file: str, per_file: dict[str, PerFileRules]) -> PerFileRules | None:
-    """The first per-file entry whose glob selects this file.
-
-    Shared by the finding pipeline (severity/ignore application) and the
-    style provider (engine-level ``markdownlint`` settings), so both agree
-    on which section governs a file when several globs match.
+    Union semantics, like ruff's per-file-ignores: callers combine each
+    entry's handling — ignore patterns concatenate, settings tables overlay
+    — so a later section never hides an earlier one. Shared by the finding
+    pipeline, the style provider (engine-level ``markdownlint`` settings),
+    and the policy provider (per-file policy tables), so all three agree on
+    which sections govern a file.
     """
     if not per_file:
-        return None
+        return []
     candidates = _glob_candidates(file)
-    for pattern, entry in per_file.items():
-        if any(fnmatch(candidate, pattern) for candidate in candidates):
-            return entry
-    return None
+    return [
+        entry
+        for pattern, entry in per_file.items()
+        if any(fnmatch(candidate, pattern) for candidate in candidates)
+    ]
 
 
 def _glob_candidates(file: str) -> list[str]:

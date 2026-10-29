@@ -34,15 +34,20 @@ title = "Usage"
 level = 2
 parent = "Guide"
 
-[severity]
+[lint]
+ignore = ["MD024"]           # rule patterns dropped everywhere
+
+[lint.severity]
 "reference.anchor-missing" = "error"
-"style.MD013" = "off"
 
-[per-file."docs/legacy/*.md"]
-ignore = ["MD013", "policy."]
+[lint.per-file."docs/legacy/*.md"]
+ignore = ["MD013", "policy.forbidden-word"]
 
-[per-file."CHANGELOG.md".markdownlint.config]
+[lint.per-file."CHANGELOG.md".markdownlint]
 MD013 = { line_length = 120 }
+
+[lint.per-file."docs/guides/*.md".policy]
+required_titles = [{ title = "Usage", level = 2 }]
 ```
 
 ## `[files]` — document discovery
@@ -66,7 +71,7 @@ The table is a markdownlint-cli2 configuration written as TOML, passed to the en
 - `config` — the rule settings: rule ids at this level, a rule's options nested under its id, `extends` referencing a rules file.
 - `customRules`, `modulePaths`, `markdownItPlugins`, `frontMatter`, `noInlineConfig` — markdownlint-cli2's own keys, same meanings as in a `.markdownlint-cli2.jsonc`.
 
-Keys steering the engine's output, file discovery, fixing, or per-file patching are rejected with the md-check job that owns them: `outputFormatters`, `noBanner`, `noProgress`, `showFound` (md-check wires the JSON output formatter), `fix` (md-check never rewrites documents), `globs`, `ignores`, `gitignore` (file selection belongs to `[files]`), `overrides` (per-glob rule settings belong in `[per-file."<glob>".markdownlint]`). Unknown keys are a configuration error — markdownlint-cli2 itself ignores them silently, so md-check is the typo net. Values must be JSON-representable (TOML dates are not).
+Keys steering the engine's output, file discovery, fixing, or per-file patching are rejected with the md-check job that owns them: `outputFormatters`, `noBanner`, `noProgress`, `showFound` (md-check wires the JSON output formatter), `fix` (md-check never rewrites documents), `globs`, `ignores`, `gitignore` (file selection belongs to `[files]`), `overrides` (per-glob rule settings belong in `[lint.per-file."<glob>".markdownlint]`). Unknown keys are a configuration error — markdownlint-cli2 itself ignores them silently, so md-check is the typo net. Values must be JSON-representable (TOML dates are not).
 
 Relative paths (`config.extends`, `customRules`, `modulePaths`, `markdownItPlugins` module references) resolve against the directory of the .md-check.toml. A `.markdownlint-cli2.*` file discovered next to a linted file overrides the embedded settings, exactly as it overrides a project-root config file in a plain markdownlint-cli2 run.
 
@@ -77,27 +82,44 @@ Relative paths (`config.extends`, `customRules`, `modulePaths`, `markdownItPlugi
 - `frontmatter.required` — list of keys a frontmatter block must carry; checked only when the document has frontmatter.
 - `required_titles` — array of tables (`[[policy.required_titles]]`): `title` (required, the heading text), `level` (optional, exact heading level 1-6), `parent` (optional, the text of a heading this one must nest under — transitively). A requirement is met when any one heading with the text satisfies every constraint; the empty list runs no check.
 
-## `[severity]` — per-rule re-leveling
+## `[lint]` — rule selection, severity, per-file handling
 
-Any rule id maps to `error`, `warn`, `info`, or `off` (`off` removes the rule's findings). Built-in ids are `<layer>.<name>` (`render.fence-unclosed`); markdownlint rules keep their ids under the `style.` prefix (`style.MD013`).
+One home for everything about *which rules run and how their findings are treated*, shaped after ruff's lint model. A **rule pattern** is an exact id (`policy.forbidden-word`), a bare markdownlint name (`MD013`, matching `style.MD013`), or a layer prefix (`policy` or `policy.`, matching every policy rule).
 
-## `[per-file."<glob>"]` — per-glob handling
+- **`select`** — list of rule patterns admitting rules; default `["all"]`, alone and not combinable with other patterns. A rule runs only when a select pattern admits it.
+- **`ignore`** — list of rule patterns vetoing rules, subtracted from the selection. Disabling a rule is `ignore`, never a severity value.
+- **`[lint.severity]`** — any rule id mapped to `error`, `warn`, or `info` re-levels its findings; there is no `off` value. Style findings default to `warn`, everything else to its provider default.
+- **`[lint.per-file."<glob>"]`** — per-glob handling for the files the glob selects (below).
 
-Each section adds rule handling for the files its glob selects, on top of `[severity]`:
+When the selection cannot admit any rule of a layer, that layer's engine is not started at all — `select = ["policy"]` never spawns markdownlint-cli2.
+
+### `[lint.per-file."<glob>"]` — per-glob handling
+
+Each section carries any of three keys:
 
 ```toml
-[per-file."docs/legacy/*.md"]
-ignore = ["MD013", "policy.forbidden-word"]  # silence these rules here
+[lint.per-file."docs/legacy/*.md"]
+ignore = ["MD013", "policy.forbidden-word"]     # silence these rules here
 
-[per-file."README.md".severity]              # re-level rules here
-"style.MD040" = "error"                      # outranks the global [severity]
-
-[per-file."CHANGELOG.md".markdownlint.config]  # engine-level rule settings here
+[lint.per-file."CHANGELOG.md".markdownlint]     # engine-level rule settings here
 MD013 = { line_length = 120 }                   # only these files lint at 120
+
+[lint.per-file."docs/guides/*.md".policy]       # policy settings for these files
+required_titles = [{ title = "Usage", level = 2 }]
+forbidden_words = ["WIP"]
 ```
 
-- **`ignore`** — a list of rule patterns whose findings are dropped for matching files. A pattern selects by exact id (`policy.forbidden-word`), bare markdownlint name (`MD013` matches `style.MD013`), or layer prefix (`policy` or `policy.` matches every policy rule).
-- **`severity`** — a table of rule patterns to severity values, same vocabulary as `[severity]`, including `off`. Per-file entries outrank the global table — a rule disabled globally can be enabled again for selected files, and vice versa. `ignore` outranks a per-file `severity` entry for the same rule.
-- **`markdownlint`** — engine-level markdownlint rule settings for the matching files, applied *before* findings exist: `config` is a table of rule settings with the same shape as `[style.markdownlint.config]`, and `combine` (`"merge"`, the default, or `"replace"`) says how it meets the base table. `"merge"` layers these settings onto the base for matching files (change a rule's parameters, or enable a rule the base config disabled); `"replace"` lints matching files with *only* this table — the base `[style.markdownlint.config]` does not apply to them at all, and rules not mentioned still run at markdownlint's own defaults, because a markdownlint config object tunes rules, it never enumerates the enabled set. This is the single per-glob channel into the style engine: `[[style.markdownlint.overrides]]` is no longer part of the TOML, and md-check translates these sections into the engine's own per-file mechanism internally — no glob ever reaches the engine, so its glob dialect (`*` not crossing `/`) never applies.
+- **`ignore`** — a list of rule patterns whose findings are dropped for matching files.
+- **`markdownlint`** — a table of markdownlint rule settings, the same shape as `[style.markdownlint.config]`, layered *onto* that base table for the matching files only: change a rule's parameters, enable a rule the base disabled, or disable one it enabled (set the id to `false`). There is no replace mode — the base table always applies, exactly as markdownlint-cli2's own per-file overrides always merge. This is the single per-glob channel into the style engine: md-check translates these sections into the engine's own per-file mechanism internally — no glob ever reaches the engine, so its glob dialect (`*` not crossing `/`) never applies.
+- **`policy`** — a table with the same keys as `[policy]` (`forbidden_words`, `alt_min_length`, `frontmatter.required`, `required_titles`); each key set here replaces the global value for the matching files, so `required_titles` can demand headings only these files need.
 
-A glob matches a finding's file when it fnmatches any spelling of the path: as md-check displays it (POSIX-normalized), absolute, or relative to the working directory. `*` crosses `/`, as in `[files] exclude` — `docs/*.md` also matches `docs/deep/a.md`. When several globs match a file, the first `[per-file]` section in the file wins, for every key: that one section supplies the file's `ignore`, `severity`, and `markdownlint` handling together, and later sections never add to it.
+Every section whose glob matches a file contributes — there is no first-match rule. `ignore` patterns accumulate across all matching sections; a later section's `markdownlint` rule id or `policy` key replaces an earlier one's. A glob matches a finding's file when it fnmatches any spelling of the path: as md-check displays it (POSIX-normalized), absolute, or relative to the working directory. `*` crosses `/`, as in `[files] exclude` — `docs/*.md` also matches `docs/deep/a.md`.
+
+## Migration from the pre-`[lint]` spelling
+
+`[severity]` and `[per-file."<glob>"]` as top-level sections are rejected with a migration hint. The mapping:
+
+- `[severity] "style.MD013" = "off"` → `[lint] ignore = ["MD013"]`; other severity values move to `[lint.severity]`.
+- `[per-file."g"] ignore = [...]` → `[lint.per-file."g"] ignore = [...]`.
+- `[per-file."g".severity]` → global `[lint.severity]` (per-file re-leveling no longer exists; silence the rule per file with `ignore` instead).
+- `[per-file."g".markdownlint.config] MD013 = {...}` → `[lint.per-file."g".markdownlint] MD013 = {...}` (one level flatter; `combine` is gone — settings always merge onto the base table, so `combine = "replace"` has no direct spelling: disable the base rules you do not want in the per-file table instead).

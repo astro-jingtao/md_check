@@ -12,9 +12,9 @@ from __future__ import annotations
 from markdown_it.token import Token
 import yaml
 
-from md_check.config import PolicyConfig, RequiredTitle
+from md_check.config import Config, FrontmatterConfig, PolicyConfig, RequiredTitle
 from md_check.document import Document, Heading, prose_line_spans
-from md_check.finding import Finding, Severity
+from md_check.finding import Finding, PolicyOverrides, Severity, matching_per_file_entries
 from md_check.providers.base import CheckContext
 
 RULE_FRONTMATTER_INVALID = "policy.frontmatter-invalid"
@@ -25,15 +25,50 @@ RULE_ALT_SHORT = "policy.image-alt-short"
 
 
 def check_documents(docs: list[Document], context: CheckContext) -> list[Finding]:
-    """Run every configured policy rule over all documents."""
-    policy = context.config.policy
+    """Run every configured policy rule over all documents.
+
+    Each document runs under its own effective policy: the global
+    ``[policy]`` table overlaid by every ``[lint.per-file."<glob>".policy]``
+    section whose glob selects it.
+    """
     findings: list[Finding] = []
     for doc in docs:
+        policy = _effective_policy(doc, context.config)
         findings.extend(_check_frontmatter(doc, policy))
         findings.extend(_check_required_titles(doc, policy))
         findings.extend(_check_forbidden_words(doc, policy))
         findings.extend(_check_alt_length(doc, policy))
     return findings
+
+
+def _effective_policy(doc: Document, config: Config) -> PolicyConfig:
+    """The global [policy] table overlaid by matching per-file sections.
+
+    Every section whose glob selects the document contributes, in config
+    order; a later section's set field replaces an earlier one's, and any
+    field no section sets keeps its global value.
+    """
+    merged = PolicyOverrides()
+    for entry in matching_per_file_entries(str(doc.path), config.lint.per_file):
+        if entry.policy is not None:
+            merged = merged.merged(entry.policy)
+    base = config.policy
+    return PolicyConfig(
+        forbidden_words=base.forbidden_words
+        if merged.forbidden_words is None
+        else merged.forbidden_words,
+        alt_min_length=base.alt_min_length
+        if merged.alt_min_length is None
+        else merged.alt_min_length,
+        frontmatter=FrontmatterConfig(
+            required=base.frontmatter.required
+            if merged.frontmatter_required is None
+            else merged.frontmatter_required
+        ),
+        required_titles=base.required_titles
+        if merged.required_titles is None
+        else merged.required_titles,
+    )
 
 
 def _check_frontmatter(doc: Document, policy: PolicyConfig) -> list[Finding]:

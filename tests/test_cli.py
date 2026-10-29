@@ -98,19 +98,19 @@ class TestSeverityOverride:
         doc.write_text("# A\n\n[x](#nope)\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF + '\n[severity]\n"reference.anchor-missing" = "error"\n',
+            ENGINES_OFF + '\n[lint.severity]\n"reference.anchor-missing" = "error"\n',
             encoding="utf-8",
         )
         code = main(["--config", str(config), str(doc)])
         assert code == 1
         assert "anchor-missing" in capsys.readouterr().out
 
-    def test_rule_off_disables_builtin_check(self, tmp_path, capsys):
+    def test_rule_ignore_disables_builtin_check(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
         doc.write_text("# T\n\n```\nunclosed\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF + '\n[severity]\n"render.fence-unclosed" = "off"\n',
+            ENGINES_OFF + '\n[lint]\nignore = ["render.fence-unclosed"]\n',
             encoding="utf-8",
         )
         code = main(["--config", str(config), str(doc)])
@@ -118,6 +118,19 @@ class TestSeverityOverride:
         assert code == 0
         assert "fence-unclosed" not in out
         assert "0 errors" in out
+
+
+class TestLintSelection:
+    def test_select_narrows_to_one_layer(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n\n[missing](gone.md)\n\n```\nunclosed\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF + '\n[lint]\nselect = ["render"]\n', encoding="utf-8")
+        code = main(["--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 1
+        assert "fence-unclosed" in out
+        assert "link-missing" not in out
 
 
 class TestPerFileRules:
@@ -128,7 +141,7 @@ class TestPerFileRules:
         legacy.write_text("# T\n\n```\nunclosed\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF + '\n[per-file."*legacy.md"]\nignore = ["render.fence-unclosed"]\n',
+            ENGINES_OFF + '\n[lint.per-file."*legacy.md"]\nignore = ["render.fence-unclosed"]\n',
             encoding="utf-8",
         )
         code = main(["--config", str(config), str(loud), str(legacy)])
@@ -137,18 +150,21 @@ class TestPerFileRules:
         assert "loud.md" in out
         assert "legacy.md" not in out
 
-    def test_per_file_severity_upgrades_to_error(self, tmp_path, capsys):
+    def test_per_file_policy_required_title(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
-        doc.write_text("# A\n\n[x](#nope)\n", encoding="utf-8")
+        doc.write_text("# Guide\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF + '\n[per-file."*doc.md".severity]\n"reference.anchor-missing" = "error"\n',
+            ENGINES_OFF
+            + '\n[lint.per-file."*doc.md".policy]\n'
+            + 'required_titles = [{ title = "Usage" }]\n',
             encoding="utf-8",
         )
         code = main(["--config", str(config), str(doc)])
         out = capsys.readouterr().out
-        assert code == 1
-        assert "error: reference.anchor-missing" in out
+        assert code == 0
+        assert "required-title" in out
+        assert "Usage" in out
 
 
 class TestNoDegradationContract:

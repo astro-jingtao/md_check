@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import tomllib
 
-from md_check.finding import OVERRIDE_VALUES, PerFileMarkdownlint, PerFileRules
+from md_check.finding import SEVERITY_VALUES, PerFileRules, PolicyOverrides
 
 #: File name searched for while walking up from the working directory.
 CONFIG_FILENAME = ".md-check.toml"
@@ -54,7 +54,7 @@ _MARKDOWNLINT_RESERVED_REASONS = {
     "globs": "file selection belongs to md-check's [files] section",
     "ignores": "file selection belongs to md-check's [files] section",
     "gitignore": "file selection belongs to md-check's [files] section",
-    "overrides": 'per-glob rule settings belong in [per-file."<glob>".markdownlint]',
+    "overrides": 'per-glob rule settings belong in [lint.per-file."<glob>".markdownlint]',
 }
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -164,6 +164,25 @@ class PolicyConfig:
 
 
 @dataclass
+class LintConfig:
+    """Rule selection, severity re-leveling, and per-file handling.
+
+    The ruff-shaped model: ``select`` and ``ignore`` are rule-pattern lists
+    (exact ids, bare markdownlint names, layer prefixes); ``select`` admits
+    (default every rule), ``ignore`` vetoes. ``severity`` re-levels a rule
+    to error, warn, or info — disabling a rule is ``ignore``, never a
+    severity. ``per_file`` carries the ``[lint.per-file."<glob>"]``
+    sections: per-glob ignores, engine-level markdownlint settings, and
+    per-glob policy tables, applied cumulatively by every matching section.
+    """
+
+    select: list[str] = field(default_factory=lambda: ["all"])
+    ignore: list[str] = field(default_factory=list)
+    severity: dict[str, str] = field(default_factory=dict)
+    per_file: dict[str, PerFileRules] = field(default_factory=dict)
+
+
+@dataclass
 class Config:
     """Fully-resolved configuration.
 
@@ -180,8 +199,7 @@ class Config:
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     policy: PolicyConfig = field(default_factory=PolicyConfig)
     files: FilesConfig = field(default_factory=FilesConfig)
-    severity: dict[str, str] = field(default_factory=dict)
-    per_file: dict[str, PerFileRules] = field(default_factory=dict)
+    lint: LintConfig = field(default_factory=LintConfig)
 
 
 def load_config(path: Path) -> Config:
@@ -227,9 +245,16 @@ def _build(path: Path, raw: dict) -> Config:
         "runtime",
         "policy",
         "files",
-        "severity",
-        "per-file",
+        "lint",
     }
+    legacy_sections = {
+        "severity": "use [lint.severity] (severity values error | warn | info; disabling a rule is [lint] ignore)",
+        "per-file": 'use [lint.per-file."<glob>"] sections instead',
+    }
+    for name, hint in legacy_sections.items():
+        if name in raw:
+            msg = f"{path}: [{name}] moved into [lint]: {hint}"
+            raise ConfigError(msg)
     unknown = set(raw) - known_sections
     if unknown:
         msg = f"{path}: unknown config sections {sorted(unknown)}"
@@ -242,8 +267,7 @@ def _build(path: Path, raw: dict) -> Config:
     _build_runtime(path, raw, config)
     _build_policy(path, raw, config)
     _build_files(path, raw, config)
-    _build_severity(path, raw, config)
-    _build_per_file(path, raw, config)
+    _build_lint(path, raw, config)
     return config
 
 
@@ -434,22 +458,29 @@ def _build_policy(path: Path, raw: dict, config: Config) -> None:
     if "forbidden_words" in policy:
         config.policy.forbidden_words = _expect_str_list(path, policy, "forbidden_words", "policy")
     if "alt_min_length" in policy:
-        config.policy.alt_min_length = _expect_int(path, policy, "alt_min_length", "policy")
-        if config.policy.alt_min_length < 0:
-            msg = f"{path}: policy.alt_min_length must be >= 0"
-            raise ConfigError(msg)
+        config.policy.alt_min_length = _alt_min_length(path, policy, "policy")
     frontmatter = _table(path, policy, "frontmatter")
     if "required" in frontmatter:
         config.policy.frontmatter.required = _expect_str_list(
             path, frontmatter, "required", "policy.frontmatter"
         )
     if "required_titles" in policy:
-        config.policy.required_titles = _required_titles(path, policy["required_titles"])
+        config.policy.required_titles = _required_titles(
+            path, policy["required_titles"], "policy.required_titles"
+        )
 
 
-def _required_titles(path: Path, raw: object) -> list[RequiredTitle]:
-    """Parse and validate the [[policy.required_titles]] array of tables."""
-    where = "policy.required_titles"
+def _alt_min_length(path: Path, table: dict, where: str) -> int:
+    """Read and bound-check an alt_min_length value."""
+    value = _expect_int(path, table, "alt_min_length", where)
+    if value < 0:
+        msg = f"{path}: {where}.alt_min_length must be >= 0"
+        raise ConfigError(msg)
+    return value
+
+
+def _required_titles(path: Path, raw: object, where: str) -> list[RequiredTitle]:
+    """Parse and validate a required_titles array of tables."""
     if not isinstance(raw, list) or not all(isinstance(entry, dict) for entry in raw):
         msg = f"{path}: {where} must be an array of tables ([[...]] in TOML)"
         raise ConfigError(msg)
@@ -487,37 +518,47 @@ def _build_files(path: Path, raw: dict, config: Config) -> None:
             raise ConfigError(msg)
 
 
-def _build_severity(path: Path, raw: dict, config: Config) -> None:
-    """Validate and apply the [severity] section."""
-    if "severity" not in raw:
-        return
-    severity = _table(path, raw, "severity")
+def _build_lint(path: Path, raw: dict, config: Config) -> None:
+    """Validate and apply the [lint] section."""
+    lint = _table(path, raw, "lint")
+    config.lint.select = _rule_patterns(path, lint, "select", ["all"])
+    config.lint.ignore = _rule_patterns(path, lint, "ignore", [])
+    severity = _table(path, lint, "severity", "lint")
     for rule, value in severity.items():
-        if not isinstance(value, str) or value not in OVERRIDE_VALUES:
-            msg = f"{path}: severity.{rule}: {value!r} is not one of {sorted(OVERRIDE_VALUES)}"
+        if not isinstance(value, str) or value not in SEVERITY_VALUES:
+            hint = "; disabling a rule is [lint] ignore, not a severity" if value == "off" else ""
+            msg = f"{path}: lint.severity.{rule}: {value!r} is not one of {sorted(SEVERITY_VALUES)}{hint}"
             raise ConfigError(msg)
-        config.severity[rule] = value
-
-
-def _build_per_file(path: Path, raw: dict, config: Config) -> None:
-    """Validate and apply the [per-file."<glob>"] sections."""
-    if "per-file" not in raw:
-        return
-    section = raw["per-file"]
-    if not isinstance(section, dict):
-        msg = f"{path}: [per-file] must be a table of per-glob tables"
+        config.lint.severity[rule] = value
+    per_file = _table(path, lint, "per-file", "lint")
+    if not isinstance(per_file, dict):
+        msg = f"{path}: [lint.per-file] must be a table of per-glob tables"
         raise ConfigError(msg)
-    for glob, entry in section.items():
-        config.per_file[glob] = _per_file_rules(path, glob, entry)
+    for glob, entry in per_file.items():
+        config.lint.per_file[glob] = _per_file_rules(path, glob, entry)
+
+
+def _rule_patterns(path: Path, lint: dict, key: str, default: list[str]) -> list[str]:
+    """Read a select/ignore rule-pattern list, validating shape and "all"."""
+    if key not in lint:
+        return default
+    patterns = _expect_str_list(path, lint, key, "lint")
+    if any(not pattern.strip() for pattern in patterns):
+        msg = f"{path}: lint.{key} patterns must be non-empty strings"
+        raise ConfigError(msg)
+    if "all" in patterns and len(patterns) > 1:
+        msg = f'{path}: lint.{key} = ["all"] cannot be combined with other patterns'
+        raise ConfigError(msg)
+    return patterns
 
 
 def _per_file_rules(path: Path, glob: str, entry: object) -> PerFileRules:
-    """Parse one ``[per-file."<glob>"]`` table into PerFileRules."""
-    where = f'per-file."{glob}"'
+    """Parse one ``[lint.per-file."<glob>"]`` table into PerFileRules."""
+    where = f'lint.per-file."{glob}"'
     if not isinstance(entry, dict):
         msg = f"{path}: [{where}] must be a table"
         raise ConfigError(msg)
-    unknown = set(entry) - {"ignore", "severity", "markdownlint"}
+    unknown = set(entry) - {"ignore", "markdownlint", "policy"}
     if unknown:
         msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
         raise ConfigError(msg)
@@ -525,54 +566,56 @@ def _per_file_rules(path: Path, glob: str, entry: object) -> PerFileRules:
     if "ignore" in entry:
         rules.ignore = _expect_str_list(path, entry, "ignore", where)
     if "markdownlint" in entry:
-        rules.markdownlint = _per_file_markdownlint(path, entry["markdownlint"], where)
-    severity = entry.get("severity", {})
-    if not isinstance(severity, dict):
-        msg = f"{path}: {where}.severity must be a table"
-        raise ConfigError(msg)
-    for rule, value in severity.items():
-        if not isinstance(value, str) or value not in OVERRIDE_VALUES:
-            msg = (
-                f"{path}: {where}.severity.{rule}: "
-                f"{value!r} is not one of {sorted(OVERRIDE_VALUES)}"
-            )
+        table = entry["markdownlint"]
+        if not isinstance(table, dict):
+            msg = f"{path}: {where}.markdownlint must be a table of rule settings"
             raise ConfigError(msg)
-        rules.severity[rule] = value
+        _validate_jsonish(path, table, f"{where}.markdownlint")
+        rules.markdownlint = dict(table)
+    if "policy" in entry:
+        rules.policy = _policy_overrides(path, entry["policy"], where)
     return rules
 
 
-def _per_file_markdownlint(path: Path, table: object, where: str) -> PerFileMarkdownlint:
-    """Parse the ``markdownlint`` sub-table of one per-file section.
+def _policy_overrides(path: Path, table: object, where: str) -> PolicyOverrides:
+    """Parse the ``policy`` sub-table of one per-file section.
 
-    ``config`` holds the rule settings (same shape as
-    ``[style.markdownlint.config]``), ``combine`` how they meet the base
-    table; the shape is checked here so a wrong value never reaches the
-    engine, where it would die as an opaque TypeError.
+    Keys and validation mirror the global ``[policy]`` section; a key set
+    here replaces the global value for the files the section selects.
     """
     if not isinstance(table, dict):
-        msg = f"{path}: {where}.markdownlint must be a table"
+        msg = f"{path}: {where}.policy must be a table"
         raise ConfigError(msg)
-    unknown = set(table) - {"config", "combine"}
+    unknown = set(table) - {"forbidden_words", "alt_min_length", "frontmatter", "required_titles"}
     if unknown:
-        msg = f"{path}: {where}.markdownlint: unknown keys {sorted(unknown)}"
+        msg = f"{path}: {where}.policy: unknown keys {sorted(unknown)}"
         raise ConfigError(msg)
-    combine = table.get("combine", "merge")
-    if combine not in ("merge", "replace"):
-        msg = f'{path}: {where}.markdownlint.combine must be "merge" or "replace"'
-        raise ConfigError(msg)
-    config = table.get("config", {})
-    if not isinstance(config, dict):
-        msg = f"{path}: {where}.markdownlint.config must be a table of rule settings"
-        raise ConfigError(msg)
-    _validate_jsonish(path, config, f"{where}.markdownlint.config")
-    return PerFileMarkdownlint(config=dict(config), combine=combine)
+    overrides = PolicyOverrides()
+    if "forbidden_words" in table:
+        overrides.forbidden_words = _expect_str_list(
+            path, table, "forbidden_words", f"{where}.policy"
+        )
+    if "alt_min_length" in table:
+        overrides.alt_min_length = _alt_min_length(path, table, f"{where}.policy")
+    if "frontmatter" in table:
+        frontmatter = _table(path, table, "frontmatter", f"{where}.policy")
+        if "required" in frontmatter:
+            overrides.frontmatter_required = _expect_str_list(
+                path, frontmatter, "required", f"{where}.policy.frontmatter"
+            )
+    if "required_titles" in table:
+        overrides.required_titles = _required_titles(
+            path, table["required_titles"], f"{where}.policy.required_titles"
+        )
+    return overrides
 
 
-def _table(path: Path, parent: dict, name: str) -> dict:
+def _table(path: Path, parent: dict, name: str, section: str = "") -> dict:
     """Return a sub-table, erroring when it is not a table."""
     value = parent.get(name, {})
     if not isinstance(value, dict):
-        msg = f"{path}: [{name}] must be a table"
+        where = f"{section}.{name}" if section else f"[{name}]"
+        msg = f"{path}: {where} must be a table"
         raise ConfigError(msg)
     return value
 

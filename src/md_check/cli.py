@@ -16,7 +16,15 @@ import sys
 from md_check import __version__
 from md_check.config import Config, ConfigError, discover_and_load
 from md_check.document import Document, discover
-from md_check.finding import Finding, Severity, apply_overrides, apply_per_file
+from md_check.finding import (
+    LAYER_NAMES,
+    Finding,
+    Severity,
+    apply_overrides,
+    apply_per_file,
+    apply_selection,
+    selection_admits_layer,
+)
 from md_check.providers import (
     base,
     math_katex,
@@ -40,7 +48,7 @@ from md_check.runtime import (
     update,
 )
 
-LAYERS = ("render", "reference", "style", "policy")
+LAYERS = LAYER_NAMES
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -141,10 +149,11 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
     for provider in _providers(config, layers, runtimes):
         findings.extend(provider.check_documents(documents, context))
 
-    if config.per_file:
-        findings = apply_per_file(findings, config.per_file, config.severity)
+    findings = apply_selection(findings, config.lint.select, config.lint.ignore)
+    if config.lint.per_file:
+        findings = apply_per_file(findings, config.lint.per_file, config.lint.severity)
     else:
-        findings = apply_overrides(findings, config.severity)
+        findings = apply_overrides(findings, config.lint.severity)
     color = not args.no_color and sys.stdout.isatty()
     if args.json:
         emit(render_json(findings))
@@ -171,6 +180,20 @@ def _enabled_layers(args: argparse.Namespace) -> set[str]:
     return enabled
 
 
+def _style_engine_active(config: Config, layers: set[str]) -> bool:
+    """True when the markdownlint engine is enabled and can report anything.
+
+    The [lint] selection gates this too: when no style rule can survive it,
+    the engine would spawn and lint only for every finding to be filtered
+    away, so it is not started at all.
+    """
+    return (
+        "style" in layers
+        and config.style.engine == "markdownlint"
+        and selection_admits_layer(config.lint.select, config.lint.ignore, "style")
+    )
+
+
 def _ensure_runtimes(
     config: Config, layers: set[str], root: Path, notify: Callable[[str], None]
 ) -> dict[str, Path]:
@@ -180,7 +203,7 @@ def _ensure_runtimes(
     RuntimeUnavailableError — rather than degrading to a built-in check.
     """
     wanted: list[str] = []
-    if "style" in layers and config.style.engine == "markdownlint":
+    if _style_engine_active(config, layers):
         wanted.append("markdownlint")
     if "render" in layers:
         if config.render.math_engine == "katex":
@@ -206,7 +229,7 @@ def _providers(config: Config, layers: set[str], runtimes: dict[str, Path]) -> l
         ordered.append(reference)
         if config.reference.url_check == "builtin":
             ordered.append(url_check)
-    if "style" in layers and config.style.engine == "markdownlint":
+    if _style_engine_active(config, layers):
         ordered.append(style_markdownlint)
     if "policy" in layers:
         ordered.append(policy)

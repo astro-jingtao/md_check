@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from md_check.config import ConfigError, RequiredTitle, load_config
-from md_check.finding import PerFileMarkdownlint, PerFileRules
+from md_check.finding import PerFileRules, PolicyOverrides
 
 
 def load(tmp_path, toml_text: str):
@@ -24,7 +24,10 @@ class TestDefaults:
         assert config.reference.url_check == "builtin"
         assert config.runtime.auto_download is True
         assert config.policy.forbidden_words == []
-        assert config.severity == {}
+        assert config.lint.select == ["all"]
+        assert config.lint.ignore == []
+        assert config.lint.severity == {}
+        assert config.lint.per_file == {}
         assert config.source == tmp_path / ".md-check.toml"
 
     def test_missing_explicit_file_raises(self, tmp_path):
@@ -69,18 +72,18 @@ parent = "Guide"
 [[policy.required_titles]]
 title = "License"
 
-[severity]
-"reference.anchor-missing" = "error"
-"style.MD013" = "off"
-
-[per-file."docs/legacy/*.md"]
+[lint]
+select = ["all"]
 ignore = ["MD013", "policy.forbidden-word"]
-
-[per-file."CHANGELOG.md".markdownlint.config]
+[lint.severity]
+"reference.anchor-missing" = "error"
+[lint.per-file."docs/legacy/*.md"]
+ignore = ["MD013", "policy.forbidden-word"]
+[lint.per-file."CHANGELOG.md".markdownlint]
 MD013 = { line_length = 120 }
-
-[per-file."README.md".severity]
-"style.MD040" = "error"
+[lint.per-file."docs/guides/*.md".policy]
+required_titles = [{ title = "Usage", level = 2 }]
+forbidden_words = ["WIP"]
 """,
         )
         assert config.render.math_engine == "off"
@@ -93,17 +96,53 @@ MD013 = { line_length = 120 }
             RequiredTitle(title="Usage", level=2, parent="Guide"),
             RequiredTitle(title="License"),
         ]
-        assert config.severity == {
-            "reference.anchor-missing": "error",
-            "style.MD013": "off",
-        }
-        assert config.per_file == {
+        assert config.lint.select == ["all"]
+        assert config.lint.ignore == ["MD013", "policy.forbidden-word"]
+        assert config.lint.severity == {"reference.anchor-missing": "error"}
+        assert config.lint.per_file == {
             "docs/legacy/*.md": PerFileRules(ignore=["MD013", "policy.forbidden-word"]),
-            "CHANGELOG.md": PerFileRules(
-                markdownlint=PerFileMarkdownlint(config={"MD013": {"line_length": 120}})
+            "CHANGELOG.md": PerFileRules(markdownlint={"MD013": {"line_length": 120}}),
+            "docs/guides/*.md": PerFileRules(
+                policy=PolicyOverrides(
+                    required_titles=[RequiredTitle(title="Usage", level=2)],
+                    forbidden_words=["WIP"],
+                )
             ),
-            "README.md": PerFileRules(severity={"style.MD040": "error"}),
         }
+
+
+class TestLintSelection:
+    def test_select_narrows_and_default_is_all(self, tmp_path):
+        config = load(tmp_path, '[lint]\nselect = ["policy", "render.fence-unclosed"]\n')
+        assert config.lint.select == ["policy", "render.fence-unclosed"]
+        default = load(tmp_path, "")
+        assert default.lint.select == ["all"]
+
+    def test_ignore_without_select_keeps_all(self, tmp_path):
+        config = load(tmp_path, '[lint]\nignore = ["style"]\n')
+        assert config.lint.select == ["all"]
+        assert config.lint.ignore == ["style"]
+
+    def test_severity_relevels_without_off(self, tmp_path):
+        config = load(tmp_path, '[lint.severity]\n"style.MD013" = "info"\n')
+        assert config.lint.severity == {"style.MD013": "info"}
+
+
+class TestLegacySections:
+    def test_top_level_severity_rejected_with_migration_hint(self, tmp_path):
+        with pytest.raises(ConfigError) as excinfo:
+            load(tmp_path, '[severity]\n"style.MD013" = "off"\n')
+        message = str(excinfo.value)
+        assert "moved into [lint]" in message
+        assert "[lint.severity]" in message
+        assert "[lint] ignore" in message
+
+    def test_top_level_per_file_rejected_with_migration_hint(self, tmp_path):
+        with pytest.raises(ConfigError) as excinfo:
+            load(tmp_path, '[per-file."docs/*.md"]\nignore = ["MD013"]\n')
+        message = str(excinfo.value)
+        assert "moved into [lint]" in message
+        assert '[lint.per-file."<glob>"]' in message
 
 
 class TestInvalidValues:
@@ -122,19 +161,23 @@ class TestInvalidValues:
             ("[[policy.required_titles]]\nlevel = 2\n", "title"),
             ('[[policy.required_titles]]\ntitle = "Usage"\nlevel = 7\n', "1-6"),
             ('[[policy.required_titles]]\ntitle = "Usage"\nlevl = 2\n', "unknown keys"),
-            ('[per-file."x.md"]\nignore = "MD013"\n', "list of strings"),
-            ('[per-file."x.md".severity]\nMD013 = "fatal"\n', "not one of"),
-            ('[per-file."x.md"]\nignor = ["MD013"]\n', "unknown keys"),
-            ('[per-file."x.md"]\nmarkdownlint = "MD040"\n', "must be a table"),
-            ('[per-file."x.md".markdownlint]\nconfig = "x"\n', "table of rule settings"),
-            ('[per-file."x.md".markdownlint]\ncombine = "mix"\n', "merge"),
-            ('[per-file."x.md".markdownlint]\nfilters = ["x"]\n', "unknown keys"),
+            ('[lint]\nselect = ["all", "policy"]\n', "cannot be combined"),
+            ('[lint]\nignore = [""]\n', "non-empty strings"),
+            ('[lint]\nselect = "policy"\n', "list of strings"),
+            ('[lint.severity]\n"style.MD013" = "off"\n', "not one of"),
+            ('[lint.severity]\n"style.MD013" = "fatal"\n', "not one of"),
+            ('[lint.per-file."x.md"]\nignore = "MD013"\n', "list of strings"),
+            ('[lint.per-file."x.md"]\nignor = ["MD013"]\n', "unknown keys"),
+            ('[lint.per-file."x.md"]\nmarkdownlint = "MD040"\n', "table of rule settings"),
+            ('[lint.per-file."x.md".markdownlint]\nMD013 = 1979-05-27\n', "representable in JSON"),
+            ('[lint.per-file."x.md"]\npolicy = "MD040"\n', "must be a table"),
+            ('[lint.per-file."x.md".policy]\nforbidden = ["x"]\n', "unknown keys"),
+            ('[lint.per-file."x.md".policy]\nalt_min_length = -1\n', ">= 0"),
             (
-                '[per-file."x.md".markdownlint.config]\nMD013 = 1979-05-27\n',
-                "representable in JSON",
+                '[lint.per-file."x.md".policy]\nrequired_titles = "Usage"\n',
+                "array of tables",
             ),
             ('[runtime]\nauto_download = "yes"\n', "boolean"),
-            ('[severity]\n"x" = "fatal"\n', "severity"),
             ("[render]\nmath_engine = 3\n", "string"),
             ("[files]\nexclude = []\n", "must not be empty"),
         ],
@@ -178,26 +221,15 @@ class TestMarkdownlintEmbed:
         extends = config.style.markdownlint.settings["config"]["extends"]
         assert extends == [absolute, (tmp_path / "shared.json").resolve().as_posix()]
 
-    def test_per_file_markdownlint_defaults_to_merge(self, tmp_path):
+    def test_per_file_markdownlint_round_trips(self, tmp_path):
         config = load(
             tmp_path,
-            '[per-file."docs/**"]\nignore = ["MD013"]\n\n'
-            '[per-file."docs/**".markdownlint.config]\nMD040 = false\n',
+            '[lint.per-file."docs/**"]\nignore = ["MD013"]\n\n'
+            '[lint.per-file."docs/**".markdownlint]\nMD040 = false\n',
         )
-        rules = config.per_file["docs/**"]
-        assert rules.markdownlint == PerFileMarkdownlint(config={"MD040": False})
+        rules = config.lint.per_file["docs/**"]
+        assert rules.markdownlint == {"MD040": False}
         assert "overrides" not in config.style.markdownlint.settings
-
-    def test_per_file_markdownlint_replace_round_trips(self, tmp_path):
-        config = load(
-            tmp_path,
-            '[per-file."CHANGELOG.md".markdownlint]\ncombine = "replace"\n\n'
-            '[per-file."CHANGELOG.md".markdownlint.config]\n'
-            "MD013 = { line_length = 120 }\n",
-        )
-        assert config.per_file["CHANGELOG.md"].markdownlint == PerFileMarkdownlint(
-            config={"MD013": {"line_length": 120}}, combine="replace"
-        )
 
     def test_style_markdownlint_overrides_rejected_with_migration_hint(self, tmp_path):
         with pytest.raises(ConfigError) as excinfo:
@@ -210,7 +242,7 @@ class TestMarkdownlintEmbed:
             )
         message = str(excinfo.value)
         assert "reserved by md-check" in message
-        assert 'per-file."<glob>".markdownlint' in message
+        assert 'lint.per-file."<glob>".markdownlint' in message
 
     def test_custom_rules_split_packages_from_paths(self, tmp_path):
         config = load(

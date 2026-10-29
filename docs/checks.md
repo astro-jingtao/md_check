@@ -11,15 +11,17 @@ Exit code `2` never reports findings — it means usage, configuration, or envir
 Every rule can be re-leveled or disabled from `.md-check.toml` — globally, or per file:
 
 ```toml
-[severity]
-"reference.anchor-missing" = "error"   # error | warn | info | off
-"style.MD013" = "off"                  # off removes the rule's findings
+[lint]                                 # ruff-shaped rule handling
+ignore = ["MD013"]                     # ids, MD names, layer prefixes
 
-[per-file."docs/legacy/*.md"]          # silences rules for matching files
+[lint.severity]
+"reference.anchor-missing" = "error"   # error | warn | info
+
+[lint.per-file."docs/legacy/*.md"]     # silences rules for matching files
 ignore = ["MD013", "policy."]
 ```
 
-The complete configuration reference — every section and key, the embedded markdownlint-cli2 surface, and per-file rule matching — is [config.md](config.md). Three coarser switches exist next to the severity table:
+The complete configuration reference — every section and key, the embedded markdownlint-cli2 surface, and per-file rule matching — is [config.md](config.md). Three coarser switches exist next to the lint section:
 
 - **Engines** — `[render] math_engine`, `[render] mermaid_engine`, `[style] engine`, `[reference] url_check` accept `off`. Turning an engine off stops its rules only; the built-in rules of the layer keep running.
 - **Layers** — `--no-render` / `--no-reference` / `--no-style` / `--no-policy`, or `--layers render,reference`.
@@ -77,7 +79,7 @@ Compiles every formula in the document with real [KaTeX](https://katex.org/) —
 Broken fraction: $\frac{1{$ end
 ````
 
-Reported as: `doc.md:1: error: render.math-katex: KaTeX compile error: KaTeX parse error …`. Configure with `[render] math_engine = "off"` (the built-in math-shape rules above keep running); the `[severity]` switch applies as usual.
+Reported as: `doc.md:1: error: render.math-katex: KaTeX compile error: KaTeX parse error …`. Configure with `[render] math_engine = "off"` (the built-in math-shape rules above keep running); the `[lint.severity]` switch applies as usual.
 
 ### `render.mermaid-syntax` — Mermaid
 
@@ -116,7 +118,7 @@ Flags a fragment (`#anchor`) that is not an anchor of its target document — sa
 Jump to [installation](#install).
 ````
 
-Reported as: `doc.md:3: warn: reference.anchor-missing: anchor '#install' not found in doc.md`. markdownlint's MD051 covers same-file fragments too, so one defect can surface twice; disable either rule via `[severity]` if the duplication bothers you.
+Reported as: `doc.md:3: warn: reference.anchor-missing: anchor '#install' not found in doc.md`. markdownlint's MD051 covers same-file fragments too, so one defect can surface twice; disable either rule via `[lint] ignore` if the duplication bothers you.
 
 ### `reference.slug-collision` — built-in
 
@@ -166,7 +168,7 @@ Style asks whether the writing follows Markdown conventions. The layer is delega
 
 ### `style.MD###` — markdownlint-cli2
 
-Reports markdownlint's full rule set (MD001 through MD059), rule documentation at [markdownlint Rules](https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md). Findings default to `warn` — style is not a delivery defect until the project says so, via `[severity]`.
+Reports markdownlint's full rule set (MD001 through MD059), rule documentation at [markdownlint Rules](https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md). Findings default to `warn` — style is not a delivery defect until the project says so, via `[lint.severity]`.
 
 ````markdown
 # Title

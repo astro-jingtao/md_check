@@ -315,13 +315,18 @@ def _inline_span_blanks(
     """Map 0-based line index to 0-based [start, end) columns of inline spans.
 
     Each span is located in its block's raw content and aligned to the raw
-    document lines by suffix match, so blocks whose raw line carries a prefix
-    (a list marker, heading hashes, a blockquote bracket) blank the span, not
-    the prefix. A content line that is not a suffix of its raw line is left
-    unblanked — visible content, never corrupted text. Spans may cross line
-    boundaries; each line blanks its own slice of the span.
+    document lines: an inline token's content line is found inside its raw
+    line from a per-line cursor that advances with document order, so blocks
+    whose raw line carries a prefix (a list marker, heading hashes, a
+    blockquote bracket) blank the span and not the prefix, and table rows —
+    whose cells are middle segments of one line, several inline tokens
+    sharing it — locate cell after cell left to right. A content line the
+    cursor cannot locate leaves the whole rest of that line unblanked —
+    visible content, never corrupted text. Spans may cross line boundaries;
+    each line blanks its own slice of the span.
     """
     blanks: dict[int, list[tuple[int, int]]] = {}
+    cursors: dict[int, int] = {}
     for token in doc.tokens:
         if token.type != "inline" or not token.map:
             continue
@@ -329,11 +334,23 @@ def _inline_span_blanks(
         content_lines = token.content.split("\n")
         starts = _line_starts(content_lines)
         raw_lines = doc.lines[base : base + len(content_lines)]
+        prefixes: list[int] = []
+        for index, content_line in enumerate(content_lines):
+            if index >= len(raw_lines):
+                prefixes.append(-1)
+                continue
+            raw_line = raw_lines[index]
+            prefix = raw_line.find(content_line, cursors.get(base + index, 0))
+            prefixes.append(prefix)
+            # A located token advances the cursor past itself; an unlocatable
+            # one poisons the rest of the line (cursor beyond the end), so a
+            # later token can never mask at a guessed position.
+            cursors[base + index] = prefix + len(content_line) if prefix >= 0 else len(raw_line) + 1
         for start, end in spans_of(token):
             for index, content_line in enumerate(content_lines):
-                if index >= len(raw_lines) or not raw_lines[index].endswith(content_line):
+                prefix = prefixes[index]
+                if prefix < 0:
                     continue
-                prefix = len(raw_lines[index]) - len(content_line)
                 low = max(start - starts[index], 0)
                 high = min(end - starts[index], len(content_line))
                 if high > low:

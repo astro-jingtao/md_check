@@ -122,6 +122,23 @@ class TestProseLineSpans:
         assert lines[0] == "- item        tail"
         assert lines[1] == "##     head"
 
+    def test_table_cells_masked_left_to_right(self, tmp_path):
+        # A table row's cells are middle segments of one raw line, several
+        # inline tokens sharing it; each locates after the previous one, and
+        # duplicate cell text never matches an earlier cell's position.
+        doc = write_doc(
+            tmp_path,
+            "a.md",
+            "| Layer | b | Things |\n| --- | --- | --- |\n| render | b | `$$` and `\\(` spans |\n",
+        )
+        lines = dict(prose_line_spans(doc))
+        assert lines[2] == "| render | b |      and      spans |"
+
+    def test_table_cell_with_inline_math_masked(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "| a | b |\n| --- | --- |\n| `$x$` | TODO |\n")
+        lines = dict(prose_line_spans(doc))
+        assert lines[2] == "|       | TODO |"
+
     def test_unpaired_backtick_left_visible(self, tmp_path):
         # No code span exists, so nothing is blanked — the parser's children
         # decide, not the raw backtick characters.

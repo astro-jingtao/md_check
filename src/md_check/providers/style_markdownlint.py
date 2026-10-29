@@ -21,7 +21,7 @@ import subprocess
 import nodejs_wheel
 
 from md_check.document import Document
-from md_check.finding import Finding, Severity, match_per_file_entry
+from md_check.finding import Finding, Severity, matching_per_file_entries
 from md_check.providers.base import CheckContext
 from md_check.runtime import ToolFailureError
 from md_check.util import scratch_dir
@@ -121,31 +121,37 @@ def _run_batch(
 def _per_file_overrides(batch: list[Document], context: CheckContext, run_cwd: Path) -> list[dict]:
     """Translate per-file ``markdownlint`` settings into engine overrides.
 
-    md-check owns the file list, so no glob ever reaches the engine: each
-    entry's filter names the batch files its section selects, spelled
-    relative to the engine's working directory (the form the engine matches
-    against). A file is claimed by the first section whose glob matches it —
-    the same ``match_per_file_entry`` the finding pipeline uses — so
-    engine-level and finding-level handling always agree on which section
-    governs a file. Sections selecting nothing in this batch contribute no
-    entry.
+    md-check owns the file list, so no glob ever reaches the engine. Every
+    section whose glob selects a file contributes — their rule-settings
+    tables merge in config order, a later section's rule id replacing an
+    earlier one's — and the merged table always layers onto the base
+    ``[style.markdownlint.config]`` (markdownlint-cli2 override semantics;
+    there is no replace mode). Files sharing one effective table share one
+    engine entry, spelled relative to the engine's working directory: the
+    engine applies only the first entry whose filter matches a file, so
+    every file must appear in exactly one entry.
     """
-    per_file = context.config.per_file
-    entries: list[dict] = []
-    for rules in per_file.values():
-        if rules.markdownlint is None:
+    per_file = context.config.lint.per_file
+    grouped: dict[str, tuple[dict, list[str]]] = {}
+    for doc in batch:
+        tables = [
+            entry.markdownlint
+            for entry in matching_per_file_entries(str(doc.path), per_file)
+            if entry.markdownlint is not None
+        ]
+        if not tables:
             continue
-        matched = [doc for doc in batch if match_per_file_entry(str(doc.path), per_file) is rules]
-        if not matched:
-            continue
-        entries.append(
-            {
-                "filter": [_engine_relative(doc.absolute_path, run_cwd) for doc in matched],
-                "config": rules.markdownlint.config,
-                "combine": rules.markdownlint.combine,
-            }
-        )
-    return entries
+        merged: dict = {}
+        for table in tables:
+            merged.update(table)
+        key = json.dumps(merged, sort_keys=True)
+        if key not in grouped:
+            grouped[key] = (merged, [])
+        grouped[key][1].append(_engine_relative(doc.absolute_path, run_cwd))
+    return [
+        {"filter": names, "config": merged, "combine": "merge"}
+        for merged, names in grouped.values()
+    ]
 
 
 def _engine_relative(path: Path, run_cwd: Path) -> str:
