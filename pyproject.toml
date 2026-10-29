@@ -65,7 +65,9 @@ select = [
     "PLR0911",
     "PLR0912",
     "PLR0913",
-    "PLR0914",
+    # PLR0914 (too-many-locals) is preview-gated in current ruff; with
+    # preview = false it warns of a no-effect selection on every run.
+    # "PLR0914",
     "PLR0915",
     "PLR0917",
     "D100",
@@ -111,7 +113,10 @@ ignore = [
     "ERA001",  # commented-out code is not bad
 ]
 fixable = ["ALL"]
-unfixable = []
+# A pytest fixture import resolved from the conftest namespace reads as an
+# unused import; the "safe" fix silently strips it and breaks the suite. The
+# finding stays reported; whether an import is dead is decided at the site.
+unfixable = ["F401"]
 preview = false
 dummy-variable-rgx = "^(_+|(_+[A-Za-z0-9_]*[A-Za-z0-9]+))$"
 allowed-confusables = [
