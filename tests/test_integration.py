@@ -138,6 +138,35 @@ class TestStyleEngine:
         assert "MD013" in out
         assert str(doc) not in out
 
+    def test_md013_exempts_unbreakable_lines(self, monkeypatch, runtime_cache, tmp_path, capsys):
+        # Default MD013 exempts what cannot wrap: the last run of
+        # non-whitespace may overrun the limit it starts within, so a line
+        # with no spaces is never flagged; strict removes the exemption.
+        config = tmp_path / "md013.toml"
+        config.write_text(
+            "[style.markdownlint.config]\nMD013 = { line_length = 30 }\n", encoding="utf-8"
+        )
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n\n" + "u" * 60 + "\n", encoding="utf-8")
+        other = tmp_path / "other.md"
+        other.write_text("# T\n\n" + "word " * 12 + "end\n", encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["--no-color", "--config", str(config), str(doc), str(other)])
+        out = capsys.readouterr().out
+        assert code == 0
+        assert str(other) in out and "MD013" in out  # wrappable long line flagged
+        assert str(doc) not in out  # spaceless line exempt
+
+        strict = tmp_path / "strict.toml"
+        strict.write_text(
+            "[style.markdownlint.config]\nMD013 = { line_length = 30, strict = true }\n",
+            encoding="utf-8",
+        )
+        code = main(["--no-color", "--config", str(strict), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 0
+        assert "MD013" in out  # strict removes the exemption
+
     def test_user_config_passthrough_disables_rule(
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
