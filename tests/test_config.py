@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from md_check.config import (
@@ -166,6 +168,27 @@ class TestLintSelection:
     def test_disabled_engine_still_parses(self, tmp_path):
         config = load(tmp_path, "[global.lint]\nenabled = false\n")
         assert config.lint.enabled is False
+
+
+class TestExampleFile:
+    def test_shipped_example_loads_and_covers_every_area(self):
+        example = Path(__file__).resolve().parents[1] / "docs" / "md-check.example.toml"
+        config = load_config(example)
+        assert config.runtime.auto_download is True
+        assert config.files.exclude == ["inbox", "drafts/*.md"]
+        assert (config.render.math_engine, config.render.mermaid_engine) == (True, True)
+        assert config.render.latex_delimiters == "parse"
+        assert config.reference.url_check is True
+        assert config.reference.url.methods == ["head", "get"]
+        assert config.content.forbidden_words == ["TODO", "FIXME"]
+        assert config.content.frontmatter.required == ["title"]
+        assert config.content.required_titles == [RequiredTitle(title="Usage", level=2)]
+        assert config.lint.enabled is True
+        assert config.lint.ignore == ["MD024"]
+        assert config.lint.severity == {"reference.anchor-missing": "error"}
+        assert config.lint.markdownlint.settings["config"] == {"MD013": {"line_length": 100}}
+        for area in ("lint", "content", "render", "reference"):
+            assert any(getattr(entry, area) is not None for entry in config.per_file.values())
 
 
 class TestInvalidValues:

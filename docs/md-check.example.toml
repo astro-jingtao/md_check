@@ -1,0 +1,100 @@
+# md-check configuration example — every entry a .md-check.toml accepts,
+# carrying its default value where one exists. md-check also runs with no
+# configuration file at all; copy the parts you need.
+#
+# Schema: `[runtime]` configures the npm tool cache, `[global.<area>]` holds
+# the settings every document runs under, and `[per-file."<glob>".<area>]`
+# re-scopes any area except `files` to the documents a glob selects.
+# Full reference: docs/config.md; per-rule switches: docs/checks.md.
+
+[runtime]
+auto_download = true         # install missing npm packages on first use
+npm_registry = ""            # e.g. "https://registry.npmmirror.com"
+proxy = ""                   # e.g. "http://127.0.0.1:10800"
+
+[global.files]
+# fnmatch patterns; `*` crosses directory boundaries; a pattern also drops
+# a file when it matches any single path component.
+exclude = ["inbox", "drafts/*.md"]
+
+[global.render]
+math_engine = true           # false stops the KaTeX engine only
+mermaid_engine = true        # false stops the Mermaid engine only
+latex_delimiters = "parse"   # parse | ignore | forbid — \( /\[ handling
+
+[global.reference]
+url_check = true             # false stops http(s) reachability checks
+
+[global.reference.url]
+timeout_ms = 10000
+methods = ["head", "get"]    # tried in order; 404/405/501 to HEAD falls through
+
+[global.content]
+forbidden_words = ["TODO", "FIXME"]   # empty list runs no scan
+alt_min_length = 0                    # 0 disables the alt-length check
+
+[global.content.frontmatter]
+required = ["title"]        # checked only when the document has frontmatter
+
+[[global.content.required_titles]]
+title = "Usage"             # a heading every document must carry
+level = 2                   # optional: exact heading level (1-6)
+# parent = "Guide"          # optional: must nest under this heading text
+
+[global.lint]
+enabled = true              # false stops the markdownlint engine entirely
+select = ["all"]            # rule patterns: ids, bare MD names, layer prefixes
+ignore = ["MD024"]          # disabling a rule is ignore, never a severity
+
+[global.lint.severity]
+"reference.anchor-missing" = "error"   # error | warn | info
+
+[global.lint.markdownlint.config]
+# Rule settings, the `[global.lint.markdownlint.config]` shape: rule ids at
+# this level, a rule's options nested under its id. The sibling keys
+# `customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`,
+# `noInlineConfig` carry markdownlint-cli2's own settings — see config.md.
+MD013 = { line_length = 100 }
+
+# ---- per-file examples -------------------------------------------------
+# Any area except `files`, same keys as its [global.<area>] counterpart.
+# Every matching section contributes; a later section's key replaces an
+# earlier one's (ignore patterns accumulate, markdownlint tables merge).
+
+# Relax several rules for documents that cannot be fixed:
+[per-file."docs/legacy/*.md".lint]
+ignore = ["MD013", "content.forbidden-word"]
+
+# ...and give them their own forbidden-word list:
+[per-file."docs/legacy/*.md".content]
+forbidden_words = ["XXX"]
+
+# Skip a file entirely — no markdownlint run, no URL checks:
+[per-file."CHANGELOG.md".lint]
+enabled = false
+
+[per-file."CHANGELOG.md".reference]
+url_check = false
+
+# Engine-level rule settings for one glob only (merged onto the base):
+[per-file."docs/manual/*.md".lint.markdownlint]
+MD013 = { line_length = 120 }
+
+# Re-level one rule for one glob:
+[per-file."docs/manual/*.md".lint.severity]
+"lint.MD026" = "info"
+
+# Generated pages: no external engines, LaTeX delimiters are plain text:
+[per-file."docs/generated/*.md".render]
+math_engine = false
+mermaid_engine = false
+latex_delimiters = "ignore"
+
+# A slower, GET-only URL check for one subtree:
+[per-file."docs/links/*.md".reference.url]
+timeout_ms = 30000
+methods = ["get"]
+
+# Demand a heading only these documents need:
+[per-file."docs/guides/*.md".content]
+required_titles = [{ title = "Usage", level = 2 }]
