@@ -3,18 +3,18 @@
 # inbox/ holds reference material (the prototype and its review), not
 # delivery documents.
 
-[files]
+[global.files]
 exclude = ["inbox"]
 
-[reference]
-url_check = "off"
+[global.reference]
+url_check = false
 
-[style.markdownlint.config]
-# MD013 (line length 80) conflicts with this project's single-line-paragraph
-# writing style; everything else runs at markdownlint defaults.
-MD013 = false
-
-[lint]
+[global.lint]
 # The README documents the MD051 / reference.anchor-missing overlap; keep both
 # visible while the tool is young — nothing re-leveled yet.
 ignore = []
+
+[global.lint.markdownlint.config]
+# MD013 (line length 80) conflicts with this project's single-line-paragraph
+# writing style; everything else runs at markdownlint defaults.
+MD013 = false

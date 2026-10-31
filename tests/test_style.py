@@ -1,19 +1,18 @@
-"""Style provider unit tests: per-file markdownlint translation (no engine)."""
+"""Lint provider unit tests: per-file markdownlint translation (no engine)."""
 
 from __future__ import annotations
 
-from pathlib import Path
-
-from md_check.config import Config
+from md_check.config import Config, LintOverrides, PerFileRules
 from md_check.document import Document
-from md_check.finding import PerFileRules
-from md_check.providers.base import CheckContext
-from md_check.providers.style_markdownlint import _per_file_overrides
+from md_check.providers.style_markdownlint import _lintable, _per_file_overrides
+from tests.conftest import make_context, write_doc
 
 
-def make_context(config: Config, cache: Path) -> CheckContext:
-    """A minimal check context around a config."""
-    return CheckContext(config=config, documents=[], notify=lambda message: None, cache_root=cache)
+def per_file_markdownlint(tables: dict[str, dict]) -> dict[str, PerFileRules]:
+    """Wrap rule-settings tables into a per-file mapping."""
+    return {
+        glob: PerFileRules(lint=LintOverrides(markdownlint=table)) for glob, table in tables.items()
+    }
 
 
 class TestPerFileOverrides:
@@ -26,11 +25,13 @@ class TestPerFileOverrides:
             path.write_text("x", encoding="utf-8")
         batch = [Document(tmp_path / name) for name in ("a.md", "sub/b.md", "out/x.md", "z.note")]
         config = Config()
-        config.lint.per_file = {
-            "*a.md": PerFileRules(markdownlint={"MD040": False, "MD013": {"line_length": 80}}),
-            "*.md": PerFileRules(markdownlint={"MD025": False, "MD013": {"line_length": 120}}),
-        }
-        overrides = _per_file_overrides(batch, make_context(config, tmp_path), tmp_path)
+        config.per_file = per_file_markdownlint(
+            {
+                "*a.md": {"MD040": False, "MD013": {"line_length": 80}},
+                "*.md": {"MD025": False, "MD013": {"line_length": 120}},
+            }
+        )
+        overrides = _per_file_overrides(batch, make_context(tmp_path, config=config), tmp_path)
         assert overrides == [
             {
                 "filter": ["a.md"],
@@ -48,15 +49,37 @@ class TestPerFileOverrides:
         doc = tmp_path / "a.md"
         doc.write_text("x", encoding="utf-8")
         config = Config()
-        config.lint.per_file = {"*a.md": PerFileRules(markdownlint={"MD040": False})}
-        overrides = _per_file_overrides([Document(doc)], make_context(config, tmp_path), tmp_path)
+        config.per_file = per_file_markdownlint({"*a.md": {"MD040": False}})
+        overrides = _per_file_overrides(
+            [Document(doc)], make_context(tmp_path, config=config), tmp_path
+        )
         assert overrides[0]["combine"] == "merge"
 
     def test_sections_without_markdownlint_contribute_nothing(self, tmp_path):
         doc = tmp_path / "a.md"
         doc.write_text("x", encoding="utf-8")
         config = Config()
-        config.lint.per_file = {"*a.md": PerFileRules(ignore=["MD013"])}
+        config.per_file = {"*a.md": PerFileRules(lint=LintOverrides(ignore=["MD013"]))}
         batch = [Document(doc)]
-        assert _per_file_overrides(batch, make_context(config, tmp_path), tmp_path) == []
-        assert _per_file_overrides([], make_context(Config(), tmp_path), tmp_path) == []
+        assert _per_file_overrides(batch, make_context(tmp_path, config=config), tmp_path) == []
+        assert _per_file_overrides([], make_context(tmp_path, Config()), tmp_path) == []
+
+
+class TestLintable:
+    def test_per_file_disabled_excludes_document(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "x\n")
+        config = Config()
+        config.per_file = {"*a.md": PerFileRules(lint=LintOverrides(enabled=False))}
+        assert _lintable([doc], config) == []
+
+    def test_per_file_select_without_lint_excludes_document(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "x\n")
+        config = Config()
+        config.per_file = {"*a.md": PerFileRules(lint=LintOverrides(select=["render"]))}
+        assert _lintable([doc], config) == []
+
+    def test_enabled_documents_pass_through(self, tmp_path):
+        docs = [write_doc(tmp_path, "a.md", "x\n"), write_doc(tmp_path, "b.md", "x\n")]
+        config = Config()
+        config.per_file = {"*b.md": PerFileRules(lint=LintOverrides(ignore=["MD013"]))}
+        assert _lintable(docs, config) == docs

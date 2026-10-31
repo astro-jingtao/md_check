@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from md_check.config import effective_reference
 from md_check.document import Document, iter_links
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
@@ -26,7 +27,30 @@ CACHE_TTL_S = 24 * 3600
 
 
 def check_documents(docs: list[Document], context: CheckContext) -> list[Finding]:
-    """Check every http/https link in all documents for reachability."""
+    """Check every http/https link in all documents for reachability.
+
+    Documents run under their effective reference settings (global overlaid
+    by matching per-file sections): a document whose ``url_check`` is off
+    contributes nothing, and documents with different timeouts or method
+    lists are checked in their own group with its own client.
+    """
+    groups: dict[tuple[int, tuple[str, ...]], list[Document]] = {}
+    for doc in docs:
+        reference = effective_reference(context.config, str(doc.path))
+        if not reference.url_check:
+            continue
+        key = (reference.url.timeout_ms, tuple(reference.url.methods))
+        groups.setdefault(key, []).append(doc)
+    findings: list[Finding] = []
+    for (timeout_ms, methods), group in groups.items():
+        findings.extend(_check_group(group, context, timeout_ms, list(methods)))
+    return findings
+
+
+def _check_group(
+    docs: list[Document], context: CheckContext, timeout_ms: int, methods: list[str]
+) -> list[Finding]:
+    """Check the http/https links of one settings group for reachability."""
     occurrences: dict[str, list[tuple[Document, int]]] = {}
     for doc in docs:
         for href, line in _iter_urls(doc):
@@ -39,16 +63,13 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     now = time.time()
     findings: list[Finding] = []
     dirty = False
-    with httpx.Client(
-        timeout=context.config.reference.url.timeout_ms / 1000,
-        follow_redirects=True,
-    ) as client:
+    with httpx.Client(timeout=timeout_ms / 1000, follow_redirects=True) as client:
         for url, places in occurrences.items():
             entry = cache.get(url)
             if isinstance(entry, dict) and now - entry.get("checked", 0) < CACHE_TTL_S:
                 verdict = entry
             else:
-                verdict = _check_url(url, client, context)
+                verdict = _check_url(url, client, methods)
                 cache[url] = {**verdict, "checked": now}
                 dirty = True
             if not verdict.get("ok"):
@@ -75,8 +96,8 @@ def _iter_urls(doc: Document) -> Iterator[tuple[str, int]]:
             yield href, line
 
 
-def _check_url(url: str, client: httpx.Client, context: CheckContext) -> dict:
-    """One URL through the configured methods; one retry on transport errors.
+def _check_url(url: str, client: httpx.Client, methods: list[str]) -> dict:
+    """One URL through the given methods; one retry on transport errors.
 
     A definitive HTTP failure (every method answered >= 400) is returned
     without retry — it is a verdict, not a hiccup. Transport errors are
@@ -87,7 +108,6 @@ def _check_url(url: str, client: httpx.Client, context: CheckContext) -> dict:
     dict
         ``{"ok": bool, "status": int | None, "reason": str | None}``.
     """
-    methods = context.config.reference.url.methods
     for attempt in range(2):
         try:
             status: int | None = None

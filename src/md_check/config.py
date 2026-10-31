@@ -2,27 +2,40 @@
 
 Precedence: CLI flags > project config file > defaults. Parsing happens only
 here; providers and runtime receive explicit values.
+
+The schema has three top-level sections: ``[runtime]`` (npm tool cache
+behavior), ``[global]`` (check settings for every document, one sub-table
+per check area), and ``[per-file."<glob>"]`` (the same check settings
+scoped to the files a glob selects — everything ``[global]`` carries except
+``files``, which selects the documents themselves and cannot be scoped).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
+from fnmatch import fnmatch
 import math
 from pathlib import Path
 import re
 import tomllib
+from typing import TypeVar
 
-from md_check.finding import SEVERITY_VALUES, PerFileRules, PolicyOverrides
+from md_check.finding import SEVERITY_VALUES, Finding, relevel, rule_admitted
 
 #: File name searched for while walking up from the working directory.
 CONFIG_FILENAME = ".md-check.toml"
 
-#: Engine values implemented today. No ``builtin`` engine exists: external
-#: tools own their layers, and built-in checks are gap fills that always run.
-MATH_ENGINES = frozenset({"katex", "off"})
-MERMAID_ENGINES = frozenset({"mermaid", "off"})
-STYLE_ENGINES = frozenset({"markdownlint", "off"})
-URL_BACKENDS = frozenset({"builtin", "off"})
+#: Sub-tables of ``[global]``.
+GLOBAL_SECTION_NAMES = frozenset({"files", "render", "reference", "content", "lint"})
+
+#: Check areas a ``[per-file."<glob>"]`` section may carry — ``[global]``
+#: minus ``files``.
+PER_FILE_SECTION_NAMES = frozenset({"render", "reference", "content", "lint"})
+
+#: Keys of ``[runtime]``.
+RUNTIME_KEYS = frozenset({"auto_download", "npm_registry", "proxy"})
 
 #: markdownlint-cli2 configuration keys md-check passes through to the
 #: engine: everything markdownlint-cli2 reads for linting semantics. Keys
@@ -43,7 +56,7 @@ MARKDOWNLINT_ALLOWED_KEYS = frozenset(
 #: Reserved markdownlint-cli2 keys and the reason md-check rejects them:
 #: md-check wires the engine's JSON output formatter (the engine's console
 #: output is captured, never shown), owns which files get linted
-#: (``[files]``), never rewrites the documents it checks, and keeps
+#: (``[global.files]``), never rewrites the documents it checks, and keeps
 #: per-file rule patches in one place (``[per-file]``).
 _MARKDOWNLINT_RESERVED_REASONS = {
     "outputFormatters": "md-check wires its own JSON output formatter",
@@ -51,10 +64,10 @@ _MARKDOWNLINT_RESERVED_REASONS = {
     "noProgress": "the engine's console output is captured, not shown",
     "showFound": "the engine's console output is captured, not shown",
     "fix": "md-check never rewrites documents",
-    "globs": "file selection belongs to md-check's [files] section",
-    "ignores": "file selection belongs to md-check's [files] section",
-    "gitignore": "file selection belongs to md-check's [files] section",
-    "overrides": 'per-glob rule settings belong in [lint.per-file."<glob>".markdownlint]',
+    "globs": "file selection belongs to md-check's [global.files] section",
+    "ignores": "file selection belongs to md-check's [global.files] section",
+    "gitignore": "file selection belongs to md-check's [global.files] section",
+    "overrides": 'per-glob rule settings belong in [per-file."<glob>".lint.markdownlint]',
 }
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -66,39 +79,32 @@ class ConfigError(Exception):
 
 @dataclass
 class RenderConfig:
-    """Render-layer engine selection."""
+    """Render-layer engine selection.
 
-    math_engine: str = "katex"
-    mermaid_engine: str = "mermaid"
-
-
-@dataclass
-class MarkdownlintConfig:
-    """Style backend specifics.
-
-    ``settings`` carries a project's markdownlint-cli2 configuration written
-    verbatim as TOML under ``[style.markdownlint]`` — the linting-semantics
-    keys of a ``.markdownlint-cli2.jsonc`` file (``config``,
-    ``customRules``, ``frontMatter``, ``markdownItPlugins``, ``modulePaths``,
-    ``noInlineConfig``). md-check feeds it to markdownlint-cli2 as the base
-    configuration; ``.markdownlint-cli2.*`` files discovered next to linted
-    files still override it. Keys steering output, file discovery, fixing,
-    or per-file patching are reserved and rejected at load time, values must
-    be JSON-representable, and relative paths (``config.extends``,
-    ``customRules``, ``modulePaths``, ``markdownItPlugins`` module
-    references) resolve against the directory of the .md-check.toml they
-    came from.
+    ``math_engine`` and ``mermaid_engine`` enable (``true``) or disable
+    (``false``) the external engines; the layer's built-in rules always run.
     """
 
-    settings: dict = field(default_factory=dict)
+    math_engine: bool = True
+    mermaid_engine: bool = True
 
 
 @dataclass
-class StyleConfig:
-    """Style-layer engine selection."""
+class RenderOverrides:
+    """Per-file render settings; every field left None keeps the global value.
 
-    engine: str = "markdownlint"
-    markdownlint: MarkdownlintConfig = field(default_factory=MarkdownlintConfig)
+    ``[per-file."<glob>".render]`` produces one of these.
+    """
+
+    math_engine: bool | None = None
+    mermaid_engine: bool | None = None
+
+    def merged(self, later: RenderOverrides) -> RenderOverrides:
+        """Overlay another section's table onto this one."""
+        return RenderOverrides(
+            math_engine=_last_set(self.math_engine, later.math_engine),
+            mermaid_engine=_last_set(self.mermaid_engine, later.mermaid_engine),
+        )
 
 
 @dataclass
@@ -110,11 +116,38 @@ class UrlConfig:
 
 
 @dataclass
-class ReferenceConfig:
-    """Reference-layer backend selection."""
+class UrlOverrides:
+    """Per-file URL-checker parameters; None keeps the global value."""
 
-    url_check: str = "builtin"
+    timeout_ms: int | None = None
+    methods: list[str] | None = None
+
+
+@dataclass
+class ReferenceConfig:
+    """Reference-layer settings."""
+
+    url_check: bool = True
     url: UrlConfig = field(default_factory=UrlConfig)
+
+
+@dataclass
+class ReferenceOverrides:
+    """Per-file reference settings; None keeps the global value."""
+
+    url_check: bool | None = None
+    url: UrlOverrides = field(default_factory=UrlOverrides)
+
+    def merged(self, later: ReferenceOverrides) -> ReferenceOverrides:
+        """Overlay another section's table onto this one."""
+        earlier_url, later_url = self.url, later.url
+        return ReferenceOverrides(
+            url_check=_last_set(self.url_check, later.url_check),
+            url=UrlOverrides(
+                timeout_ms=_last_set(earlier_url.timeout_ms, later_url.timeout_ms),
+                methods=_last_set(earlier_url.methods, later_url.methods),
+            ),
+        )
 
 
 @dataclass
@@ -135,7 +168,7 @@ class RuntimeConfig:
 
 @dataclass
 class FrontmatterConfig:
-    """Frontmatter policy."""
+    """Frontmatter content rules."""
 
     required: list[str] = field(default_factory=list)
 
@@ -154,8 +187,8 @@ class RequiredTitle:
 
 
 @dataclass
-class PolicyConfig:
-    """Project policy rules markdownlint does not cover."""
+class ContentConfig:
+    """Content rules markdownlint does not cover."""
 
     forbidden_words: list[str] = field(default_factory=list)
     alt_min_length: int = 0  # 0 disables the alt-length check
@@ -164,22 +197,124 @@ class PolicyConfig:
 
 
 @dataclass
-class LintConfig:
-    """Rule selection, severity re-leveling, and per-file handling.
+class ContentOverrides:
+    """Per-file content settings; every field left None keeps the global value.
 
-    The ruff-shaped model: ``select`` and ``ignore`` are rule-pattern lists
+    ``[per-file."<glob>".content]`` produces one of these.
+    """
+
+    forbidden_words: list[str] | None = None
+    alt_min_length: int | None = None
+    frontmatter_required: list[str] | None = None
+    required_titles: list[RequiredTitle] | None = None
+
+    def merged(self, later: ContentOverrides) -> ContentOverrides:
+        """Overlay another section's table onto this one."""
+        return ContentOverrides(
+            forbidden_words=_last_set(self.forbidden_words, later.forbidden_words),
+            alt_min_length=_last_set(self.alt_min_length, later.alt_min_length),
+            frontmatter_required=_last_set(self.frontmatter_required, later.frontmatter_required),
+            required_titles=_last_set(self.required_titles, later.required_titles),
+        )
+
+
+@dataclass
+class MarkdownlintConfig:
+    """Lint-engine specifics.
+
+    ``settings`` carries a project's markdownlint-cli2 configuration written
+    verbatim as TOML under ``[global.lint.markdownlint]`` — the
+    linting-semantics keys of a ``.markdownlint-cli2.jsonc`` file
+    (``config``, ``customRules``, ``frontMatter``, ``markdownItPlugins``,
+    ``modulePaths``, ``noInlineConfig``). md-check feeds it to
+    markdownlint-cli2 as the base configuration; ``.markdownlint-cli2.*``
+    files discovered next to linted files still override it. Keys steering
+    output, file discovery, fixing, or per-file patching are reserved and
+    rejected at load time, values must be JSON-representable, and relative
+    paths (``config.extends``, ``customRules``, ``modulePaths``,
+    ``markdownItPlugins`` module references) resolve against the directory
+    of the .md-check.toml they came from.
+    """
+
+    settings: dict = field(default_factory=dict)
+
+
+@dataclass
+class LintConfig:
+    """Lint-layer engine switch and rule handling.
+
+    ``enabled`` turns the markdownlint engine on or off. The rest is the
+    ruff-shaped rule model: ``select`` and ``ignore`` are rule-pattern lists
     (exact ids, bare markdownlint names, layer prefixes); ``select`` admits
     (default every rule), ``ignore`` vetoes. ``severity`` re-levels a rule
     to error, warn, or info — disabling a rule is ``ignore``, never a
-    severity. ``per_file`` carries the ``[lint.per-file."<glob>"]``
-    sections: per-glob ignores, engine-level markdownlint settings, and
-    per-glob policy tables, applied cumulatively by every matching section.
+    severity.
     """
 
+    enabled: bool = True
     select: list[str] = field(default_factory=lambda: ["all"])
     ignore: list[str] = field(default_factory=list)
     severity: dict[str, str] = field(default_factory=dict)
-    per_file: dict[str, PerFileRules] = field(default_factory=dict)
+    markdownlint: MarkdownlintConfig = field(default_factory=MarkdownlintConfig)
+
+
+@dataclass
+class LintOverrides:
+    """Per-file lint settings.
+
+    ``enabled``, ``select``, and each ``severity`` rule id set here replace
+    the global value for the matching files; ``ignore`` patterns add to the
+    global list; ``markdownlint`` is a rule-settings table merged onto the
+    base ``[global.lint.markdownlint.config]`` for these files alone.
+    """
+
+    enabled: bool | None = None
+    select: list[str] | None = None
+    ignore: list[str] = field(default_factory=list)
+    severity: dict[str, str] = field(default_factory=dict)
+    markdownlint: dict | None = None
+
+    def merged(self, later: LintOverrides) -> LintOverrides:
+        """Overlay another section's table onto this one."""
+        severity = dict(self.severity)
+        severity.update(later.severity)
+        markdownlint = None
+        if self.markdownlint is not None or later.markdownlint is not None:
+            markdownlint = dict(self.markdownlint or {})
+            markdownlint.update(later.markdownlint or {})
+        return LintOverrides(
+            enabled=_last_set(self.enabled, later.enabled),
+            select=_last_set(self.select, later.select),
+            ignore=[*self.ignore, *later.ignore],
+            severity=severity,
+            markdownlint=markdownlint,
+        )
+
+
+@dataclass
+class PerFileRules:
+    """One ``[per-file."<glob>"]`` section's settings tables.
+
+    Each area a section carries is parsed with the same validator as its
+    ``[global.<area>]`` counterpart. Sections apply cumulatively: every
+    section whose glob matches a file contributes, and a later section's
+    set field replaces an earlier one's (``ignore`` patterns and
+    ``markdownlint`` rule settings accumulate).
+    """
+
+    render: RenderOverrides | None = None
+    reference: ReferenceOverrides | None = None
+    content: ContentOverrides | None = None
+    lint: LintOverrides | None = None
+
+    def merged(self, later: PerFileRules) -> PerFileRules:
+        """Overlay another section's tables onto this one."""
+        return PerFileRules(
+            render=_merge_optional(self.render, later.render, RenderOverrides.merged),
+            reference=_merge_optional(self.reference, later.reference, ReferenceOverrides.merged),
+            content=_merge_optional(self.content, later.content, ContentOverrides.merged),
+            lint=_merge_optional(self.lint, later.lint, LintOverrides.merged),
+        )
 
 
 @dataclass
@@ -188,18 +323,29 @@ class Config:
 
     ``source`` is the config file these settings came from (None when
     md-check fell back to built-in defaults). It anchors the paths and globs
-    a config file carries, and the style engine's subprocess working
+    a config file carries, and the lint engine's subprocess working
     directory.
     """
 
     source: Path | None = None
-    render: RenderConfig = field(default_factory=RenderConfig)
-    style: StyleConfig = field(default_factory=StyleConfig)
-    reference: ReferenceConfig = field(default_factory=ReferenceConfig)
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
-    policy: PolicyConfig = field(default_factory=PolicyConfig)
     files: FilesConfig = field(default_factory=FilesConfig)
+    render: RenderConfig = field(default_factory=RenderConfig)
+    reference: ReferenceConfig = field(default_factory=ReferenceConfig)
+    content: ContentConfig = field(default_factory=ContentConfig)
     lint: LintConfig = field(default_factory=LintConfig)
+    per_file: dict[str, PerFileRules] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class EffectiveLint:
+    """Lint handling one file runs under: global overlaid by per-file sections."""
+
+    enabled: bool
+    select: list[str]
+    ignore: list[str]
+    severity: dict[str, str]
+    markdownlint: dict
 
 
 def load_config(path: Path) -> Config:
@@ -233,64 +379,405 @@ def discover_and_load(explicit: Path | None) -> Config:
     return Config()
 
 
+def matching_sections(file: str, per_file: dict[str, PerFileRules]) -> list[PerFileRules]:
+    """Every per-file section whose glob selects this file, in config order.
+
+    A glob matches when it fnmatches any spelling of the path: as reported
+    (POSIX-normalized), absolute, or relative to the working directory.
+    ``*`` crosses ``/``, as in ``[global.files] exclude``. Shared by every
+    consumer of per-file settings, so they all agree on which sections
+    govern a file.
+    """
+    if not per_file:
+        return []
+    candidates = _glob_candidates(file)
+    return [
+        entry
+        for pattern, entry in per_file.items()
+        if any(fnmatch(candidate, pattern) for candidate in candidates)
+    ]
+
+
+def _glob_candidates(file: str) -> list[str]:
+    """The path spellings a per-file glob matches against."""
+    resolved = Path(file).resolve()
+    candidates = [file.replace("\\", "/"), resolved.as_posix()]
+    with suppress(ValueError):
+        candidates.append(resolved.relative_to(Path.cwd()).as_posix())
+    return candidates
+
+
+def effective_lint(config: Config, file: str) -> EffectiveLint:
+    """The lint handling one file runs under.
+
+    ``select``, ``enabled``, and severity rule ids set by a matching
+    section replace the global value (later sections win); ``ignore``
+    patterns accumulate on top of the global list; per-file ``markdownlint``
+    rule-settings tables merge in config order.
+    """
+    enabled = config.lint.enabled
+    select = config.lint.select
+    ignore = list(config.lint.ignore)
+    severity = dict(config.lint.severity)
+    markdownlint: dict = {}
+    for entry in matching_sections(file, config.per_file):
+        if entry.lint is None:
+            continue
+        if entry.lint.enabled is not None:
+            enabled = entry.lint.enabled
+        if entry.lint.select is not None:
+            select = entry.lint.select
+        ignore.extend(entry.lint.ignore)
+        severity.update(entry.lint.severity)
+        if entry.lint.markdownlint is not None:
+            markdownlint.update(entry.lint.markdownlint)
+    return EffectiveLint(enabled, select, ignore, severity, markdownlint)
+
+
+def effective_render(config: Config, file: str) -> RenderConfig:
+    """The render engines one file runs under."""
+    result = RenderConfig(
+        math_engine=config.render.math_engine,
+        mermaid_engine=config.render.mermaid_engine,
+    )
+    merged = RenderOverrides()
+    for entry in matching_sections(file, config.per_file):
+        if entry.render is not None:
+            merged = merged.merged(entry.render)
+    if merged.math_engine is not None:
+        result.math_engine = merged.math_engine
+    if merged.mermaid_engine is not None:
+        result.mermaid_engine = merged.mermaid_engine
+    return result
+
+
+def effective_reference(config: Config, file: str) -> ReferenceConfig:
+    """The reference settings one file runs under."""
+    result = ReferenceConfig(url_check=config.reference.url_check, url=UrlConfig())
+    result.url.timeout_ms = config.reference.url.timeout_ms
+    result.url.methods = list(config.reference.url.methods)
+    merged = ReferenceOverrides()
+    for entry in matching_sections(file, config.per_file):
+        if entry.reference is not None:
+            merged = merged.merged(entry.reference)
+    if merged.url_check is not None:
+        result.url_check = merged.url_check
+    if merged.url.timeout_ms is not None:
+        result.url.timeout_ms = merged.url.timeout_ms
+    if merged.url.methods is not None:
+        result.url.methods = merged.url.methods
+    return result
+
+
+def effective_content(config: Config, file: str) -> ContentConfig:
+    """The content rules one file runs under."""
+    merged = ContentOverrides()
+    for entry in matching_sections(file, config.per_file):
+        if entry.content is not None:
+            merged = merged.merged(entry.content)
+    base = config.content
+    return ContentConfig(
+        forbidden_words=base.forbidden_words
+        if merged.forbidden_words is None
+        else merged.forbidden_words,
+        alt_min_length=base.alt_min_length
+        if merged.alt_min_length is None
+        else merged.alt_min_length,
+        frontmatter=FrontmatterConfig(
+            required=base.frontmatter.required
+            if merged.frontmatter_required is None
+            else merged.frontmatter_required
+        ),
+        required_titles=base.required_titles
+        if merged.required_titles is None
+        else merged.required_titles,
+    )
+
+
+def apply_lint_handling(findings: list[Finding], config: Config) -> list[Finding]:
+    """Filter findings by global and per-file selection, then re-level.
+
+    Selection runs per file: a file whose matching per-file section sets
+    ``select`` runs under that list instead of the global one, while
+    ``ignore`` patterns accumulate on top of the global list. Severity
+    comes from the global table overlaid by matching per-file tables.
+    """
+    effective: dict[str, EffectiveLint] = {}
+    result: list[Finding] = []
+    for original in findings:
+        rules = effective.get(original.file)
+        if rules is None:
+            rules = effective_lint(config, original.file)
+            effective[original.file] = rules
+        if not rule_admitted(original.rule, rules.select, rules.ignore):
+            continue
+        override = rules.severity.get(original.rule)
+        finding = original
+        if override is not None:
+            finding = relevel(original, override)
+        result.append(finding)
+    return sorted(result, key=lambda f: (f.file, f.line, f.rule))
+
+
 def _build(path: Path, raw: dict) -> Config:
     """Map a parsed TOML dict onto Config with strict value validation."""
     if not isinstance(raw, dict):
         msg = f"{path}: config root must be a table"
         raise ConfigError(msg)
-    known_sections = {
-        "render",
-        "style",
-        "reference",
-        "runtime",
-        "policy",
-        "files",
-        "lint",
-    }
-    legacy_sections = {
-        "severity": "use [lint.severity] (severity values error | warn | info; disabling a rule is [lint] ignore)",
-        "per-file": 'use [lint.per-file."<glob>"] sections instead',
-    }
-    for name, hint in legacy_sections.items():
-        if name in raw:
-            msg = f"{path}: [{name}] moved into [lint]: {hint}"
-            raise ConfigError(msg)
-    unknown = set(raw) - known_sections
+    unknown = set(raw) - {"runtime", "global", "per-file"}
     if unknown:
-        msg = f"{path}: unknown config sections {sorted(unknown)}"
+        msg = f"{path}: unknown config sections {sorted(unknown)} (allowed: global, per-file, runtime)"
         raise ConfigError(msg)
     config = Config()
     config.source = path
-    _build_render(path, raw, config)
-    _build_style(path, raw, config)
-    _build_reference(path, raw, config)
     _build_runtime(path, raw, config)
-    _build_policy(path, raw, config)
-    _build_files(path, raw, config)
-    _build_lint(path, raw, config)
+    global_table = _table(path, raw, "global")
+    unknown = set(global_table) - GLOBAL_SECTION_NAMES
+    if unknown:
+        msg = (
+            f"{path}: unknown [global] sections {sorted(unknown)} "
+            f"(allowed: {', '.join(sorted(GLOBAL_SECTION_NAMES))})"
+        )
+        raise ConfigError(msg)
+    _build_files(path, global_table, config)
+    _build_render(path, global_table, config)
+    _build_reference(path, global_table, config)
+    _build_content(path, global_table, config)
+    _build_lint(path, global_table, config)
+    per_file = _table(path, raw, "per-file")
+    if not isinstance(per_file, dict):
+        msg = f"{path}: [per-file] must be a table of per-glob tables"
+        raise ConfigError(msg)
+    for glob, entry in per_file.items():
+        config.per_file[glob] = _per_file_section(path, glob, entry)
     return config
 
 
-def _build_render(path: Path, raw: dict, config: Config) -> None:
-    """Validate and apply the [render] section."""
-    render = _table(path, raw, "render")
-    config.render.math_engine = _engine(
-        path, render, "math_engine", MATH_ENGINES, config.render.math_engine
+def _build_runtime(path: Path, raw: dict, config: Config) -> None:
+    """Validate and apply the [runtime] section."""
+    runtime = _table(path, raw, "runtime")
+    unknown = set(runtime) - RUNTIME_KEYS
+    if unknown:
+        msg = f"{path}: [runtime]: unknown keys {sorted(unknown)}"
+        raise ConfigError(msg)
+    if "auto_download" in runtime:
+        config.runtime.auto_download = _expect_bool(path, runtime, "auto_download", "runtime")
+    if "npm_registry" in runtime:
+        config.runtime.npm_registry = _expect_str(path, runtime, "npm_registry", "runtime")
+    if "proxy" in runtime:
+        config.runtime.proxy = _expect_str(path, runtime, "proxy", "runtime")
+
+
+def _build_files(path: Path, global_table: dict, config: Config) -> None:
+    """Validate and apply the [global.files] section."""
+    files = _table(path, global_table, "files", "global")
+    unknown = set(files) - {"exclude"}
+    if unknown:
+        msg = f"{path}: global.files: unknown keys {sorted(unknown)}"
+        raise ConfigError(msg)
+    if "exclude" in files:
+        config.files.exclude = _expect_str_list(path, files, "exclude", "global.files")
+        if not config.files.exclude:
+            msg = f"{path}: global.files.exclude must not be empty when present"
+            raise ConfigError(msg)
+
+
+def _build_render(path: Path, global_table: dict, config: Config) -> None:
+    """Validate and apply the [global.render] section."""
+    render = _table(path, global_table, "render", "global")
+    unknown = set(render) - {"math_engine", "mermaid_engine"}
+    if unknown:
+        msg = f"{path}: global.render: unknown keys {sorted(unknown)}"
+        raise ConfigError(msg)
+    if "math_engine" in render:
+        config.render.math_engine = _expect_bool(path, render, "math_engine", "global.render")
+    if "mermaid_engine" in render:
+        config.render.mermaid_engine = _expect_bool(path, render, "mermaid_engine", "global.render")
+
+
+def _build_reference(path: Path, global_table: dict, config: Config) -> None:
+    """Validate and apply the [global.reference] section."""
+    reference = _table(path, global_table, "reference", "global")
+    unknown = set(reference) - {"url_check", "url"}
+    if unknown:
+        msg = f"{path}: global.reference: unknown keys {sorted(unknown)}"
+        raise ConfigError(msg)
+    if "url_check" in reference:
+        config.reference.url_check = _expect_bool(path, reference, "url_check", "global.reference")
+    overrides = UrlOverrides()
+    _url_table(path, reference, overrides, "global.reference")
+    if overrides.timeout_ms is not None:
+        config.reference.url.timeout_ms = overrides.timeout_ms
+    if overrides.methods is not None:
+        config.reference.url.methods = overrides.methods
+
+
+def _url_table(path: Path, parent: dict, overrides: UrlOverrides, where: str) -> None:
+    """Validate the ``url`` sub-table of a reference section."""
+    if "url" not in parent:
+        return
+    url = _table(path, parent, "url", where)
+    unknown = set(url) - {"timeout_ms", "methods"}
+    if unknown:
+        msg = f"{path}: {where}.url: unknown keys {sorted(unknown)}"
+        raise ConfigError(msg)
+    if "timeout_ms" in url:
+        overrides.timeout_ms = _expect_int(path, url, "timeout_ms", f"{where}.url")
+    if "methods" in url:
+        methods = _expect_str_list(path, url, "methods", f"{where}.url")
+        allowed = {"head", "get"}
+        unknown_methods = [m for m in methods if m not in allowed]
+        if unknown_methods:
+            msg = (
+                f"{path}: {where}.url.methods: unknown methods {unknown_methods}, "
+                f"allowed {sorted(allowed)}"
+            )
+            raise ConfigError(msg)
+        if not methods:
+            msg = f"{path}: {where}.url.methods must not be empty"
+            raise ConfigError(msg)
+        overrides.methods = methods
+
+
+def _build_content(path: Path, global_table: dict, config: Config) -> None:
+    """Validate and apply the [global.content] section."""
+    content = _table(path, global_table, "content", "global")
+    overrides = _content_overrides(path, content, "global.content")
+    config.content = ContentConfig(
+        forbidden_words=overrides.forbidden_words or [],
+        alt_min_length=overrides.alt_min_length if overrides.alt_min_length is not None else 0,
+        frontmatter=FrontmatterConfig(required=overrides.frontmatter_required or []),
+        required_titles=overrides.required_titles or [],
     )
-    config.render.mermaid_engine = _engine(
-        path, render, "mermaid_engine", MERMAID_ENGINES, config.render.mermaid_engine
-    )
 
 
-def _build_style(path: Path, raw: dict, config: Config) -> None:
-    """Validate and apply the [style] section."""
-    style = _table(path, raw, "style")
-    config.style.engine = _engine(path, style, "engine", STYLE_ENGINES, config.style.engine)
-    markdownlint = _table(path, style, "markdownlint")
-    config.style.markdownlint.settings = _markdownlint_settings(path, markdownlint)
+def _content_overrides(path: Path, table: dict, where: str) -> ContentOverrides:
+    """Parse and validate a content table (global or per-file).
+
+    Keys and validation are identical at both levels; a key set at the
+    per-file level replaces the global value for the files the section
+    selects.
+    """
+    allowed = {"forbidden_words", "alt_min_length", "frontmatter", "required_titles"}
+    unknown = set(table) - allowed
+    if unknown:
+        msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
+        raise ConfigError(msg)
+    overrides = ContentOverrides()
+    if "forbidden_words" in table:
+        overrides.forbidden_words = _expect_str_list(path, table, "forbidden_words", where)
+    if "alt_min_length" in table:
+        overrides.alt_min_length = _alt_min_length(path, table, where)
+    if "frontmatter" in table:
+        frontmatter = _table(path, table, "frontmatter", where)
+        unknown = set(frontmatter) - {"required"}
+        if unknown:
+            msg = f"{path}: {where}.frontmatter: unknown keys {sorted(unknown)}"
+            raise ConfigError(msg)
+        if "required" in frontmatter:
+            overrides.frontmatter_required = _expect_str_list(
+                path, frontmatter, "required", f"{where}.frontmatter"
+            )
+    if "required_titles" in table:
+        overrides.required_titles = _required_titles(
+            path, table["required_titles"], f"{where}.required_titles"
+        )
+    return overrides
 
 
-def _markdownlint_settings(path: Path, table: dict) -> dict:
+def _alt_min_length(path: Path, table: dict, where: str) -> int:
+    """Read and bound-check an alt_min_length value."""
+    value = _expect_int(path, table, "alt_min_length", where)
+    if value < 0:
+        msg = f"{path}: {where}.alt_min_length must be >= 0"
+        raise ConfigError(msg)
+    return value
+
+
+def _required_titles(path: Path, raw: object, where: str) -> list[RequiredTitle]:
+    """Parse and validate a required_titles array of tables."""
+    if not isinstance(raw, list) or not all(isinstance(entry, dict) for entry in raw):
+        msg = f"{path}: {where} must be an array of tables ([[...]] in TOML)"
+        raise ConfigError(msg)
+    titles: list[RequiredTitle] = []
+    for index, entry in enumerate(raw):
+        unknown = set(entry) - {"title", "level", "parent"}
+        if unknown:
+            msg = f"{path}: {where}[{index}]: unknown keys {sorted(unknown)}"
+            raise ConfigError(msg)
+        title = entry.get("title")
+        if not isinstance(title, str) or not title:
+            msg = f"{path}: {where}[{index}].title must be a non-empty string"
+            raise ConfigError(msg)
+        level = entry.get("level")
+        if level is not None and (
+            not isinstance(level, int) or isinstance(level, bool) or not 1 <= level <= 6
+        ):
+            msg = f"{path}: {where}[{index}].level must be an integer 1-6"
+            raise ConfigError(msg)
+        parent = entry.get("parent")
+        if parent is not None and not isinstance(parent, str):
+            msg = f"{path}: {where}[{index}].parent must be a string"
+            raise ConfigError(msg)
+        titles.append(RequiredTitle(title=title, level=level, parent=parent))
+    return titles
+
+
+def _build_lint(path: Path, global_table: dict, config: Config) -> None:
+    """Validate and apply the [global.lint] section."""
+    lint = _table(path, global_table, "lint", "global")
+    unknown = set(lint) - {"enabled", "select", "ignore", "severity", "markdownlint"}
+    if unknown:
+        msg = f"{path}: global.lint: unknown keys {sorted(unknown)}"
+        raise ConfigError(msg)
+    if "enabled" in lint:
+        config.lint.enabled = _expect_bool(path, lint, "enabled", "global.lint")
+    config.lint.select = _rule_patterns(path, lint, "select", "global.lint", ["all"])
+    config.lint.ignore = _rule_patterns(path, lint, "ignore", "global.lint", [])
+    if "severity" in lint:
+        config.lint.severity = _severity_table(
+            path, _table(path, lint, "severity", "global.lint"), "global.lint.severity"
+        )
+    if "markdownlint" in lint:
+        markdownlint = _table(path, lint, "markdownlint", "global.lint")
+        config.lint.markdownlint.settings = _markdownlint_settings(
+            path, markdownlint, "global.lint.markdownlint"
+        )
+
+
+def _severity_table(path: Path, severity: dict, where: str) -> dict[str, str]:
+    """Validate a severity table mapping rule ids to error | warn | info."""
+    result: dict[str, str] = {}
+    for rule, value in severity.items():
+        if not isinstance(value, str) or value not in SEVERITY_VALUES:
+            hint = (
+                "; disabling a rule is [global.lint] ignore, not a severity"
+                if value == "off"
+                else ""
+            )
+            msg = f"{path}: {where}.{rule}: {value!r} is not one of {sorted(SEVERITY_VALUES)}{hint}"
+            raise ConfigError(msg)
+        result[rule] = value
+    return result
+
+
+def _rule_patterns(
+    path: Path, table: dict, key: str, where: str, default: list[str] | None
+) -> list[str] | None:
+    """Read a select/ignore rule-pattern list, validating shape and "all"."""
+    if key not in table:
+        return default
+    patterns = _expect_str_list(path, table, key, where)
+    if any(not pattern.strip() for pattern in patterns):
+        msg = f"{path}: {where}.{key} patterns must be non-empty strings"
+        raise ConfigError(msg)
+    if "all" in patterns and len(patterns) > 1:
+        msg = f'{path}: {where}.{key} = ["all"] cannot be combined with other patterns'
+        raise ConfigError(msg)
+    return patterns
+
+
+def _markdownlint_settings(path: Path, table: dict, where: str) -> dict:
     """Validate the embedded markdownlint-cli2 config and resolve its paths.
 
     The table is a markdownlint-cli2 configuration in TOML form. Validation
@@ -304,26 +791,24 @@ def _markdownlint_settings(path: Path, table: dict) -> dict:
     for key in table:
         reason = _MARKDOWNLINT_RESERVED_REASONS.get(key)
         if reason is not None:
-            msg = f"{path}: style.markdownlint.{key} is reserved by md-check: {reason}"
+            msg = f"{path}: {where}.{key} is reserved by md-check: {reason}"
             raise ConfigError(msg)
     unknown = set(table) - MARKDOWNLINT_ALLOWED_KEYS
     if unknown:
         keys = ", ".join(sorted(unknown))
         msg = (
-            f"{path}: style.markdownlint: {keys}: not markdownlint-cli2 "
+            f"{path}: {where}: {keys}: not markdownlint-cli2 "
             f"configuration keys (allowed: {', '.join(sorted(MARKDOWNLINT_ALLOWED_KEYS))})"
         )
         raise ConfigError(msg)
     if "config" in table and not isinstance(table["config"], dict):
-        # A string here is the old spelling of a rules-file reference.
         msg = (
-            f"{path}: style.markdownlint.config must be a table of rule settings; "
-            "to reference a rules file, write [style.markdownlint.config] with "
-            f'extends = "{table["config"]}"'
+            f"{path}: {where}.config must be a table of rule settings; "
+            'reference a rules file with config = { extends = "file" }'
         )
         raise ConfigError(msg)
     settings = dict(table)
-    _validate_jsonish(path, settings, "style.markdownlint")
+    _validate_jsonish(path, settings, where)
     _resolve_markdownlint_paths(settings, path.parent.resolve())
     return settings
 
@@ -419,195 +904,99 @@ def _is_absolute_ref(ref: str) -> bool:
     return ref.startswith(("/", "\\")) or _WINDOWS_DRIVE_RE.match(ref) is not None
 
 
-def _build_reference(path: Path, raw: dict, config: Config) -> None:
-    """Validate and apply the [reference] section."""
-    reference = _table(path, raw, "reference")
-    config.reference.url_check = _engine(
-        path, reference, "url_check", URL_BACKENDS, config.reference.url_check
-    )
-    url = _table(path, reference, "url")
-    if "timeout_ms" in url:
-        config.reference.url.timeout_ms = _expect_int(path, url, "timeout_ms", "reference.url")
-    if "methods" in url:
-        methods = _expect_str_list(path, url, "methods", "reference.url")
-        allowed = {"head", "get"}
-        unknown = [m for m in methods if m not in allowed]
-        if unknown:
-            msg = f"{path}: reference.url.methods: unknown methods {unknown}, allowed {sorted(allowed)}"
-            raise ConfigError(msg)
-        if not methods:
-            msg = f"{path}: reference.url.methods must not be empty"
-            raise ConfigError(msg)
-        config.reference.url.methods = methods
-
-
-def _build_runtime(path: Path, raw: dict, config: Config) -> None:
-    """Validate and apply the [runtime] section."""
-    runtime = _table(path, raw, "runtime")
-    if "auto_download" in runtime:
-        config.runtime.auto_download = _expect_bool(path, runtime, "auto_download", "runtime")
-    if "npm_registry" in runtime:
-        config.runtime.npm_registry = _expect_str(path, runtime, "npm_registry", "runtime")
-    if "proxy" in runtime:
-        config.runtime.proxy = _expect_str(path, runtime, "proxy", "runtime")
-
-
-def _build_policy(path: Path, raw: dict, config: Config) -> None:
-    """Validate and apply the [policy] section."""
-    policy = _table(path, raw, "policy")
-    if "forbidden_words" in policy:
-        config.policy.forbidden_words = _expect_str_list(path, policy, "forbidden_words", "policy")
-    if "alt_min_length" in policy:
-        config.policy.alt_min_length = _alt_min_length(path, policy, "policy")
-    frontmatter = _table(path, policy, "frontmatter")
-    if "required" in frontmatter:
-        config.policy.frontmatter.required = _expect_str_list(
-            path, frontmatter, "required", "policy.frontmatter"
-        )
-    if "required_titles" in policy:
-        config.policy.required_titles = _required_titles(
-            path, policy["required_titles"], "policy.required_titles"
-        )
-
-
-def _alt_min_length(path: Path, table: dict, where: str) -> int:
-    """Read and bound-check an alt_min_length value."""
-    value = _expect_int(path, table, "alt_min_length", where)
-    if value < 0:
-        msg = f"{path}: {where}.alt_min_length must be >= 0"
-        raise ConfigError(msg)
-    return value
-
-
-def _required_titles(path: Path, raw: object, where: str) -> list[RequiredTitle]:
-    """Parse and validate a required_titles array of tables."""
-    if not isinstance(raw, list) or not all(isinstance(entry, dict) for entry in raw):
-        msg = f"{path}: {where} must be an array of tables ([[...]] in TOML)"
-        raise ConfigError(msg)
-    titles: list[RequiredTitle] = []
-    for index, entry in enumerate(raw):
-        unknown = set(entry) - {"title", "level", "parent"}
-        if unknown:
-            msg = f"{path}: {where}[{index}]: unknown keys {sorted(unknown)}"
-            raise ConfigError(msg)
-        title = entry.get("title")
-        if not isinstance(title, str) or not title:
-            msg = f"{path}: {where}[{index}].title must be a non-empty string"
-            raise ConfigError(msg)
-        level = entry.get("level")
-        if level is not None and (
-            not isinstance(level, int) or isinstance(level, bool) or not 1 <= level <= 6
-        ):
-            msg = f"{path}: {where}[{index}].level must be an integer 1-6"
-            raise ConfigError(msg)
-        parent = entry.get("parent")
-        if parent is not None and not isinstance(parent, str):
-            msg = f"{path}: {where}[{index}].parent must be a string"
-            raise ConfigError(msg)
-        titles.append(RequiredTitle(title=title, level=level, parent=parent))
-    return titles
-
-
-def _build_files(path: Path, raw: dict, config: Config) -> None:
-    """Validate and apply the [files] section."""
-    files = _table(path, raw, "files")
-    if "exclude" in files:
-        config.files.exclude = _expect_str_list(path, files, "exclude", "files")
-        if not config.files.exclude:
-            msg = f"{path}: files.exclude must not be empty when present"
-            raise ConfigError(msg)
-
-
-def _build_lint(path: Path, raw: dict, config: Config) -> None:
-    """Validate and apply the [lint] section."""
-    lint = _table(path, raw, "lint")
-    config.lint.select = _rule_patterns(path, lint, "select", ["all"])
-    config.lint.ignore = _rule_patterns(path, lint, "ignore", [])
-    severity = _table(path, lint, "severity", "lint")
-    for rule, value in severity.items():
-        if not isinstance(value, str) or value not in SEVERITY_VALUES:
-            hint = "; disabling a rule is [lint] ignore, not a severity" if value == "off" else ""
-            msg = f"{path}: lint.severity.{rule}: {value!r} is not one of {sorted(SEVERITY_VALUES)}{hint}"
-            raise ConfigError(msg)
-        config.lint.severity[rule] = value
-    per_file = _table(path, lint, "per-file", "lint")
-    if not isinstance(per_file, dict):
-        msg = f"{path}: [lint.per-file] must be a table of per-glob tables"
-        raise ConfigError(msg)
-    for glob, entry in per_file.items():
-        config.lint.per_file[glob] = _per_file_rules(path, glob, entry)
-
-
-def _rule_patterns(path: Path, lint: dict, key: str, default: list[str]) -> list[str]:
-    """Read a select/ignore rule-pattern list, validating shape and "all"."""
-    if key not in lint:
-        return default
-    patterns = _expect_str_list(path, lint, key, "lint")
-    if any(not pattern.strip() for pattern in patterns):
-        msg = f"{path}: lint.{key} patterns must be non-empty strings"
-        raise ConfigError(msg)
-    if "all" in patterns and len(patterns) > 1:
-        msg = f'{path}: lint.{key} = ["all"] cannot be combined with other patterns'
-        raise ConfigError(msg)
-    return patterns
-
-
-def _per_file_rules(path: Path, glob: str, entry: object) -> PerFileRules:
-    """Parse one ``[lint.per-file."<glob>"]`` table into PerFileRules."""
-    where = f'lint.per-file."{glob}"'
+def _per_file_section(path: Path, glob: str, entry: object) -> PerFileRules:
+    """Parse one ``[per-file."<glob>"]`` table into PerFileRules."""
+    where = f'per-file."{glob}"'
     if not isinstance(entry, dict):
         msg = f"{path}: [{where}] must be a table"
         raise ConfigError(msg)
-    unknown = set(entry) - {"ignore", "markdownlint", "policy"}
+    unknown = set(entry) - PER_FILE_SECTION_NAMES
+    if unknown:
+        msg = (
+            f"{path}: {where}: unknown keys {sorted(unknown)} "
+            f"(allowed: {', '.join(sorted(PER_FILE_SECTION_NAMES))})"
+        )
+        raise ConfigError(msg)
+    rules = PerFileRules()
+    if "render" in entry:
+        render = _table(path, entry, "render", where)
+        unknown = set(render) - {"math_engine", "mermaid_engine"}
+        if unknown:
+            msg = f"{path}: {where}.render: unknown keys {sorted(unknown)}"
+            raise ConfigError(msg)
+        rules.render = RenderOverrides(
+            math_engine=_optional_bool(path, render, "math_engine", f"{where}.render"),
+            mermaid_engine=_optional_bool(path, render, "mermaid_engine", f"{where}.render"),
+        )
+    if "reference" in entry:
+        reference = _table(path, entry, "reference", where)
+        unknown = set(reference) - {"url_check", "url"}
+        if unknown:
+            msg = f"{path}: {where}.reference: unknown keys {sorted(unknown)}"
+            raise ConfigError(msg)
+        overrides = ReferenceOverrides(
+            url_check=_optional_bool(path, reference, "url_check", f"{where}.reference")
+        )
+        _url_table(path, reference, overrides.url, f"{where}.reference")
+        rules.reference = overrides
+    if "content" in entry:
+        rules.content = _content_overrides(
+            path, _table(path, entry, "content", where), f"{where}.content"
+        )
+    if "lint" in entry:
+        rules.lint = _lint_overrides(path, _table(path, entry, "lint", where), f"{where}.lint")
+    return rules
+
+
+def _lint_overrides(path: Path, lint: dict, where: str) -> LintOverrides:
+    """Parse the ``lint`` sub-table of one per-file section.
+
+    Keys and validation mirror the global ``[global.lint]`` section; the
+    ``markdownlint`` table is the one difference — it holds markdownlint
+    rule settings (the shape of ``[global.lint.markdownlint.config]``),
+    merged onto that base table for the matching files only.
+    """
+    unknown = set(lint) - {"enabled", "select", "ignore", "severity", "markdownlint"}
     if unknown:
         msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
         raise ConfigError(msg)
-    rules = PerFileRules()
-    if "ignore" in entry:
-        rules.ignore = _expect_str_list(path, entry, "ignore", where)
-    if "markdownlint" in entry:
-        table = entry["markdownlint"]
+    overrides = LintOverrides(
+        enabled=_optional_bool(path, lint, "enabled", where),
+        select=_rule_patterns(path, lint, "select", where, None),
+    )
+    if "ignore" in lint:
+        overrides.ignore = _rule_patterns(path, lint, "ignore", where, None) or []
+    if "severity" in lint:
+        overrides.severity = _severity_table(
+            path, _table(path, lint, "severity", where), f"{where}.severity"
+        )
+    if "markdownlint" in lint:
+        table = lint["markdownlint"]
         if not isinstance(table, dict):
             msg = f"{path}: {where}.markdownlint must be a table of rule settings"
             raise ConfigError(msg)
         _validate_jsonish(path, table, f"{where}.markdownlint")
-        rules.markdownlint = dict(table)
-    if "policy" in entry:
-        rules.policy = _policy_overrides(path, entry["policy"], where)
-    return rules
-
-
-def _policy_overrides(path: Path, table: object, where: str) -> PolicyOverrides:
-    """Parse the ``policy`` sub-table of one per-file section.
-
-    Keys and validation mirror the global ``[policy]`` section; a key set
-    here replaces the global value for the files the section selects.
-    """
-    if not isinstance(table, dict):
-        msg = f"{path}: {where}.policy must be a table"
-        raise ConfigError(msg)
-    unknown = set(table) - {"forbidden_words", "alt_min_length", "frontmatter", "required_titles"}
-    if unknown:
-        msg = f"{path}: {where}.policy: unknown keys {sorted(unknown)}"
-        raise ConfigError(msg)
-    overrides = PolicyOverrides()
-    if "forbidden_words" in table:
-        overrides.forbidden_words = _expect_str_list(
-            path, table, "forbidden_words", f"{where}.policy"
-        )
-    if "alt_min_length" in table:
-        overrides.alt_min_length = _alt_min_length(path, table, f"{where}.policy")
-    if "frontmatter" in table:
-        frontmatter = _table(path, table, "frontmatter", f"{where}.policy")
-        if "required" in frontmatter:
-            overrides.frontmatter_required = _expect_str_list(
-                path, frontmatter, "required", f"{where}.policy.frontmatter"
-            )
-    if "required_titles" in table:
-        overrides.required_titles = _required_titles(
-            path, table["required_titles"], f"{where}.policy.required_titles"
-        )
+        overrides.markdownlint = dict(table)
     return overrides
+
+
+def _last_set(earlier: object, later: object) -> object:
+    """The later value when set, else the earlier one."""
+    return later if later is not None else earlier
+
+
+_T = TypeVar("_T")
+
+
+def _merge_optional(
+    earlier: _T | None, later: _T | None, merge: Callable[[_T, _T], _T]
+) -> _T | None:
+    """Merge two optional override tables; None when both are None."""
+    if earlier is None:
+        return later
+    if later is None:
+        return earlier
+    return merge(earlier, later)
 
 
 def _table(path: Path, parent: dict, name: str, section: str = "") -> dict:
@@ -616,17 +1005,6 @@ def _table(path: Path, parent: dict, name: str, section: str = "") -> dict:
     if not isinstance(value, dict):
         where = f"{section}.{name}" if section else f"[{name}]"
         msg = f"{path}: {where} must be a table"
-        raise ConfigError(msg)
-    return value
-
-
-def _engine(path: Path, table: dict, key: str, allowed: frozenset, default: str) -> str:
-    """Read an engine value constrained to the implemented set."""
-    if key not in table:
-        return default
-    value = _expect_str(path, table, key, "")
-    if value not in allowed:
-        msg = f"{path}: {key}: {value!r} is not one of {sorted(allowed)}"
         raise ConfigError(msg)
     return value
 
@@ -656,6 +1034,11 @@ def _expect_bool(path: Path, table: dict, key: str, section: str) -> bool:
         msg = f"{path}: {where} must be a boolean"
         raise ConfigError(msg)
     return value
+
+
+def _optional_bool(path: Path, table: dict, key: str, section: str) -> bool | None:
+    """Read a boolean key that stays None when absent."""
+    return _expect_bool(path, table, key, section) if key in table else None
 
 
 def _expect_str_list(path: Path, table: dict, key: str, section: str) -> list[str]:

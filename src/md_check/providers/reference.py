@@ -1,10 +1,10 @@
 """Reference layer: link/image targets, anchors, slug collisions, path case.
 
 External tools do not do cross-file reference analysis: markdownlint checks
-style only (MD051 covers same-file fragments), and URL checkers do not
-resolve project-relative targets against the filesystem, let alone with
-Windows/Linux case awareness. Everything in this provider is built on the
-markdown-it token stream.
+conventions only (MD051 covers same-file fragments), and URL checkers do
+not resolve project-relative targets against the filesystem, let alone
+with Windows/Linux case awareness. Everything in this provider is built on
+the markdown-it token stream.
 """
 
 from __future__ import annotations

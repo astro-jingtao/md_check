@@ -55,19 +55,19 @@ def run(monkeypatch, runtime_cache, tmp_path, capsys):
     return _run
 
 
-class TestStyleEngine:
+class TestLintEngine:
     def test_markdownlint_finding_mapped(self, run):
         code, out = run("```\nnaked\n```\n")
-        assert "style.MD040" in out
-        assert code == 0  # style findings default to warn
+        assert "lint.MD040" in out
+        assert code == 0  # lint findings default to warn
 
-    def test_clean_document_no_style_findings(self, run):
+    def test_clean_document_no_lint_findings(self, run):
         _, out = run("# Title\n\ntext\n")
-        assert "style." not in out
+        assert "lint." not in out
 
     def test_embedded_config_disables_rule(self, monkeypatch, runtime_cache, tmp_path, capsys):
         config = tmp_path / "embedded.toml"
-        config.write_text("[style.markdownlint.config]\nMD040 = false\n", encoding="utf-8")
+        config.write_text("[global.lint.markdownlint.config]\nMD040 = false\n", encoding="utf-8")
         doc = tmp_path / "doc.md"
         doc.write_text("```\nnaked\n```\n", encoding="utf-8")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
@@ -81,7 +81,7 @@ class TestStyleEngine:
     ):
         config = tmp_path / "override.toml"
         config.write_text(
-            '[lint.per-file."*doc.md".markdownlint]\nMD040 = false\n',
+            '[per-file."*doc.md".lint.markdownlint]\nMD040 = false\n',
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"
@@ -101,8 +101,8 @@ class TestStyleEngine:
     ):
         config = tmp_path / "reenable.toml"
         config.write_text(
-            "[style.markdownlint.config]\nMD040 = false\n"
-            '[lint.per-file."*doc.md".markdownlint]\nMD040 = true\n',
+            "[global.lint.markdownlint.config]\nMD040 = false\n"
+            '[per-file."*doc.md".lint.markdownlint]\nMD040 = true\n',
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"
@@ -110,7 +110,7 @@ class TestStyleEngine:
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
-        assert code == 0  # style findings stay warn
+        assert code == 0  # lint findings stay warn
         assert "MD040" in out
 
     def test_per_file_markdownlint_parameter_overrides_base(
@@ -121,8 +121,8 @@ class TestStyleEngine:
         # (The fixture line carries spaces — MD013 exempts unbreakable lines.)
         config = tmp_path / "parameter.toml"
         config.write_text(
-            "[style.markdownlint.config]\nMD013 = { line_length = 30 }\n"
-            '[lint.per-file."*doc.md".markdownlint]\nMD013 = { line_length = 120 }\n',
+            "[global.lint.markdownlint.config]\nMD013 = { line_length = 30 }\n"
+            '[per-file."*doc.md".lint.markdownlint]\nMD013 = { line_length = 120 }\n',
             encoding="utf-8",
         )
         long_line = "# T\n\n" + "word " * 12 + "end\n"
@@ -144,7 +144,7 @@ class TestStyleEngine:
         # with no spaces is never flagged; strict removes the exemption.
         config = tmp_path / "md013.toml"
         config.write_text(
-            "[style.markdownlint.config]\nMD013 = { line_length = 30 }\n", encoding="utf-8"
+            "[global.lint.markdownlint.config]\nMD013 = { line_length = 30 }\n", encoding="utf-8"
         )
         doc = tmp_path / "doc.md"
         doc.write_text("# T\n\n" + "u" * 60 + "\n", encoding="utf-8")
@@ -154,12 +154,13 @@ class TestStyleEngine:
         code = main(["--no-color", "--config", str(config), str(doc), str(other)])
         out = capsys.readouterr().out
         assert code == 0
-        assert str(other) in out and "MD013" in out  # wrappable long line flagged
+        assert str(other) in out  # wrappable long line flagged
+        assert "MD013" in out
         assert str(doc) not in out  # spaceless line exempt
 
         strict = tmp_path / "strict.toml"
         strict.write_text(
-            "[style.markdownlint.config]\nMD013 = { line_length = 30, strict = true }\n",
+            "[global.lint.markdownlint.config]\nMD013 = { line_length = 30, strict = true }\n",
             encoding="utf-8",
         )
         code = main(["--no-color", "--config", str(strict), str(doc)])
@@ -173,7 +174,9 @@ class TestStyleEngine:
         rules = tmp_path / "rules.json"
         rules.write_text('{"MD040": false}\n', encoding="utf-8")
         config = tmp_path / "passthrough.toml"
-        config.write_text('[style.markdownlint.config]\nextends = "rules.json"\n', encoding="utf-8")
+        config.write_text(
+            '[global.lint.markdownlint.config]\nextends = "rules.json"\n', encoding="utf-8"
+        )
         doc = tmp_path / "doc.md"
         doc.write_text("```\nnaked\n```\n", encoding="utf-8")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
@@ -216,15 +219,15 @@ class TestFullPipeline:
     def test_every_layer_fires_on_kitchen_sink(self, run):
         code, out = run("PESM$Callback 5$\n\n```\nnaked\n```\n\n[dead](gone.md)\n")
         assert "render.math-adjacency" in out
-        assert "style.MD040" in out
+        assert "lint.MD040" in out
         assert "reference.link-missing" in out
         assert code == 1
 
     def test_engine_off_via_config(self, run, tmp_path, monkeypatch):
         config = tmp_path / "off.toml"
         config.write_text(
-            '[render]\nmath_engine = "off"\nmermaid_engine = "off"\n'
-            '[style]\nengine = "off"\n[reference]\nurl_check = "off"\n',
+            "[global.render]\nmath_engine = false\nmermaid_engine = false\n"
+            "[global.lint]\nenabled = false\n[global.reference]\nurl_check = false\n",
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"

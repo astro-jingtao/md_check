@@ -2,11 +2,11 @@
 
 Markdown QA for authors, reviewers, and agents. md-check examines whether a
 finished Markdown delivery has defects: can the target renderer accept it
-(**render**), do references point at real targets (**reference**), does
-writing follow Markdown conventions (**style**), and are project rules
-satisfied (**policy**) — not whether the prose reads well.
+(**render**), do references point at real targets (**reference**), does the
+writing follow Markdown conventions (**lint**), and are project content
+rules satisfied (**content**) — not whether the prose reads well.
 
-Not another Markdown linter. Style is delegated to
+Not another Markdown linter. Lint is delegated to
 [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2), math is
 compiled by [KaTeX](https://katex.org/) (the renderer GitHub uses), and
 Mermaid diagrams are parsed by real [Mermaid](https://mermaid.js.org/).
@@ -35,7 +35,7 @@ a visible error and a fix hint, never a silent skip.
 ```console
 md-check README.md docs/               # all layers
 md-check --layers render,reference docs/
-md-check --no-style --json README.md   # Agent-friendly JSON
+md-check --no-lint --json README.md    # Agent-friendly JSON
 md-check runtime status                # inspect the tool cache
 md-check runtime ensure                # pre-install (CI warm-up)
 md-check runtime clean                 # drop cached packages
@@ -69,18 +69,18 @@ that guide. Code reaches the directory through `md_check.skills.skill_dir()`.
 | Reference | `reference.path-case-mismatch` | built-in | a link path segment differing from the real filesystem entry only by letter case |
 | Reference | `reference.url-unreachable` | httpx | http(s) links that answer >= 400 (or fail transport) under HEAD-then-GET with one retry |
 | Reference | `reference.mailto-invalid` | built-in | a `mailto:` address that is not `local@domain` |
-| Style | `style.MD###` | markdownlint-cli2 | markdownlint's full rule set (MD001–MD059); findings default to `warn` |
-| Policy | `policy.frontmatter-invalid` / `policy.frontmatter-missing-key` | built-in | a leading `---` block that is unclosed, invalid YAML, or missing a required key |
-| Policy | `policy.required-title` | built-in | a configured title no heading satisfies — absent, at the wrong level, or not nested under the required parent (MD043 covers only full-sequence templates) |
-| Policy | `policy.forbidden-word` | built-in | configured words in prose — code blocks, code spans, math (display and inline), and frontmatter are excluded |
-| Policy | `policy.image-alt-short` | built-in | image alt text shorter than `alt_min_length` (markdownlint's MD045 covers only an absent alt) |
+| Lint | `lint.MD###` | markdownlint-cli2 | markdownlint's full rule set (MD001–MD059); findings default to `warn` |
+| Content | `content.frontmatter-invalid` / `content.frontmatter-missing-key` | built-in | a leading `---` block that is unclosed, invalid YAML, or missing a required key |
+| Content | `content.required-title` | built-in | a configured title no heading satisfies — absent, at the wrong level, or not nested under the required parent (MD043 covers only full-sequence templates) |
+| Content | `content.forbidden-word` | built-in | configured words in prose — code blocks, code spans, math (display and inline), and frontmatter are excluded |
+| Content | `content.image-alt-short` | built-in | image alt text shorter than `alt_min_length` (markdownlint's MD045 covers only an absent alt) |
 
 Every rule carries an example, its default severity, and its
 configuration switches in **[docs/checks.md](docs/checks.md)** — including
 the markdownlint MD051 / `reference.anchor-missing` overlap on same-file
-fragments. Required headings are markdownlint's MD043; style runs at
-markdownlint's own defaults (for example MD013 line length 80) until
-tuned under `[style.markdownlint.config]`.
+fragments. Required headings are markdownlint's MD043; lint runs at
+markdownlint's own defaults (for example MD013 line length 80) until tuned
+under `[global.lint.markdownlint.config]`.
 
 ## Configuration
 
@@ -88,33 +88,33 @@ md-check reads `.md-check.toml` from the working directory or any ancestor
 (`--config FILE` overrides). CLI flags win over the file.
 
 ```toml
-[files]
+[global.files]
 exclude = ["inbox"]            # fnmatch patterns; * crosses directories
 
-[style.markdownlint.config]    # markdownlint-cli2 settings, embedded here
+[global.lint.markdownlint.config]   # markdownlint-cli2 settings, embedded here
 MD047 = false                  # rule ids at this level, options nested
 
-[policy]
+[global.content]
 forbidden_words = ["TODO", "FIXME"]
 
-[lint]                         # ruff-shaped rule handling
+[global.lint]                  # ruff-shaped rule handling
 ignore = ["MD013"]             # rule patterns: ids, MD names, layer prefixes
 
-[lint.per-file."docs/legacy/*.md"]
+[per-file."docs/legacy/*.md".lint]
 ignore = ["MD013"]
 
-[lint.per-file."CHANGELOG.md".markdownlint]
+[per-file."CHANGELOG.md".lint.markdownlint]
 MD013 = { line_length = 120 }  # engine-level settings, only for these files
 
-[lint.per-file."docs/guides/*.md".policy]
+[per-file."docs/guides/*.md".content]
 required_titles = [{ title = "Usage", level = 2 }]
 ```
 
-The complete reference — every section and key, the embedded
-markdownlint-cli2 surface, and per-file rule matching — is
-**[docs/config.md](docs/config.md)**, including the migration table from
-the earlier `[severity]`/`[per-file]` spelling. Per-rule examples and
-every disabling switch: **[docs/checks.md](docs/checks.md)**.
+The complete reference — every section and key, the per-file model, and
+the embedded markdownlint-cli2 surface — is **[docs/config.md](docs/config.md)**;
+a fully commented **[docs/md-check.example.toml](docs/md-check.example.toml)**
+shows every allowed entry. Per-rule examples and every disabling switch:
+**[docs/checks.md](docs/checks.md)**.
 
 The cache location defaults to the platform user cache
 (`%LOCALAPPDATA%\md-check` on Windows, `~/.cache/md-check` elsewhere) and
@@ -133,7 +133,7 @@ flowchart LR
         r3["mermaid_parse.py"]
         ref["reference.py + url_check.py"]
         st["style_markdownlint.py"]
-        pol["policy.py"]
+        pol["content.py"]
     end
     rt["runtime<br/>npm --prefix into user cache"]
     nodejs["nodejs-wheel<br/>(Node from the pip install)"]

@@ -15,6 +15,7 @@ from pathlib import Path
 
 from markdown_it.token import Token
 
+from md_check.config import effective_render
 from md_check.document import Document, iter_inline_math, latex_delimiter_positions
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
@@ -48,6 +49,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     ToolFailureError
         The KaTeX shim failed to run (crash, timeout, bad output).
     """
+    docs = [doc for doc in docs if effective_render(context.config, str(doc.path)).math_engine]
     items = _collect(docs)
     if not items:
         return []

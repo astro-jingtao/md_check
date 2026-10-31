@@ -1,13 +1,15 @@
-"""Style backend: markdownlint-cli2 over all documents, mapped to Findings.
+"""Lint backend: markdownlint-cli2 over all documents, mapped to Findings.
 
 markdownlint-cli2 is invoked as a CLI (its bin script, run through the
 bundled node) once per batch of files, with a generated base config that
-carries the project's embedded ``[style.markdownlint]`` settings and
+carries the project's embedded ``[global.lint.markdownlint]`` settings and
 attaches the official JSON output formatter. Project-level
 ``.markdownlint-cli2.*`` configs are still discovered by markdownlint-cli2
-itself relative to each file and override the embedded base. Style findings
-map to severity ``warn`` by default — style is not a delivery defect until
-the project says so via ``[severity]``.
+itself relative to each file and override the embedded base. Documents
+whose effective per-file settings disable the lint engine (or whose
+selection admits no lint rule) are not handed to the engine at all. Lint
+findings map to severity ``warn`` by default — lint is not a delivery
+defect until the project says so via ``[global.lint.severity]``.
 """
 
 from __future__ import annotations
@@ -20,8 +22,9 @@ import subprocess
 
 import nodejs_wheel
 
+from md_check.config import Config, effective_lint
 from md_check.document import Document
-from md_check.finding import Finding, Severity, matching_per_file_entries
+from md_check.finding import Finding, Severity, selection_admits_layer
 from md_check.providers.base import CheckContext
 from md_check.runtime import ToolFailureError
 from md_check.util import scratch_dir
@@ -41,6 +44,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     ToolFailureError
         markdownlint-cli2 itself failed (exit 2, crash, timeout).
     """
+    docs = _lintable(docs, context.config)
     if not docs:
         return []
     package_dir = context.runtimes["markdownlint"]
@@ -53,6 +57,22 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     return findings
 
 
+def _lintable(docs: list[Document], config: Config) -> list[Document]:
+    """Documents whose effective settings send them to the engine.
+
+    A matching ``[per-file]`` section can disable the engine for a file
+    (``lint.enabled = false``) or select rules so narrowly that no lint
+    rule survives — running the engine on such a file would only produce
+    findings that get filtered away.
+    """
+    result: list[Document] = []
+    for doc in docs:
+        rules = effective_lint(config, str(doc.path))
+        if rules.enabled and selection_admits_layer(rules.select, rules.ignore, "lint"):
+            result.append(doc)
+    return result
+
+
 def _run_batch(
     cli: Path,
     batch: list[Document],
@@ -63,7 +83,7 @@ def _run_batch(
 
     The generated base config must carry the ``.markdownlint-cli2.jsonc``
     suffix (markdownlint-cli2 parses by file name); it embeds the project's
-    ``[style.markdownlint]`` settings verbatim below md-check's output
+    ``[global.lint.markdownlint]`` settings verbatim below md-check's output
     formatter, which stays the last key so it can never be overridden from
     the TOML side (the loader already rejects the reserved key). Per-file
     ``markdownlint`` settings join as engine ``overrides`` whose filters
@@ -79,7 +99,7 @@ def _run_batch(
     with scratch_dir() as scratch:
         results_path = scratch / "markdownlint-results.json"
         base_config = {
-            **context.config.style.markdownlint.settings,
+            **context.config.lint.markdownlint.settings,
             "outputFormatters": [["markdownlint-cli2-formatter-json", {"name": str(results_path)}]],
         }
         if overrides:
@@ -125,25 +145,18 @@ def _per_file_overrides(batch: list[Document], context: CheckContext, run_cwd: P
     section whose glob selects a file contributes — their rule-settings
     tables merge in config order, a later section's rule id replacing an
     earlier one's — and the merged table always layers onto the base
-    ``[style.markdownlint.config]`` (markdownlint-cli2 override semantics;
-    there is no replace mode). Files sharing one effective table share one
-    engine entry, spelled relative to the engine's working directory: the
-    engine applies only the first entry whose filter matches a file, so
-    every file must appear in exactly one entry.
+    ``[global.lint.markdownlint.config]`` (markdownlint-cli2 override
+    semantics; there is no replace mode). Files sharing one effective table
+    share one engine entry, spelled relative to the engine's working
+    directory: the engine applies only the first entry whose filter matches
+    a file, so every file must appear in exactly one entry.
     """
-    per_file = context.config.lint.per_file
     grouped: dict[str, tuple[dict, list[str]]] = {}
     for doc in batch:
-        tables = [
-            entry.markdownlint
-            for entry in matching_per_file_entries(str(doc.path), per_file)
-            if entry.markdownlint is not None
-        ]
-        if not tables:
+        settings = effective_lint(context.config, str(doc.path)).markdownlint
+        if not settings:
             continue
-        merged: dict = {}
-        for table in tables:
-            merged.update(table)
+        merged = dict(settings)
         key = json.dumps(merged, sort_keys=True)
         if key not in grouped:
             grouped[key] = (merged, [])
@@ -186,7 +199,7 @@ def _map_findings(raw: list[dict], by_path: dict[Path, Document], run_cwd: Path)
                 file=file_name,
                 line=entry.get("lineNumber") or 1,
                 severity=Severity.WARN,
-                rule=f"style.{rule_names[0]}",
+                rule=f"lint.{rule_names[0]}",
                 message=message,
                 col=col,
             )

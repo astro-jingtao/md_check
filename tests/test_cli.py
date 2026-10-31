@@ -1,6 +1,6 @@
 """CLI end-to-end tests over temp documents, with engines off (no network).
 
-The no-degradation contract is asserted here at the process level: the style
+The no-degradation contract is asserted here at the process level: the lint
 engine enabled with no package cache and downloads disabled must exit 2
 with guidance — never silently run without markdownlint.
 """
@@ -12,15 +12,29 @@ import json
 from md_check.cli import main
 
 ENGINES_OFF = """
-[render]
-math_engine = "off"
-mermaid_engine = "off"
+[global.render]
+math_engine = false
+mermaid_engine = false
 
-[style]
-engine = "off"
+[global.lint]
+enabled = false
 
-[reference]
-url_check = "off"
+[global.reference]
+url_check = false
+"""
+
+#: Same engines off, with [global.lint] as the last open table — tests that
+#: add lint keys append them there without redefining a TOML table.
+LINT_OFF_ENGINES = """
+[global.render]
+math_engine = false
+mermaid_engine = false
+
+[global.reference]
+url_check = false
+
+[global.lint]
+enabled = false
 """
 
 
@@ -81,6 +95,18 @@ class TestLayers:
         )
         assert code == 0
 
+    def test_no_content_skips_forbidden_word(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n\nTODO text\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            ENGINES_OFF + '[global.content]\nforbidden_words = ["TODO"]\n', encoding="utf-8"
+        )
+        code = main(["--no-content", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 0
+        assert "forbidden-word" not in out
+
 
 class TestJsonReport:
     def test_json_output_shape(self, tmp_path, capsys):
@@ -98,7 +124,7 @@ class TestSeverityOverride:
         doc.write_text("# A\n\n[x](#nope)\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF + '\n[lint.severity]\n"reference.anchor-missing" = "error"\n',
+            ENGINES_OFF + '[global.lint.severity]\n"reference.anchor-missing" = "error"\n',
             encoding="utf-8",
         )
         code = main(["--config", str(config), str(doc)])
@@ -110,7 +136,7 @@ class TestSeverityOverride:
         doc.write_text("# T\n\n```\nunclosed\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF + '\n[lint]\nignore = ["render.fence-unclosed"]\n',
+            LINT_OFF_ENGINES + '\nignore = ["render.fence-unclosed"]\n',
             encoding="utf-8",
         )
         code = main(["--config", str(config), str(doc)])
@@ -125,7 +151,7 @@ class TestLintSelection:
         doc = tmp_path / "doc.md"
         doc.write_text("# T\n\n[missing](gone.md)\n\n```\nunclosed\n", encoding="utf-8")
         config = tmp_path / "test.toml"
-        config.write_text(ENGINES_OFF + '\n[lint]\nselect = ["render"]\n', encoding="utf-8")
+        config.write_text(LINT_OFF_ENGINES + '\nselect = ["render"]\n', encoding="utf-8")
         code = main(["--config", str(config), str(doc)])
         out = capsys.readouterr().out
         assert code == 1
@@ -141,7 +167,7 @@ class TestPerFileRules:
         legacy.write_text("# T\n\n```\nunclosed\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF + '\n[lint.per-file."*legacy.md"]\nignore = ["render.fence-unclosed"]\n',
+            ENGINES_OFF + '\n[per-file."*legacy.md".lint]\nignore = ["render.fence-unclosed"]\n',
             encoding="utf-8",
         )
         code = main(["--config", str(config), str(loud), str(legacy)])
@@ -150,13 +176,13 @@ class TestPerFileRules:
         assert "loud.md" in out
         assert "legacy.md" not in out
 
-    def test_per_file_policy_required_title(self, tmp_path, capsys):
+    def test_per_file_content_required_title(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
         doc.write_text("# Guide\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
             ENGINES_OFF
-            + '\n[lint.per-file."*doc.md".policy]\n'
+            + '\n[per-file."*doc.md".content]\n'
             + 'required_titles = [{ title = "Usage" }]\n',
             encoding="utf-8",
         )
@@ -168,18 +194,18 @@ class TestPerFileRules:
 
 
 class TestNoDegradationContract:
-    def test_style_engine_missing_without_download_exits_two(self, tmp_path, capsys, monkeypatch):
+    def test_lint_engine_missing_without_download_exits_two(self, tmp_path, capsys, monkeypatch):
         monkeypatch.setenv("MD_CHECK_CACHE", str(tmp_path / "empty-cache"))
         doc = tmp_path / "doc.md"
         doc.write_text("# T\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
             """
-[render]
-math_engine = "off"
-mermaid_engine = "off"
-[reference]
-url_check = "off"
+[global.render]
+math_engine = false
+mermaid_engine = false
+[global.reference]
+url_check = false
 """,
             encoding="utf-8",
         )
@@ -200,7 +226,7 @@ class TestUsageErrors:
 
     def test_bad_config_exits_two(self, tmp_path, capsys):
         config = tmp_path / "broken.toml"
-        config.write_text("[render]\nmath_engine = 'nope'\n", encoding="utf-8")
+        config.write_text("[global.render]\nmath_engine = 'nope'\n", encoding="utf-8")
         code = main(["--config", str(config), str(tmp_path)])
         assert code == 2
         assert "config error" in capsys.readouterr().err

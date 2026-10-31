@@ -14,22 +14,14 @@ from pathlib import Path
 import sys
 
 from md_check import __version__
-from md_check.config import Config, ConfigError, discover_and_load
+from md_check.config import Config, ConfigError, apply_lint_handling, discover_and_load
 from md_check.document import Document, discover
-from md_check.finding import (
-    LAYER_NAMES,
-    Finding,
-    Severity,
-    apply_overrides,
-    apply_per_file,
-    apply_selection,
-    selection_admits_layer,
-)
+from md_check.finding import LAYER_NAMES, Finding, Severity, selection_admits_layer
 from md_check.providers import (
     base,
+    content,
     math_katex,
     mermaid_parse,
-    policy,
     reference,
     render,
     style_markdownlint,
@@ -60,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser(
         prog="md-check",
-        description="Markdown QA: render, reference, style, policy.",
+        description="Markdown QA: render, reference, lint, content.",
     )
     parser.add_argument("--version", action="version", version=f"md-check {__version__}")
     parser.add_argument(
@@ -146,14 +138,10 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
         runtimes=runtimes,
     )
     findings: list[Finding] = []
-    for provider in _providers(config, layers, runtimes):
+    for provider in _providers(config, layers):
         findings.extend(provider.check_documents(documents, context))
 
-    findings = apply_selection(findings, config.lint.select, config.lint.ignore)
-    if config.lint.per_file:
-        findings = apply_per_file(findings, config.lint.per_file, config.lint.severity)
-    else:
-        findings = apply_overrides(findings, config.lint.severity)
+    findings = apply_lint_handling(findings, config)
     color = not args.no_color and sys.stdout.isatty()
     if args.json:
         emit(render_json(findings))
@@ -180,35 +168,56 @@ def _enabled_layers(args: argparse.Namespace) -> set[str]:
     return enabled
 
 
-def _style_engine_active(config: Config, layers: set[str]) -> bool:
-    """True when the markdownlint engine is enabled and can report anything.
+def _lint_wanted(config: Config, layers: set[str]) -> bool:
+    """True when the markdownlint engine can report for any file.
 
-    The [lint] selection gates this too: when no style rule can survive it,
-    the engine would spawn and lint only for every finding to be filtered
-    away, so it is not started at all.
+    A per-file section can enable or re-select lint for its files, so it
+    counts too — conservative by construction, without knowing the file
+    list. When no selection can admit a lint rule, the engine would spawn
+    and lint only for every finding to be filtered away, so it is not
+    started at all.
     """
-    return (
-        "style" in layers
-        and config.style.engine == "markdownlint"
-        and selection_admits_layer(config.lint.select, config.lint.ignore, "style")
+    if "lint" not in layers:
+        return False
+    if config.lint.enabled and selection_admits_layer(
+        config.lint.select, config.lint.ignore, "lint"
+    ):
+        return True
+    return any(
+        entry.lint is not None
+        and entry.lint.enabled is not False
+        and (
+            entry.lint.select is None
+            or selection_admits_layer(entry.lint.select, entry.lint.ignore, "lint")
+        )
+        for entry in config.per_file.values()
     )
 
 
 def _ensure_runtimes(
     config: Config, layers: set[str], root: Path, notify: Callable[[str], None]
 ) -> dict[str, Path]:
-    """Ensure the npm packages every enabled engine needs, before any work.
+    """Ensure the npm packages any enabled engine needs, before any work.
 
     An engine that cannot be made available stops the run here — exit 2 via
     RuntimeUnavailableError — rather than degrading to a built-in check.
+    Per-file sections can turn an engine on for their files alone, so an
+    engine is wanted when the global settings or any per-file section asks
+    for it.
     """
     wanted: list[str] = []
-    if _style_engine_active(config, layers):
+    if _lint_wanted(config, layers):
         wanted.append("markdownlint")
     if "render" in layers:
-        if config.render.math_engine == "katex":
+        if config.render.math_engine or any(
+            entry.render is not None and entry.render.math_engine
+            for entry in config.per_file.values()
+        ):
             wanted.append("katex")
-        if config.render.mermaid_engine == "mermaid":
+        if config.render.mermaid_engine or any(
+            entry.render is not None and entry.render.mermaid_engine
+            for entry in config.per_file.values()
+        ):
             wanted.append("mermaid")
     runtimes: dict[str, Path] = {}
     for tool_id in wanted:
@@ -216,23 +225,25 @@ def _ensure_runtimes(
     return runtimes
 
 
-def _providers(config: Config, layers: set[str], runtimes: dict[str, Path]) -> list[base.Provider]:
-    """Assemble the provider list for the enabled layers and engines."""
+def _providers(config: Config, layers: set[str]) -> list[base.Provider]:
+    """Assemble the provider list for the enabled layers.
+
+    Engine providers apply their per-file settings themselves (a document
+    whose matching section turns an engine off is skipped inside the
+    provider); the runtime dict only carries engines that were ensured.
+    """
     ordered: list[base.Provider] = []
     if "render" in layers:
         ordered.append(render)
-        if config.render.math_engine == "katex":
-            ordered.append(math_katex)
-        if config.render.mermaid_engine == "mermaid":
-            ordered.append(mermaid_parse)
+        ordered.append(math_katex)
+        ordered.append(mermaid_parse)
     if "reference" in layers:
         ordered.append(reference)
-        if config.reference.url_check == "builtin":
-            ordered.append(url_check)
-    if _style_engine_active(config, layers):
+        ordered.append(url_check)
+    if "lint" in layers:
         ordered.append(style_markdownlint)
-    if "policy" in layers:
-        ordered.append(policy)
+    if "content" in layers:
+        ordered.append(content)
     return ordered
 
 

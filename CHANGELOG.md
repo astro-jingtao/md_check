@@ -2,25 +2,24 @@
 
 ## Unreleased
 
-- **Breaking**: rule handling moves into one ruff-shaped `[lint]` section —
-  `select` (rule patterns, default `["all"]`) and `ignore` admit and veto
-  rules; `[lint.severity]` (was `[severity]`) re-levels rule ids to
-  `error`/`warn`/`info` with no `off` value (disabling is `ignore`);
-  `[lint.per-file."<glob>"]` (was `[per-file."<glob>"]`) carries `ignore`
-  plus two per-file settings tables: `markdownlint` (engine rule settings,
-  the old `markdownlint.config` table one level flatter) and `policy`
-  (any `[policy]` key — `forbidden_words`, `alt_min_length`,
-  `frontmatter.required`, `required_titles` — replaced for the matching
-  files, so required titles can now be demanded per glob). `combine` is
-  gone: per-file markdownlint settings always merge onto the base table,
-  markdownlint-cli2's own override semantics. Every matching per-file
-  section now contributes (union, like ruff's per-file-ignores) instead of
-  the first section winning; per-file `severity` tables no longer exist —
-  silence per file with `ignore`, re-level globally with
-  `[lint.severity]`. A selection that cannot admit a layer's rules skips
-  that layer's engine entirely. The old top-level `[severity]` and
-  `[per-file]` sections fail with a migration hint; the full mapping is in
-  docs/config.md.
+- **Breaking**: configuration regroups under `[runtime]`, `[global.<area>]`,
+  and `[per-file."<glob>".<area>]` — one sub-table per check area
+  (`files`, `render`, `reference`, `content`, `lint`), with per-file
+  sections carrying the same keys for the files a glob selects (everything
+  except `files`). Engine switches are booleans: `[global.render]
+  math_engine` / `mermaid_engine`, `[global.reference] url_check`, and
+  `[global.lint] enabled`. Layers are named render, reference, lint,
+  content throughout — rule ids (`lint.MD###`, `content.*`), CLI flags
+  (`--no-lint`, `--no-content`), providers, and docs. `[global.lint]`
+  keeps the ruff-shaped rule handling — `select` / `ignore` rule patterns
+  and `[global.lint.severity]` re-leveling — and
+  `[global.lint.markdownlint]` embeds the markdownlint-cli2 configuration.
+  Per-file `lint` sections mirror the global one (`enabled`, `select`,
+  `ignore`, `severity`, `markdownlint`): `enabled`/`select`/`severity`
+  replace the global value for matching files, `ignore` adds to the global
+  list, `markdownlint` rule settings merge onto the base. Unknown keys are
+  a configuration error in every section, not only some. A fully commented
+  `docs/md-check.example.toml` shows every allowed entry.
 - Inline code spans are masked from their token spans, like inline math
   before them: prose-line scanning (forbidden words, `$$` parity, LaTeX
   delimiter shapes) no longer sees code span content — including spans that
@@ -42,39 +41,31 @@
   `md_check.skills.skill_dir()` returns the deployable directory for
   programmatic linking.
 - docs/config.md: centralized configuration reference — every `.md-check.toml`
-  section and key, the embedded markdownlint-cli2 surface, per-file rule
-  matching, and the migration table from the pre-`[lint]` spelling.
-  README's configuration section and docs/checks.md now point at
-  it instead of duplicating the details.
-- `policy.required-title`: required headings with optional constraints —
-  `[[policy.required_titles]]` carries `title`, optional `level` (1-6), and
-  optional `parent` (must nest under that heading text, transitively);
-  satisfied when any heading with the text meets every constraint. Covers
-  the containment shape markdownlint's MD043 (a full-sequence template)
-  cannot express. Per-glob requirement lists live under
-  `[lint.per-file."<glob>".policy]`.
+  section and key, the embedded markdownlint-cli2 surface, and per-file
+  matching. docs/checks.md carries the per-check reference (what every rule
+  flags, a triggering example, default severity, configuration switches).
+- `content.required-title`: required headings with optional constraints —
+  `[[global.content.required_titles]]` carries `title`, optional `level`
+  (1-6), and optional `parent` (must nest under that heading text,
+  transitively); satisfied when any heading with the text meets every
+  constraint. Covers the containment shape markdownlint's MD043 (a
+  full-sequence template) cannot express. Per-glob requirement lists live
+  under `[per-file."<glob>".content]`.
 - Inline math `$…$` content is no longer scanned as prose: forbidden-word,
   `$$` parity, and LaTeX delimiter checks all skip it. This also removes
   two false positives — `$x$$y$` miscounted as an unpaired `$$`, and a
   `\(` inside `$…$` misread as an unclosed display delimiter.
-- `policy.frontmatter-invalid` anchors at the YAML parser's own error line
+- `content.frontmatter-invalid` anchors at the YAML parser's own error line
   and reports the parser's defect wording (the body was already parsed
   with `yaml.safe_load`).
-- `[style.markdownlint]` embeds the project's markdownlint-cli2
-  configuration directly in `.md-check.toml` — one config file for the
-  whole tool: rule settings under `[style.markdownlint.config]` (with
-  `extends` referencing a rules file), plus `customRules`, `frontMatter`,
-  `markdownItPlugins`, `modulePaths`, `noInlineConfig`. Relative paths
-  resolve against the .md-check.toml directory. Keys steering engine
-  output, file discovery, fixing, or per-file patching are rejected with a
-  pointer to the md-check section that owns the job (`outputFormatters`,
-  `fix`, `globs`, `ignores`, `gitignore`, `noBanner`, `noProgress`,
-  `showFound`, `overrides`), and unknown keys are a configuration error.
-- The previous `[style.markdownlint] config = "file"` spelling is now
-  `[style.markdownlint.config] extends = "file"`.
-- docs/checks.md: per-check reference — what every rule flags, a
-  triggering example with the reported finding, default severity, and the
-  rule's configuration switches.
+- `.md-check.toml` embeds the project's markdownlint-cli2 configuration
+  directly — one config file for the whole tool: rule settings under
+  `[global.lint.markdownlint.config]` (with `extends` referencing a rules
+  file), plus `customRules`, `frontMatter`, `markdownItPlugins`,
+  `modulePaths`, `noInlineConfig`. Relative paths resolve against the
+  .md-check.toml directory. Keys steering engine output, file discovery,
+  fixing, or per-file patching are rejected with a pointer to the md-check
+  section that owns the job, and unknown keys are a configuration error.
 
 ## 0.1.0 (2026-10-24)
 
@@ -83,8 +74,8 @@ Initial development release.
 - Layers: render (fence closing, `$` math adjacency, `$$`/`\(`/`\[`
   delimiter shapes, KaTeX compilation, Mermaid parsing), reference
   (link/image targets, cross-file and same-file anchors, slug collisions,
-  path case mismatches, URL reachability, mailto format), style
-  (markdownlint-cli2 delegation), policy (frontmatter, forbidden words,
+  path case mismatches, URL reachability, mailto format), lint
+  (markdownlint-cli2 delegation), content (frontmatter, forbidden words,
   image alt length).
 - Node.js distributed through the `nodejs-wheel-binaries` wheel; npm tool
   packages (markdownlint-cli2, KaTeX, mermaid + isomorphic-mermaid)

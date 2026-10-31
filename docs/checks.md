@@ -1,6 +1,6 @@
 # Check reference
 
-Every finding md-check reports carries a rule id of the form `<layer>.<name>` — for example `render.fence-unclosed` or `style.MD013`. The layer is one of **render**, **reference**, **style**, **policy**; markdownlint rules keep their own ids under the `style.` prefix. Findings carry a severity:
+Every finding md-check reports carries a rule id of the form `<layer>.<name>` — for example `render.fence-unclosed` or `lint.MD013`. The layer is one of **render**, **reference**, **lint**, **content**; markdownlint rules keep their own ids under the `lint.` prefix. Findings carry a severity:
 
 - **error** — a delivery defect; any error finding makes the run exit `1`.
 - **warn** — worth a look; the run still exits `0` with warnings only.
@@ -11,21 +11,21 @@ Exit code `2` never reports findings — it means usage, configuration, or envir
 Every rule can be re-leveled or disabled from `.md-check.toml` — globally, or per file:
 
 ```toml
-[lint]                                 # ruff-shaped rule handling
-ignore = ["MD013"]                     # ids, MD names, layer prefixes
+[global.lint]                       # ruff-shaped rule handling
+ignore = ["MD013"]                  # ids, MD names, layer prefixes
 
-[lint.severity]
+[global.lint.severity]
 "reference.anchor-missing" = "error"   # error | warn | info
 
-[lint.per-file."docs/legacy/*.md"]     # silences rules for matching files
-ignore = ["MD013", "policy."]
+[per-file."docs/legacy/*.md".lint]  # silences rules for matching files
+ignore = ["MD013", "content."]
 ```
 
-The complete configuration reference — every section and key, the embedded markdownlint-cli2 surface, and per-file rule matching — is [config.md](config.md). Three coarser switches exist next to the lint section:
+The complete configuration reference — every section and key, the embedded markdownlint-cli2 surface, and per-file matching — is [config.md](config.md). Three coarser switches exist next to the lint section:
 
-- **Engines** — `[render] math_engine`, `[render] mermaid_engine`, `[style] engine`, `[reference] url_check` accept `off`. Turning an engine off stops its rules only; the built-in rules of the layer keep running.
-- **Layers** — `--no-render` / `--no-reference` / `--no-style` / `--no-policy`, or `--layers render,reference`.
-- **Policy data** — the policy rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles.
+- **Engines** — `[global.render] math_engine`, `[global.render] mermaid_engine`, `[global.reference] url_check` are booleans; `false` stops that engine's rules only, the built-in rules of the layer keep running. `[global.lint] enabled = false` stops the markdownlint engine entirely.
+- **Layers** — `--no-render` / `--no-reference` / `--no-lint` / `--no-content`, or `--layers render,reference`.
+- **Content data** — the content rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles.
 
 ## Render layer
 
@@ -79,7 +79,7 @@ Compiles every formula in the document with real [KaTeX](https://katex.org/) —
 Broken fraction: $\frac{1{$ end
 ````
 
-Reported as: `doc.md:1: error: render.math-katex: KaTeX compile error: KaTeX parse error …`. Configure with `[render] math_engine = "off"` (the built-in math-shape rules above keep running); the `[lint.severity]` switch applies as usual.
+Reported as: `doc.md:1: error: render.math-katex: KaTeX compile error: KaTeX parse error …`. Configure with `[global.render] math_engine = false` (the built-in math-shape rules above keep running); the `[global.lint.severity]` switch applies as usual.
 
 ### `render.mermaid-syntax` — Mermaid
 
@@ -92,7 +92,7 @@ flowchart TD
 ```
 ````
 
-Reported as: `doc.md:2: error: render.mermaid-syntax: mermaid parse error: Parse error on line 2 …`. Configure with `[render] mermaid_engine = "off"`.
+Reported as: `doc.md:2: error: render.mermaid-syntax: mermaid parse error: Parse error on line 2 …`. Configure with `[global.render] mermaid_engine = false`.
 
 ## Reference layer
 
@@ -118,7 +118,7 @@ Flags a fragment (`#anchor`) that is not an anchor of its target document — sa
 Jump to [installation](#install).
 ````
 
-Reported as: `doc.md:3: warn: reference.anchor-missing: anchor '#install' not found in doc.md`. markdownlint's MD051 covers same-file fragments too, so one defect can surface twice; disable either rule via `[lint] ignore` if the duplication bothers you.
+Reported as: `doc.md:3: warn: reference.anchor-missing: anchor '#install' not found in doc.md`. markdownlint's MD051 covers same-file fragments too, so one defect can surface twice; disable either rule via `[global.lint] ignore` if the duplication bothers you.
 
 ### `reference.slug-collision` — built-in
 
@@ -150,7 +150,7 @@ Checks every `http(s)` link for reachability with the configured methods in orde
 Docs at https://example.invalid/gone .
 ````
 
-Reported as: `doc.md:1: warn: reference.url-unreachable: URL unreachable (HTTP 404): https://example.invalid/gone`. Configure with `[reference] url_check = "off"`, `[reference.url] timeout_ms`, and `[reference.url] methods`.
+Reported as: `doc.md:1: warn: reference.url-unreachable: URL unreachable (HTTP 404): https://example.invalid/gone`. Configure with `[global.reference] url_check = false`, `[global.reference.url] timeout_ms`, and `[global.reference.url] methods` — globally or per glob.
 
 ### `reference.mailto-invalid` — built-in
 
@@ -162,13 +162,13 @@ Write to [us](mailto:support@example.com) or [broken](mailto:no-at-sign.example.
 
 Reported as: `doc.md:1: warn: reference.mailto-invalid: invalid mailto address: mailto:no-at-sign.example.com`.
 
-## Style layer
+## Lint layer
 
-Style asks whether the writing follows Markdown conventions. The layer is delegated entirely to [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2); md-check adds no style rules of its own.
+Lint asks whether the writing follows Markdown conventions. The layer is delegated entirely to [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2); md-check adds no lint rules of its own.
 
-### `style.MD###` — markdownlint-cli2
+### `lint.MD###` — markdownlint-cli2
 
-Reports markdownlint's full rule set (MD001 through MD059), rule documentation at [markdownlint Rules](https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md). Findings default to `warn` — style is not a delivery defect until the project says so, via `[lint.severity]`.
+Reports markdownlint's full rule set (MD001 through MD059), rule documentation at [markdownlint Rules](https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md). Findings default to `warn` — lint is not a delivery defect until the project says so, via `[global.lint.severity]`.
 
 ````markdown
 # Title
@@ -176,17 +176,17 @@ Reports markdownlint's full rule set (MD001 through MD059), rule documentation a
 # Another top-level heading
 ````
 
-Reported as: `doc.md:3: warn: style.MD025: Multiple top-level headings in the same document` (rule description as markdownlint words it).
+Reported as: `doc.md:3: warn: lint.MD025: Multiple top-level headings in the same document` (rule description as markdownlint words it).
 
 MD013 (line length, default 80) exempts what cannot wrap: the last run of non-whitespace may overrun the limit as long as it starts within it — a line with no spaces (one long token or URL) is therefore never flagged — and lines holding only a link or image are exempt too. `strict = true` removes every exemption; `stern` keeps them for spaceless lines. Per-context limits and scopes: `line_length`, `heading_line_length`, `code_block_line_length`, `code_blocks`, `headings`, `tables`.
 
-Rule settings live in `.md-check.toml` under `[style.markdownlint]` — the markdownlint-cli2 configuration, embedded verbatim: rule settings under `[style.markdownlint.config]` (rule ids at that level, a rule's options nested under its id) and the other linting-semantics keys (`customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`, `noInlineConfig`); per-file rule settings — parameters, per-file enable/disable — live under `[per-file."<glob>".markdownlint]`. The full embedded surface is expanded in [config.md](config.md#stylemarkdownlint--embedded-markdownlint-cli2-configuration).
+Rule settings live in `.md-check.toml` under `[global.lint.markdownlint]` — the markdownlint-cli2 configuration, embedded verbatim: rule settings under `[global.lint.markdownlint.config]` (rule ids at that level, a rule's options nested under its id) and the other linting-semantics keys (`customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`, `noInlineConfig`); per-file rule settings — parameters, per-file enable/disable — live under `[per-file."<glob>".lint.markdownlint]`. The full embedded surface is expanded in [config.md](config.md#globallintmarkdownlint--embedded-markdownlint-cli2-configuration).
 
-## Policy layer
+## Content layer
 
-Policy asks whether project rules on content are satisfied. Each policy rule runs only when its configuration asks for it.
+Content asks whether project rules on the document's content are satisfied. Each content rule runs only when its configuration asks for it.
 
-### `policy.frontmatter-invalid` — built-in
+### `content.frontmatter-invalid` — built-in
 
 Flags a frontmatter block (the document's first line is exactly `---`, closed by a later `---` or `...` line) that never closes, whose body is not valid YAML, or whose YAML is not a mapping of keys to values. The body is parsed with a real YAML parser (`yaml.safe_load`), and a parse failure is reported with the parser's own defect wording, anchored at the offending line of the frontmatter body.
 
@@ -196,25 +196,25 @@ title: [unclosed flow
 ---
 ````
 
-Reported as: `doc.md:2: warn: policy.frontmatter-invalid: frontmatter is not valid YAML: expected ',' or ']', but got '<stream end>'`.
+Reported as: `doc.md:2: warn: content.frontmatter-invalid: frontmatter is not valid YAML: expected ',' or ']', but got '<stream end>'`.
 
-### `policy.frontmatter-missing-key` — built-in
+### `content.frontmatter-missing-key` — built-in
 
-Flags a valid frontmatter block that lacks a key listed in `[policy.frontmatter] required`. Runs only when that list is non-empty and the document has frontmatter.
+Flags a valid frontmatter block that lacks a key listed in `[global.content.frontmatter] required`. Runs only when that list is non-empty and the document has frontmatter.
 
 ```toml
-[policy.frontmatter]
+[global.content.frontmatter]
 required = ["title", "date"]   # checked when frontmatter exists
 ```
 
-Reported as: `doc.md:1: warn: policy.frontmatter-missing-key: frontmatter is missing required key 'date'`.
+Reported as: `doc.md:1: warn: content.frontmatter-missing-key: frontmatter is missing required key 'date'`.
 
-### `policy.required-title` — built-in
+### `content.required-title` — built-in
 
 Flags a required title that no heading satisfies: the text is absent, sits at the wrong level, or is not nested under the required parent. A requirement is met when any one heading with the text meets every constraint; the empty list runs no check. markdownlint's MD043 cannot express this — it matches the document's whole heading sequence against a template, with no order-free "must contain".
 
 ```toml
-[[policy.required_titles]]
+[[global.content.required_titles]]
 title = "Installation"          # required heading text
 level = 2                       # optional: exact heading level (1-6)
 parent = "Getting started"      # optional: must nest under this heading text
@@ -226,14 +226,14 @@ parent = "Getting started"      # optional: must nest under this heading text
 ## Usage
 ````
 
-With `title = "Installation"` configured, reported as: `doc.md:1: warn: policy.required-title: required title 'Installation' is missing`. A wrong level reports `must be at level 2 but is at level 3` anchored at the heading's line; a failed parent reports `is not nested under 'Getting started'`.
+With `title = "Installation"` configured, reported as: `doc.md:1: warn: content.required-title: required title 'Installation' is missing`. A wrong level reports `must be at level 2 but is at level 3` anchored at the heading's line; a failed parent reports `is not nested under 'Getting started'`.
 
-### `policy.forbidden-word` — built-in
+### `content.forbidden-word` — built-in
 
 Flags each configured word found in prose. Matching is case-sensitive and substring-based (`TODO` also matches `TODOS`). Scanned: prose lines. Excluded: fenced and indented code, HTML blocks, a closed frontmatter block, inline code spans, and math — display-math blocks and inline `$…$` spans alike.
 
 ```toml
-[policy]
+[global.content]
 forbidden_words = ["TODO", "FIXME"]   # empty list runs no scan
 ```
 
@@ -241,14 +241,14 @@ forbidden_words = ["TODO", "FIXME"]   # empty list runs no scan
 TODO: rewrite this paragraph.
 ````
 
-Reported as: `doc.md:1:1: warn: policy.forbidden-word: forbidden word 'TODO'`.
+Reported as: `doc.md:1:1: warn: content.forbidden-word: forbidden word 'TODO'`.
 
-### `policy.image-alt-short` — built-in
+### `content.image-alt-short` — built-in
 
-Flags an image whose alt text, after stripping, is shorter than `[policy] alt_min_length` characters. `alt_min_length = 0` (the default) disables the rule; markdownlint's MD045 covers only a completely absent alt.
+Flags an image whose alt text, after stripping, is shorter than `[global.content] alt_min_length` characters. `alt_min_length = 0` (the default) disables the rule; markdownlint's MD045 covers only a completely absent alt.
 
 ```toml
-[policy]
+[global.content]
 alt_min_length = 10
 ```
 
@@ -256,4 +256,4 @@ alt_min_length = 10
 ![x](panel.png)
 ````
 
-Reported as: `doc.md:1: warn: policy.image-alt-short: image alt text too short (1 < 10): 'x'`.
+Reported as: `doc.md:1: warn: content.image-alt-short: image alt text too short (1 < 10): 'x'`.

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "md-check"
 version = "0.1.0"
-description = "Markdown QA for authors, reviewers, and agents: render, reference, style, policy"
+description = "Markdown QA for authors, reviewers, and agents: render, reference, lint, content"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

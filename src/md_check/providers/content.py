@@ -1,7 +1,7 @@
-"""Policy layer: project rules markdownlint does not cover.
+"""Content layer: project rules markdownlint does not cover.
 
 Frontmatter content, forbidden words in prose, image alt length, and
-required titles are project-policy concerns; markdownlint stops at style.
+required titles are content rules; markdownlint stops at conventions.
 required_titles covers what markdownlint's MD043 cannot express: MD043
 matches a document's whole heading sequence against a template, never an
 order-free "must contain this title" with level and nesting constraints.
@@ -12,66 +12,36 @@ from __future__ import annotations
 from markdown_it.token import Token
 import yaml
 
-from md_check.config import Config, FrontmatterConfig, PolicyConfig, RequiredTitle
+from md_check.config import ContentConfig, RequiredTitle, effective_content
 from md_check.document import Document, Heading, prose_line_spans
-from md_check.finding import Finding, PolicyOverrides, Severity, matching_per_file_entries
+from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
 
-RULE_FRONTMATTER_INVALID = "policy.frontmatter-invalid"
-RULE_FRONTMATTER_KEY = "policy.frontmatter-missing-key"
-RULE_REQUIRED_TITLE = "policy.required-title"
-RULE_FORBIDDEN_WORD = "policy.forbidden-word"
-RULE_ALT_SHORT = "policy.image-alt-short"
+RULE_FRONTMATTER_INVALID = "content.frontmatter-invalid"
+RULE_FRONTMATTER_KEY = "content.frontmatter-missing-key"
+RULE_REQUIRED_TITLE = "content.required-title"
+RULE_FORBIDDEN_WORD = "content.forbidden-word"
+RULE_ALT_SHORT = "content.image-alt-short"
 
 
 def check_documents(docs: list[Document], context: CheckContext) -> list[Finding]:
-    """Run every configured policy rule over all documents.
+    """Run every configured content rule over all documents.
 
-    Each document runs under its own effective policy: the global
-    ``[policy]`` table overlaid by every ``[lint.per-file."<glob>".policy]``
+    Each document runs under its own effective content: the global
+    ``[global.content]`` table overlaid by every ``[per-file."<glob>".content]``
     section whose glob selects it.
     """
     findings: list[Finding] = []
     for doc in docs:
-        policy = _effective_policy(doc, context.config)
-        findings.extend(_check_frontmatter(doc, policy))
-        findings.extend(_check_required_titles(doc, policy))
-        findings.extend(_check_forbidden_words(doc, policy))
-        findings.extend(_check_alt_length(doc, policy))
+        content = effective_content(context.config, str(doc.path))
+        findings.extend(_check_frontmatter(doc, content))
+        findings.extend(_check_required_titles(doc, content))
+        findings.extend(_check_forbidden_words(doc, content))
+        findings.extend(_check_alt_length(doc, content))
     return findings
 
 
-def _effective_policy(doc: Document, config: Config) -> PolicyConfig:
-    """The global [policy] table overlaid by matching per-file sections.
-
-    Every section whose glob selects the document contributes, in config
-    order; a later section's set field replaces an earlier one's, and any
-    field no section sets keeps its global value.
-    """
-    merged = PolicyOverrides()
-    for entry in matching_per_file_entries(str(doc.path), config.lint.per_file):
-        if entry.policy is not None:
-            merged = merged.merged(entry.policy)
-    base = config.policy
-    return PolicyConfig(
-        forbidden_words=base.forbidden_words
-        if merged.forbidden_words is None
-        else merged.forbidden_words,
-        alt_min_length=base.alt_min_length
-        if merged.alt_min_length is None
-        else merged.alt_min_length,
-        frontmatter=FrontmatterConfig(
-            required=base.frontmatter.required
-            if merged.frontmatter_required is None
-            else merged.frontmatter_required
-        ),
-        required_titles=base.required_titles
-        if merged.required_titles is None
-        else merged.required_titles,
-    )
-
-
-def _check_frontmatter(doc: Document, policy: PolicyConfig) -> list[Finding]:
+def _check_frontmatter(doc: Document, content: ContentConfig) -> list[Finding]:
     """Validate a leading frontmatter block and its required keys."""
     if doc.frontmatter_range is None:
         return []
@@ -104,7 +74,7 @@ def _check_frontmatter(doc: Document, policy: PolicyConfig) -> list[Finding]:
                 message="frontmatter must be a mapping of keys to values",
             )
         ]
-    missing = [key for key in policy.frontmatter.required if key not in data]
+    missing = [key for key in content.frontmatter.required if key not in data]
     return [
         Finding(
             file=file,
@@ -144,20 +114,20 @@ def _yaml_finding(file: str, start: int, err: yaml.YAMLError) -> Finding:
     )
 
 
-def _check_required_titles(doc: Document, policy: PolicyConfig) -> list[Finding]:
+def _check_required_titles(doc: Document, content: ContentConfig) -> list[Finding]:
     """Flag required titles that are missing or break their shape rules.
 
     A requirement is met when any one heading with the required text
     satisfies every constraint; when none does, the first matching heading's
     first failing constraint is reported (level before parent).
     """
-    if not policy.required_titles:
+    if not content.required_titles:
         return []
     headings = doc.headings()
     chains = _ancestor_chains(headings)
     file = str(doc.path)
     findings: list[Finding] = []
-    for req in policy.required_titles:
+    for req in content.required_titles:
         matches = [
             (index, heading) for index, heading in enumerate(headings) if heading.text == req.title
         ]
@@ -219,18 +189,18 @@ def _title_satisfies(heading: Heading, chain: list[Heading], req: RequiredTitle)
     return req.parent is None or req.parent in {ancestor.text for ancestor in chain}
 
 
-def _check_forbidden_words(doc: Document, policy: PolicyConfig) -> list[Finding]:
+def _check_forbidden_words(doc: Document, content: ContentConfig) -> list[Finding]:
     """Flag forbidden words in prose (code blocks, code spans, math excluded).
 
     The scan runs over the masked prose lines (code spans and inline math
     blanked); each occurrence is reported with its position. Matching is
-    case-sensitive — word lists are project policy, spelled exactly as
+    case-sensitive — word lists are project rules, spelled exactly as
     intended.
     """
-    if not policy.forbidden_words:
+    if not content.forbidden_words:
         return []
     findings: list[Finding] = []
-    for word in policy.forbidden_words:
+    for word in content.forbidden_words:
         for line_idx, text in prose_line_spans(doc):
             cursor = 0
             while True:
@@ -251,9 +221,9 @@ def _check_forbidden_words(doc: Document, policy: PolicyConfig) -> list[Finding]
     return findings
 
 
-def _check_alt_length(doc: Document, policy: PolicyConfig) -> list[Finding]:
+def _check_alt_length(doc: Document, content: ContentConfig) -> list[Finding]:
     """Flag image alt text shorter than the configured minimum."""
-    if policy.alt_min_length <= 0:
+    if content.alt_min_length <= 0:
         return []
     findings: list[Finding] = []
     for token in doc.tokens:
@@ -264,7 +234,7 @@ def _check_alt_length(doc: Document, policy: PolicyConfig) -> list[Finding]:
             if child.type != "image":
                 continue
             alt = _alt_text(child)
-            if len(alt.strip()) < policy.alt_min_length:
+            if len(alt.strip()) < content.alt_min_length:
                 findings.append(
                     Finding(
                         file=str(doc.path),
@@ -273,7 +243,7 @@ def _check_alt_length(doc: Document, policy: PolicyConfig) -> list[Finding]:
                         rule=RULE_ALT_SHORT,
                         message=(
                             f"image alt text too short ({len(alt.strip())} < "
-                            f"{policy.alt_min_length}): {alt!r}"
+                            f"{content.alt_min_length}): {alt!r}"
                         ),
                     )
                 )

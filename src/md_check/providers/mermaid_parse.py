@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import re
 
+from md_check.config import effective_render
 from md_check.document import Document
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
@@ -38,6 +39,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     ToolFailureError
         The mermaid shim failed to run; propagated from run_node.
     """
+    docs = [doc for doc in docs if effective_render(context.config, str(doc.path)).mermaid_engine]
     diagrams = [
         (doc, token) for doc in docs for info, token in doc.fenced_blocks() if info == "mermaid"
     ]
