@@ -94,7 +94,7 @@ class RenderConfig:
 
     math_engine: bool = True
     mermaid_engine: bool = True
-    latex_delimiters: str = "parse"
+    latex_delimiters: str = "forbid"
 
 
 @dataclass

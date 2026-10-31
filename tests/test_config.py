@@ -44,6 +44,7 @@ class TestDefaults:
         config = load(tmp_path, "")
         assert config.render.math_engine is True
         assert config.render.mermaid_engine is True
+        assert config.render.latex_delimiters == "forbid"
         assert config.lint.enabled is True
         assert config.reference.url_check is True
         assert config.runtime.auto_download is True
@@ -177,7 +178,7 @@ class TestExampleFile:
         assert config.runtime.auto_download is True
         assert config.files.exclude == ["inbox", "drafts/*.md"]
         assert (config.render.math_engine, config.render.mermaid_engine) == (True, True)
-        assert config.render.latex_delimiters == "parse"
+        assert config.render.latex_delimiters == "forbid"
         assert config.reference.url_check is True
         assert config.reference.url.methods == ["head", "get"]
         assert config.content.forbidden_words == ["TODO", "FIXME"]

@@ -3,7 +3,7 @@
 ## Unreleased
 
 - `[global.render] latex_delimiters` (`parse` | `ignore` | `forbid`,
-  default `parse`) governs `\(`/`\[` delimiters and their closers, under
+  default `forbid`) governs `\(`/`\[` delimiters and their closers, under
   the new `render.latex-delimiters` rule: `parse` shape-checks pairs and
   sends balanced spans to KaTeX, `ignore` treats them as plain text,
   `forbid` flags every occurrence (most Markdown readers do not render

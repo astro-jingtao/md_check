@@ -4,7 +4,7 @@ GitHub renders math with KaTeX, so KaTeX's verdict is the renderer's
 verdict. Formulas arrive from the token stream (dollarmath inline and block
 tokens, ``math`` fences) plus the balanced ``\\(...\\)``/``\\[...\\]``
 spans located on prose lines — the latter only while
-``[global.render] latex_delimiters = "parse"`` (the default). One shim
+``[global.render] latex_delimiters = "parse"``. One shim
 process handles a whole batch.
 """
 

@@ -22,6 +22,13 @@ def rules_for(tmp_path, text: str, config: Config | None = None) -> list[tuple[s
     return [(f.rule, f.line) for f in findings]
 
 
+def latex_config(mode: str) -> Config:
+    """Config with one latex_delimiters mode — parse behavior is pinned explicitly."""
+    config = Config()
+    config.render.latex_delimiters = mode
+    return config
+
+
 class TestFenceClosing:
     def test_closed_fence_passes(self, tmp_path):
         assert rules_for(tmp_path, "a\n\n```py\nx = 1\n```\n\nb\n") == []
@@ -106,7 +113,7 @@ class TestMathDelimiterShapes:
         assert rules_for(tmp_path, "x $$y$$ z\n") == []
 
     def test_latex_inline_pair_passes(self, tmp_path):
-        assert rules_for(tmp_path, R"\(x^2\) text" + "\n") == []
+        assert rules_for(tmp_path, R"\(x^2\) text" + "\n", latex_config("parse")) == []
 
     def test_dollar_dollar_inside_inline_math_not_counted(self, tmp_path):
         # "$x$$y$" tokenizes as two math spans; the "$$" between them is
@@ -117,13 +124,16 @@ class TestMathDelimiterShapes:
         assert rules_for(tmp_path, R"see $f\(x$ end" + "\n") == []
 
     def test_unclosed_latex_inline_flagged(self, tmp_path):
-        assert rules_for(tmp_path, R"\(x^2 text" + "\n") == [("render.latex-delimiters", 1)]
+        config = latex_config("parse")
+        assert rules_for(tmp_path, R"\(x^2 text" + "\n", config) == [("render.latex-delimiters", 1)]
 
     def test_unmatched_latex_close_flagged(self, tmp_path):
-        assert rules_for(tmp_path, R"x\) text" + "\n") == [("render.latex-delimiters", 1)]
+        config = latex_config("parse")
+        assert rules_for(tmp_path, R"x\) text" + "\n", config) == [("render.latex-delimiters", 1)]
 
     def test_unclosed_latex_bracket_flagged(self, tmp_path):
-        assert rules_for(tmp_path, R"\[x" + "\n") == [("render.latex-delimiters", 1)]
+        config = latex_config("parse")
+        assert rules_for(tmp_path, R"\[x" + "\n", config) == [("render.latex-delimiters", 1)]
 
     def test_double_backslash_not_a_delimiter(self, tmp_path):
         assert rules_for(tmp_path, R"literal \\(paren" + "\n") == []
@@ -142,8 +152,7 @@ class TestMathDelimiterShapes:
 
 class TestLatexDelimiterModes:
     def config(self, mode: str, per_file_mode: str | None = None) -> Config:
-        config = Config()
-        config.render.latex_delimiters = mode
+        config = latex_config(mode)
         if per_file_mode is not None:
             config.per_file = {
                 "docs/*.md": PerFileRules(render=RenderOverrides(latex_delimiters=per_file_mode))
@@ -151,10 +160,11 @@ class TestLatexDelimiterModes:
         return config
 
     def test_parse_reports_unbalanced_shapes(self, tmp_path):
-        # The default mode: \( … \) is math, so unbalanced ends are defects.
-        assert rules_for(tmp_path, R"\(x^2 text" + "\n") == [("render.latex-delimiters", 1)]
-        assert rules_for(tmp_path, R"x\) text" + "\n") == [("render.latex-delimiters", 1)]
-        assert rules_for(tmp_path, R"\[x" + "\n") == [("render.latex-delimiters", 1)]
+        config = self.config("parse")
+        # \( … \) is math under parse, so unbalanced ends are defects.
+        assert rules_for(tmp_path, R"\(x^2 text" + "\n", config) == [("render.latex-delimiters", 1)]
+        assert rules_for(tmp_path, R"x\) text" + "\n", config) == [("render.latex-delimiters", 1)]
+        assert rules_for(tmp_path, R"\[x" + "\n", config) == [("render.latex-delimiters", 1)]
 
     def test_ignore_treats_delimiters_as_plain_text(self, tmp_path):
         config = self.config("ignore")

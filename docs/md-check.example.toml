@@ -20,7 +20,7 @@ exclude = ["inbox", "drafts/*.md"]
 [global.render]
 math_engine = true           # false stops the KaTeX engine only
 mermaid_engine = true        # false stops the Mermaid engine only
-latex_delimiters = "parse"   # parse | ignore | forbid — \( /\[ handling
+latex_delimiters = "forbid"  # parse | ignore | forbid — \( /\[ handling
 
 [global.reference]
 url_check = true             # false stops http(s) reachability checks

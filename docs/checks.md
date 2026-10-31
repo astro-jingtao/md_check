@@ -71,9 +71,9 @@ Reported as: `doc.md:3: error: render.math-delimiters: unpaired $$ display-math 
 
 Handles `\(`/`\[` (and their closers) according to `[global.render] latex_delimiters` — most Markdown readers outside LaTeX-land do not render `\(…\)` as math at all, so a project picks one of three modes:
 
-- **`parse`** (the default) — `\(…\)` and `\[…\]` are math: a `\)` or `\]` with no matching opener, and a `\(` or `\[` that is never closed, are flagged; balanced spans are compiled by KaTeX (`render.math-katex`).
+- **`parse`** — `\(…\)` and `\[…\]` are math: a `\)` or `\]` with no matching opener, and a `\(` or `\[` that is never closed, are flagged; balanced spans are compiled by KaTeX (`render.math-katex`).
 - **`ignore`** — the delimiters are plain text: no shape check, no KaTeX compilation.
-- **`forbid`** — every real `\(`/`\)`/`\[`/`\]` occurrence is flagged as an error; write `$…$` or `$$…$$` instead.
+- **`forbid`** (the default) — every real `\(`/`\)`/`\[`/`\]` occurrence is flagged as an error; write `$…$` or `$$…$$` instead.
 
 ````markdown
 Cost is \(x^2\) here — rendered as literal text by most readers.
