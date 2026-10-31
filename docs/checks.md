@@ -54,11 +54,7 @@ Reported as: `doc.md:1: error: render.math-adjacency: inline math opens inside a
 
 ### `render.math-delimiters` — built-in
 
-Flags delimiter shapes that produce no math token at all, so no renderer ever sees them as math:
-
-- an odd number of `$$` delimiters in the document (the last one is reported as unpaired);
-- a `\)` or `\]` with no matching opener;
-- a `\(` or `\[` that is never closed.
+Flags an odd number of `$$` delimiters in the document (the last one is reported as unpaired) — a delimiter shape that produces no math token at all, so no renderer ever sees it as math.
 
 ````markdown
 Display math opens here
@@ -71,9 +67,23 @@ x = 1
 
 Reported as: `doc.md:3: error: render.math-delimiters: unpaired $$ display-math delimiter (odd number in document)`. Code spans and inline math are masked before scanning; finished display-math blocks are not counted; a double backslash (`\\(`) is a literal backslash before a bracket and does not count.
 
+### `render.latex-delimiters` — built-in
+
+Handles `\(`/`\[` (and their closers) according to `[global.render] latex_delimiters` — most Markdown readers outside LaTeX-land do not render `\(…\)` as math at all, so a project picks one of three modes:
+
+- **`parse`** (the default) — `\(…\)` and `\[…\]` are math: a `\)` or `\]` with no matching opener, and a `\(` or `\[` that is never closed, are flagged; balanced spans are compiled by KaTeX (`render.math-katex`).
+- **`ignore`** — the delimiters are plain text: no shape check, no KaTeX compilation.
+- **`forbid`** — every real `\(`/`\)`/`\[`/`\]` occurrence is flagged as an error; write `$…$` or `$$…$$` instead.
+
+````markdown
+Cost is \(x^2\) here — rendered as literal text by most readers.
+````
+
+Reported as (under `forbid`): `doc.md:1:5: error: render.latex-delimiters: LaTeX delimiter \( is forbidden (latex_delimiters = "forbid"); use $…$ or $$…$$ instead`. Delimiters inside code spans, inline math, and code blocks are never seen; a double backslash (`\\(`) is a literal backslash before a bracket and does not count in any mode.
+
 ### `render.math-katex` — KaTeX
 
-Compiles every formula in the document with real [KaTeX](https://katex.org/) — inline `$…$`, display `$$…$$`, `\(…\)`, `\[…\]`, and ` ```math ` fences — and reports KaTeX's own error for each formula that fails to compile.
+Compiles every formula in the document with real [KaTeX](https://katex.org/) — inline `$…$`, display `$$…$$`, `\(…\)` and `\[…\]` (while `latex_delimiters = "parse"`), and ` ```math ` fences — and reports KaTeX's own error for each formula that fails to compile.
 
 ````markdown
 Broken fraction: $\frac{1{$ end

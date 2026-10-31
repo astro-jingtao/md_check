@@ -60,7 +60,8 @@ that guide. Code reaches the directory through `md_check.skills.skill_dir()`.
 | --- | --- | --- | --- |
 | Render | `render.fence-unclosed` | built-in | a fenced code block whose closing fence never appears |
 | Render | `render.math-adjacency` | built-in | an inline `$…$` span whose opening `$` directly follows a word character — math-aware renderers (GitHub, Pandoc, Obsidian) swallow the span into math |
-| Render | `render.math-delimiters` | built-in | an unpaired `$$`, and `\(`/`\[` delimiters that never close or close without an opener |
+| Render | `render.math-delimiters` | built-in | an unpaired `$$` display-math delimiter |
+| Render | `render.latex-delimiters` | built-in | `\(`/`\[` delimiters — parsed as math, ignored, or forbidden, per `latex_delimiters` (most Markdown readers do not render `\(…\)` as math) |
 | Render | `render.math-katex` | KaTeX | every `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and ```math fence compiled by real KaTeX |
 | Render | `render.mermaid-syntax` | Mermaid | every ```mermaid fence parsed by real Mermaid (`mermaid.parse`, headless) |
 | Reference | `reference.link-missing` | built-in | a project-relative link or image target that does not resolve on disk |

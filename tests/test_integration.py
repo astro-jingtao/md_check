@@ -202,6 +202,23 @@ class TestMathEngine:
         assert out.count("render.math-katex") == 2
         assert code == 1
 
+    def test_latex_delimiter_span_compiles(self, run):
+        # \(…\) spans are extracted with their math content and compiled.
+        _, out = run("inline \\(\\frac{1}{2}\\) math\n")
+        assert "math-katex" not in out
+
+    def test_latex_ignore_mode_skips_latex_spans(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        config = tmp_path / "latex.toml"
+        config.write_text('[global.render]\nlatex_delimiters = "ignore"\n', encoding="utf-8")
+        doc = tmp_path / "doc.md"
+        doc.write_text("broken \\(\\frac{\\) math\n", encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["--no-color", "--config", str(config), str(doc)])
+        capsys.readouterr()
+        assert code == 0  # not compiled, not shape-checked — plain text
+
 
 class TestMermaidEngine:
     def test_broken_diagram_reported(self, run):

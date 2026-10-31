@@ -3,7 +3,9 @@
 GitHub renders math with KaTeX, so KaTeX's verdict is the renderer's
 verdict. Formulas arrive from the token stream (dollarmath inline and block
 tokens, ``math`` fences) plus the balanced ``\\(...\\)``/``\\[...\\]``
-spans located on prose lines. One shim process handles a whole batch.
+spans located on prose lines — the latter only while
+``[global.render] latex_delimiters = "parse"`` (the default). One shim
+process handles a whole batch.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from pathlib import Path
 
 from markdown_it.token import Token
 
-from md_check.config import effective_render
+from md_check.config import Config, effective_render
 from md_check.document import Document, iter_inline_math, latex_delimiter_positions
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
@@ -50,7 +52,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
         The KaTeX shim failed to run (crash, timeout, bad output).
     """
     docs = [doc for doc in docs if effective_render(context.config, str(doc.path)).math_engine]
-    items = _collect(docs)
+    items = _collect(docs, context.config)
     if not items:
         return []
     package_dir = context.runtimes["katex"]
@@ -75,10 +77,11 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     return findings
 
 
-def _collect(docs: list[Document]) -> list[MathItem]:
+def _collect(docs: list[Document], config: Config) -> list[MathItem]:
     """Extract every formula with its document position."""
     items: list[MathItem] = []
     for doc in docs:
+        render = effective_render(config, str(doc.path))
         items.extend(
             MathItem(doc, located.line, located.child.content, display=False)
             for located in iter_inline_math(doc)
@@ -90,7 +93,8 @@ def _collect(docs: list[Document]) -> list[MathItem]:
             elif token.type == "fence" and _fence_word(token) == "math":
                 line = _token_line(token)
                 items.append(MathItem(doc, line + 1, token.content.strip(), display=True))
-        items.extend(_latex_spans(doc))
+        if render.latex_delimiters == "parse":
+            items.extend(_latex_spans(doc))
     return items
 
 
@@ -108,6 +112,8 @@ def _latex_spans(doc: Document) -> list[MathItem]:
             pairs.append((stack.pop()[:2], (line_idx, col), True))
         # closers without an opener are the shape provider's business
     for (start_line, start_col), (end_line, end_col), display in pairs:
+        # Columns come from latex_delimiter_positions: the backslash of each
+        # delimiter, so content runs from opener+2 to the closer's backslash.
         if start_line == end_line:
             line = doc.lines[start_line]
             content = line[start_col + 2 : end_col]

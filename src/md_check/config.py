@@ -30,6 +30,11 @@ CONFIG_FILENAME = ".md-check.toml"
 #: Sub-tables of ``[global]``.
 GLOBAL_SECTION_NAMES = frozenset({"files", "render", "reference", "content", "lint"})
 
+#: Values of ``[global.render] latex_delimiters``: ``parse`` treats
+#: ``\\(…\\)`` / ``\\[…\\]`` as math (shape-checked, KaTeX-compiled),
+#: ``ignore`` treats them as plain text, ``forbid`` flags every occurrence.
+LATEX_DELIMITER_MODES = frozenset({"parse", "ignore", "forbid"})
+
 #: Check areas a ``[per-file."<glob>"]`` section may carry — ``[global]``
 #: minus ``files``.
 PER_FILE_SECTION_NAMES = frozenset({"render", "reference", "content", "lint"})
@@ -83,10 +88,13 @@ class RenderConfig:
 
     ``math_engine`` and ``mermaid_engine`` enable (``true``) or disable
     (``false``) the external engines; the layer's built-in rules always run.
+    ``latex_delimiters`` picks how ``\\(``/``\\[`` delimiters are treated
+    (see :data:`LATEX_DELIMITER_MODES`).
     """
 
     math_engine: bool = True
     mermaid_engine: bool = True
+    latex_delimiters: str = "parse"
 
 
 @dataclass
@@ -98,12 +106,14 @@ class RenderOverrides:
 
     math_engine: bool | None = None
     mermaid_engine: bool | None = None
+    latex_delimiters: str | None = None
 
     def merged(self, later: RenderOverrides) -> RenderOverrides:
         """Overlay another section's table onto this one."""
         return RenderOverrides(
             math_engine=_last_set(self.math_engine, later.math_engine),
             mermaid_engine=_last_set(self.mermaid_engine, later.mermaid_engine),
+            latex_delimiters=_last_set(self.latex_delimiters, later.latex_delimiters),
         )
 
 
@@ -435,10 +445,11 @@ def effective_lint(config: Config, file: str) -> EffectiveLint:
 
 
 def effective_render(config: Config, file: str) -> RenderConfig:
-    """The render engines one file runs under."""
+    """The render settings one file runs under."""
     result = RenderConfig(
         math_engine=config.render.math_engine,
         mermaid_engine=config.render.mermaid_engine,
+        latex_delimiters=config.render.latex_delimiters,
     )
     merged = RenderOverrides()
     for entry in matching_sections(file, config.per_file):
@@ -448,6 +459,8 @@ def effective_render(config: Config, file: str) -> RenderConfig:
         result.math_engine = merged.math_engine
     if merged.mermaid_engine is not None:
         result.mermaid_engine = merged.mermaid_engine
+    if merged.latex_delimiters is not None:
+        result.latex_delimiters = merged.latex_delimiters
     return result
 
 
@@ -585,7 +598,7 @@ def _build_files(path: Path, global_table: dict, config: Config) -> None:
 def _build_render(path: Path, global_table: dict, config: Config) -> None:
     """Validate and apply the [global.render] section."""
     render = _table(path, global_table, "render", "global")
-    unknown = set(render) - {"math_engine", "mermaid_engine"}
+    unknown = set(render) - {"math_engine", "mermaid_engine", "latex_delimiters"}
     if unknown:
         msg = f"{path}: global.render: unknown keys {sorted(unknown)}"
         raise ConfigError(msg)
@@ -593,6 +606,20 @@ def _build_render(path: Path, global_table: dict, config: Config) -> None:
         config.render.math_engine = _expect_bool(path, render, "math_engine", "global.render")
     if "mermaid_engine" in render:
         config.render.mermaid_engine = _expect_bool(path, render, "mermaid_engine", "global.render")
+    if "latex_delimiters" in render:
+        config.render.latex_delimiters = _latex_mode(path, render, "global.render")
+
+
+def _latex_mode(path: Path, table: dict, where: str) -> str:
+    """Read a latex_delimiters value constrained to the three modes."""
+    value = _expect_str(path, table, "latex_delimiters", where)
+    if value not in LATEX_DELIMITER_MODES:
+        msg = (
+            f"{path}: {where}.latex_delimiters: {value!r} is not one of "
+            f"{sorted(LATEX_DELIMITER_MODES)}"
+        )
+        raise ConfigError(msg)
+    return value
 
 
 def _build_reference(path: Path, global_table: dict, config: Config) -> None:
@@ -920,13 +947,14 @@ def _per_file_section(path: Path, glob: str, entry: object) -> PerFileRules:
     rules = PerFileRules()
     if "render" in entry:
         render = _table(path, entry, "render", where)
-        unknown = set(render) - {"math_engine", "mermaid_engine"}
+        unknown = set(render) - {"math_engine", "mermaid_engine", "latex_delimiters"}
         if unknown:
             msg = f"{path}: {where}.render: unknown keys {sorted(unknown)}"
             raise ConfigError(msg)
         rules.render = RenderOverrides(
             math_engine=_optional_bool(path, render, "math_engine", f"{where}.render"),
             mermaid_engine=_optional_bool(path, render, "mermaid_engine", f"{where}.render"),
+            latex_delimiters=_optional_latex_mode(path, render, f"{where}.render"),
         )
     if "reference" in entry:
         reference = _table(path, entry, "reference", where)
@@ -1039,6 +1067,11 @@ def _expect_bool(path: Path, table: dict, key: str, section: str) -> bool:
 def _optional_bool(path: Path, table: dict, key: str, section: str) -> bool | None:
     """Read a boolean key that stays None when absent."""
     return _expect_bool(path, table, key, section) if key in table else None
+
+
+def _optional_latex_mode(path: Path, table: dict, where: str) -> str | None:
+    """Read a latex_delimiters value that stays None when absent."""
+    return _latex_mode(path, table, where) if "latex_delimiters" in table else None
 
 
 def _expect_str_list(path: Path, table: dict, key: str, section: str) -> list[str]:

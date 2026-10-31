@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- `[global.render] latex_delimiters` (`parse` | `ignore` | `forbid`,
+  default `parse`) governs `\(`/`\[` delimiters and their closers, under
+  the new `render.latex-delimiters` rule: `parse` shape-checks pairs and
+  sends balanced spans to KaTeX, `ignore` treats them as plain text,
+  `forbid` flags every occurrence (most Markdown readers do not render
+  `\(…\)` as math — write `$…$` / `$$…$$`). `render.math-delimiters` keeps
+  the `$$` parity check alone. Setting it per glob works like any render
+  key.
+- Fixed `\(…\)` / `\[…\]` content extraction for KaTeX: the slice anchored
+  one character into the math (and included the closing backslash), so
+  every LaTeX-delimited formula was compiled as corrupted input and
+  reported as a KaTeX error. Delimiter columns now anchor at the backslash
+  that starts each delimiter.
 - **Breaking**: configuration regroups under `[runtime]`, `[global.<area>]`,
   and `[per-file."<glob>".<area>]` — one sub-table per check area
   (`files`, `render`, `reference`, `content`, `lint`), with per-file

@@ -431,16 +431,17 @@ def latex_delimiter_positions(doc: Document) -> list[tuple[int, int, str]]:
     """Locate real ``\\(``/`\\)``/``\\[``/`\\]`` delimiters on prose lines.
 
     A delimiter is real when its backslash run has odd length; ``\\\\(`` is
-    a literal backslash before a plain bracket. Positions come from the
-    masked lines, so delimiters inside code spans and inline math are not
-    seen.
+    a literal backslash before a plain bracket. The column is the 0-based
+    index of the backslash that starts the delimiter. Positions come from
+    the masked lines, so delimiters inside code spans and inline math are
+    not seen.
     """
     positions: list[tuple[int, int, str]] = []
     for line_idx, text in prose_line_spans(doc):
         for match in _LATEX_DELIM_RE.finditer(text):
             backslashes, char = match.groups()
             if len(backslashes) % 2 == 1:
-                positions.append((line_idx, match.start(2), char))
+                positions.append((line_idx, match.start(), char))
     return positions
 
 

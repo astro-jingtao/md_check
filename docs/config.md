@@ -71,6 +71,8 @@ required_titles = [{ title = "Usage", level = 2 }]
 
 `math_engine` and `mermaid_engine` (booleans, default `true`) enable the KaTeX and Mermaid engines. `false` stops that engine's rules only — the layer's built-in rules keep running — and an engine that is enabled but cannot be made available aborts the run (exit 2), never a silent skip.
 
+`latex_delimiters` (`parse` | `ignore` | `forbid`, default `parse`) picks how `\(`/`\[` delimiters and their closers are treated — most Markdown readers do not render `\(…\)` as math. `parse` treats them as math (shape-checked by `render.latex-delimiters`, compiled by KaTeX); `ignore` treats them as plain text; `forbid` makes every occurrence an error.
+
 ## `[global.reference]` — URL checks
 
 `url_check` (boolean, default `true`) enables the http(s) reachability check; the layer's built-in reference rules always run.

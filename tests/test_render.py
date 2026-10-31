@@ -8,15 +8,17 @@ silent.
 
 from __future__ import annotations
 
+from md_check.config import Config, PerFileRules, RenderOverrides
 from md_check.finding import Severity
 from md_check.providers import render
+from md_check.providers.math_katex import _latex_spans
 from tests.conftest import make_context, write_doc
 
 
-def rules_for(tmp_path, text: str) -> list[tuple[str, int]]:
+def rules_for(tmp_path, text: str, config: Config | None = None) -> list[tuple[str, int]]:
     """Run the render provider over one document; return (rule, line) pairs."""
     doc = write_doc(tmp_path, "a.md", text)
-    findings = render.check_documents([doc], make_context(tmp_path))
+    findings = render.check_documents([doc], make_context(tmp_path, config=config))
     return [(f.rule, f.line) for f in findings]
 
 
@@ -115,13 +117,13 @@ class TestMathDelimiterShapes:
         assert rules_for(tmp_path, R"see $f\(x$ end" + "\n") == []
 
     def test_unclosed_latex_inline_flagged(self, tmp_path):
-        assert rules_for(tmp_path, R"\(x^2 text" + "\n") == [("render.math-delimiters", 1)]
+        assert rules_for(tmp_path, R"\(x^2 text" + "\n") == [("render.latex-delimiters", 1)]
 
     def test_unmatched_latex_close_flagged(self, tmp_path):
-        assert rules_for(tmp_path, R"x\) text" + "\n") == [("render.math-delimiters", 1)]
+        assert rules_for(tmp_path, R"x\) text" + "\n") == [("render.latex-delimiters", 1)]
 
     def test_unclosed_latex_bracket_flagged(self, tmp_path):
-        assert rules_for(tmp_path, R"\[x" + "\n") == [("render.math-delimiters", 1)]
+        assert rules_for(tmp_path, R"\[x" + "\n") == [("render.latex-delimiters", 1)]
 
     def test_double_backslash_not_a_delimiter(self, tmp_path):
         assert rules_for(tmp_path, R"literal \\(paren" + "\n") == []
@@ -136,3 +138,70 @@ class TestMathDelimiterShapes:
 
     def test_math_fence_not_double_counted(self, tmp_path):
         assert rules_for(tmp_path, "```math\na=b\n```\n") == []
+
+
+class TestLatexDelimiterModes:
+    def config(self, mode: str, per_file_mode: str | None = None) -> Config:
+        config = Config()
+        config.render.latex_delimiters = mode
+        if per_file_mode is not None:
+            config.per_file = {
+                "docs/*.md": PerFileRules(render=RenderOverrides(latex_delimiters=per_file_mode))
+            }
+        return config
+
+    def test_parse_reports_unbalanced_shapes(self, tmp_path):
+        # The default mode: \( … \) is math, so unbalanced ends are defects.
+        assert rules_for(tmp_path, R"\(x^2 text" + "\n") == [("render.latex-delimiters", 1)]
+        assert rules_for(tmp_path, R"x\) text" + "\n") == [("render.latex-delimiters", 1)]
+        assert rules_for(tmp_path, R"\[x" + "\n") == [("render.latex-delimiters", 1)]
+
+    def test_ignore_treats_delimiters_as_plain_text(self, tmp_path):
+        config = self.config("ignore")
+        assert rules_for(tmp_path, R"\(x^2 text" + "\n", config) == []
+        assert rules_for(tmp_path, R"x\) and \] stray" + "\n", config) == []
+        assert rules_for(tmp_path, R"fine \(a\) pair" + "\n", config) == []
+
+    def test_forbid_flags_every_occurrence_with_columns(self, tmp_path):
+        config = self.config("forbid")
+        doc = write_doc(tmp_path, "a.md", R"see \(x\) and \[y\]" + "\n")
+        findings = render.check_documents([doc], make_context(tmp_path, config=config))
+        # Columns anchor at the backslash that starts each delimiter.
+        assert [(f.rule, f.line, f.col) for f in findings] == [
+            ("render.latex-delimiters", 1, 5),
+            ("render.latex-delimiters", 1, 8),
+            ("render.latex-delimiters", 1, 15),
+            ("render.latex-delimiters", 1, 18),
+        ]
+        assert findings[0].severity == Severity.ERROR
+
+    def test_forbid_leaves_masked_delimiters_alone(self, tmp_path):
+        # Code spans and inline math are masked: only prose delimiters count.
+        config = self.config("forbid")
+        assert rules_for(tmp_path, "run `\\(x\\)` and $\\(y$ ok\n", config) == []
+
+    def test_double_backslash_not_a_delimiter_in_any_mode(self, tmp_path):
+        for mode in ("parse", "ignore", "forbid"):
+            assert rules_for(tmp_path, R"literal \\(paren" + "\n", self.config(mode)) == []
+
+    def test_per_file_mode_overrides_global(self, tmp_path):
+        # Glob spelling matches the absolute temp path (leading * crosses /).
+        config = self.config("ignore", per_file_mode="parse")
+        config.per_file = {
+            "*docs/*.md": PerFileRules(render=RenderOverrides(latex_delimiters="parse"))
+        }
+        doc = write_doc(tmp_path, "docs/a.md", R"\(x^2 text" + "\n")
+        findings = render.check_documents([doc], make_context(tmp_path, config=config))
+        assert [(f.rule, f.line) for f in findings] == [("render.latex-delimiters", 1)]
+
+
+class TestLatexSpanExtraction:
+    def test_inline_span_content_is_the_math_between_delimiters(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", R"\(x^2\) and \(y\) end" + "\n")
+        items = _latex_spans(doc)
+        assert [item.tex for item in items] == ["x^2", "y"]
+        assert all(item.display is False for item in items)
+
+    def test_multiline_span_content_joins_lines(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "\\(a\nb\\) end\n")
+        assert [item.tex for item in _latex_spans(doc)] == ["a\nb"]

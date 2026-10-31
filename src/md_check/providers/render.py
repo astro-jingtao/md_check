@@ -1,14 +1,18 @@
 """Render-layer built-ins: checks that fill gaps external tools genuinely lack.
 
-Three checks live here, each with a verified coverage gap behind it:
+Four checks live here, each with a verified coverage gap behind it:
 
 - fence closing — markdownlint has no rule for an unterminated code fence
   (MD031/MD040/MD046/MD048 cover spacing, language, style, not closure);
 - ``$`` adjacency — KaTeX compiles extracted math and never sees the
   delimiters, so the word-internal swallow (``PESM$Callback 5$``) is
   invisible to it;
-- ``$$`` / ``\\(`` / ``\\[`` delimiter shape — an unclosed delimiter
-  produces no math token at all, so nothing reaches KaTeX.
+- ``$$`` delimiter shape — an unclosed delimiter produces no math token at
+  all, so nothing reaches KaTeX;
+- ``\\(`/`\\[`` delimiter handling — governed by
+  ``[global.render] latex_delimiters``: parsed as math, ignored as plain
+  text, or forbidden (most Markdown readers outside LaTeX-land do not
+  render ``\\(…\\)`` as math at all).
 
 There is deliberately no built-in substitute for any external engine: when
 an engine is enabled but unavailable, md-check fails loudly instead.
@@ -18,6 +22,7 @@ from __future__ import annotations
 
 import re
 
+from md_check.config import effective_render
 from md_check.document import (
     Document,
     iter_inline_math,
@@ -30,6 +35,7 @@ from md_check.providers.base import CheckContext
 RULE_FENCE_UNCLOSED = "render.fence-unclosed"
 RULE_MATH_ADJACENCY = "render.math-adjacency"
 RULE_MATH_DELIMITERS = "render.math-delimiters"
+RULE_LATEX_DELIMITERS = "render.latex-delimiters"
 
 _WORD_CHAR_RE = re.compile(r"\w")
 _DISPLAY_DELIM_RE = re.compile(r"\${2}")
@@ -39,9 +45,11 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     """Run fence, adjacency, and delimiter-shape checks over all documents."""
     findings: list[Finding] = []
     for doc in docs:
+        render = effective_render(context.config, str(doc.path))
         findings.extend(_check_fences(doc))
         findings.extend(_check_math_adjacency(doc))
         findings.extend(_check_math_delimiters(doc))
+        findings.extend(_check_latex_delimiters(doc, render.latex_delimiters))
     return findings
 
 
@@ -113,23 +121,19 @@ def _check_math_adjacency(doc: Document) -> list[Finding]:
 
 
 def _check_math_delimiters(doc: Document) -> list[Finding]:
-    """Flag unpaired ``$$`` and unbalanced ``\\(`/`\\[`` delimiter shapes.
+    """Flag unpaired ``$$`` display-math delimiters.
 
     Display math that dollarmath consumed is already excluded (math block
     token maps); what remains is scanned on prose lines with inline code
-    spans and inline math masked. Odd ``$$`` count flags the last delimiter
-    as unpaired; ``\\(`/`\\[`` openers and closers are matched stack-wise,
-    and a double-backslash prefix keeps a literal ``\\(`` out of the scan.
+    spans and inline math masked. An odd ``$$`` count flags the last
+    delimiter as unpaired.
     """
-    findings: list[Finding] = []
     display: list[tuple[int, int]] = []
     for line_idx, text in prose_line_spans(doc):
         display.extend((line_idx, match.start()) for match in _DISPLAY_DELIM_RE.finditer(text))
-    latex = latex_delimiter_positions(doc)
-
     if len(display) % 2 == 1:
         line_idx, col = display[-1]
-        findings.append(
+        return [
             Finding(
                 file=str(doc.path),
                 line=line_idx + 1,
@@ -138,10 +142,41 @@ def _check_math_delimiters(doc: Document) -> list[Finding]:
                 message="unpaired $$ display-math delimiter (odd number in document)",
                 col=col + 1,
             )
-        )
+        ]
+    return []
 
-    findings.extend(_balance_latex(doc, latex, "\\(", "\\)"))
-    findings.extend(_balance_latex(doc, latex, "\\[", "\\]"))
+
+def _check_latex_delimiters(doc: Document, mode: str) -> list[Finding]:
+    """Handle ``\\(`/`\\[`` delimiters according to the configured mode.
+
+    ``parse`` — pair the delimiters stack-wise and flag the unbalanced end
+    (a double-backslash prefix keeps a literal ``\\(`` out of the scan, as
+    everywhere). ``ignore`` — plain text, nothing to report. ``forbid`` —
+    every real occurrence is an error: most Markdown readers do not render
+    ``\\(…\\)`` as math, so a project can ban the syntax outright and point
+    writers at ``$…$`` / ``$$…$$``.
+    """
+    if mode == "ignore":
+        return []
+    positions = latex_delimiter_positions(doc)
+    if mode == "forbid":
+        return [
+            Finding(
+                file=str(doc.path),
+                line=line_idx + 1,
+                severity=Severity.ERROR,
+                rule=RULE_LATEX_DELIMITERS,
+                message=(
+                    f"LaTeX delimiter \\{char} is forbidden "
+                    '(latex_delimiters = "forbid"); use $…$ or $$…$$ instead'
+                ),
+                col=col + 1,
+            )
+            for line_idx, col, char in positions
+        ]
+    findings: list[Finding] = []
+    findings.extend(_balance_latex(doc, positions, "\\(", "\\)"))
+    findings.extend(_balance_latex(doc, positions, "\\[", "\\]"))
     return findings
 
 
@@ -164,7 +199,7 @@ def _balance_latex(
                         file=str(doc.path),
                         line=line_idx + 1,
                         severity=Severity.ERROR,
-                        rule=RULE_MATH_DELIMITERS,
+                        rule=RULE_LATEX_DELIMITERS,
                         message=f"unmatched {closer} with no opening {opener}",
                         col=col + 1,
                     )
@@ -175,8 +210,8 @@ def _balance_latex(
                 file=str(doc.path),
                 line=line_idx + 1,
                 severity=Severity.ERROR,
-                rule=RULE_MATH_DELIMITERS,
-                message=f"unclosed {opener} display-math delimiter",
+                rule=RULE_LATEX_DELIMITERS,
+                message=f"unclosed {opener} LaTeX delimiter",
                 col=col + 1,
             )
         )
