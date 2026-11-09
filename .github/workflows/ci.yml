@@ -15,8 +15,8 @@ jobs:
     env:
       MD_CHECK_CACHE: ${{ github.workspace }}/.md-check-cache
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Install
@@ -28,7 +28,7 @@ jobs:
       - name: Unit tests
         run: pytest -q
       - name: Runtime cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .md-check-cache
           key: md-check-runtime-${{ runner.os }}-${{ hashFiles('src/md_check/runtime/npmpkg.py') }}

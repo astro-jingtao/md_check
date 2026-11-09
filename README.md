@@ -1,5 +1,7 @@
 # md-check
 
+[![CI](https://github.com/astro-jingtao/md_check/actions/workflows/ci.yml/badge.svg)](https://github.com/astro-jingtao/md_check/actions/workflows/ci.yml)
+
 Markdown QA for authors, reviewers, and agents. md-check examines whether a
 finished Markdown delivery has defects: can the target renderer accept it
 (**render**), do references point at real targets (**reference**), does the
@@ -17,9 +19,17 @@ substitute.
 
 ## Install
 
+md-check installs as a standalone tool with [uv](https://docs.astral.sh/uv/),
+isolated from any Python environment you have active:
+
 ```console
-pip install md-check
+uv tool install git+https://github.com/astro-jingtao/md_check
+uvx --from git+https://github.com/astro-jingtao/md_check md-check --version
 ```
+
+The first command installs the tool permanently (`md-check` on PATH); the
+second runs it once without installing anything. Once md-check is published
+to PyPI, both shorten to `uv tool install md-check` / `uvx md-check`.
 
 Node.js arrives with the Python package (via the
 [nodejs-wheel](https://pypi.org/project/nodejs-wheel-binaries/) wheel), so
