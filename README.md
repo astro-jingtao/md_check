@@ -46,15 +46,24 @@ a visible error and a fix hint, never a silent skip.
 md-check README.md docs/               # all layers
 md-check --layers render,reference docs/
 md-check --no-lint --json README.md    # Agent-friendly JSON
+md-check format docs/                  # rewrite in place
+md-check format --check docs/          # what would change? write nothing
+md-check format --diff docs/           # unified diffs, no writes
 md-check runtime status                # inspect the tool cache
 md-check runtime ensure                # pre-install (CI warm-up)
 md-check runtime clean                 # drop cached packages
 md-check runtime update                # reinstall pinned versions
 ```
 
-Exit codes: `0` no errors (warnings allowed), `1` error findings, `2`
-usage, configuration, or environment failure (including an enabled engine
+Exit codes: `0` no errors (warnings allowed), `1` error findings — or, for
+`format --check`/`--diff`, files that would change — and `2` usage,
+configuration, or environment failure (including an enabled engine
 whose packages cannot be made available).
+
+`md-check format` runs md-check's own safe formatters and, when
+`[format] markdownlint_fix` is on (the default — the engine's fixes
+preserve rendering by design), markdownlint-cli2's fixers under the same
+rule selection the check flow reports.
 
 ### Claude Code skill
 

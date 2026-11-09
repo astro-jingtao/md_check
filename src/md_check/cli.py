@@ -17,6 +17,7 @@ from md_check import __version__
 from md_check.config import Config, ConfigError, apply_lint_handling, discover_and_load
 from md_check.document import Document, discover
 from md_check.finding import LAYER_NAMES, Finding, Severity, selection_admits_layer
+from md_check.format import run_format
 from md_check.providers import (
     base,
     content,
@@ -93,14 +94,57 @@ def _build_runtime_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _build_format_parser() -> argparse.ArgumentParser:
+    """Assemble the `md-check format` parser."""
+    parser = argparse.ArgumentParser(
+        prog="md-check format",
+        description="Format Markdown files in place.",
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
+        help="files or directories to format (default: current directory)",
+    )
+    preview = parser.add_mutually_exclusive_group()
+    preview.add_argument(
+        "--check",
+        action="store_true",
+        help="report files format would change; exit 1 if any; write nothing",
+    )
+    preview.add_argument(
+        "--diff",
+        action="store_true",
+        help="print unified diffs instead of writing; exit 1 if any",
+    )
+    parser.add_argument("--config", type=Path, help="path to .md-check.toml")
+    parser.add_argument(
+        "--no-runtime-download",
+        action="store_true",
+        help="never install npm packages; fail if missing (offline/CI)",
+    )
+    return parser
+
+
+def _dispatch_subcommand(args_list: list[str], notify: Callable[[str], None]) -> int | None:
+    """Run the subcommand named by the first argument, if any."""
+    if args_list and args_list[0] == "runtime":
+        args = _build_runtime_parser().parse_args(args_list[1:])
+        return _runtime_command(args, notify)
+    if args_list and args_list[0] == "format":
+        args = _build_format_parser().parse_args(args_list[1:])
+        return _format_command(args, notify)
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run md-check; returns the process exit code."""
     args_list = list(sys.argv[1:] if argv is None else argv)
     notify = _notify
     try:
-        if args_list and args_list[0] == "runtime":
-            args = _build_runtime_parser().parse_args(args_list[1:])
-            return _runtime_command(args, notify)
+        handled = _dispatch_subcommand(args_list, notify)
+        if handled is not None:
+            return handled
         args = build_parser().parse_args(args_list)
         return _check_command(args, notify)
     except ConfigError as err:
@@ -245,6 +289,26 @@ def _providers(config: Config, layers: set[str]) -> list[base.Provider]:
     if "content" in layers:
         ordered.append(content)
     return ordered
+
+
+def _format_command(args: argparse.Namespace, notify: Callable[[str], None]) -> int:
+    """The format flow: own formatters, then the markdownlint fixer."""
+    config = discover_and_load(args.config)
+    if args.no_runtime_download:
+        config.runtime.auto_download = False
+    root = cache_dir(os.environ.get("MD_CHECK_CACHE"))
+    runtimes: dict[str, Path] = {}
+    if config.format.markdownlint_fix and _lint_wanted(config, {"lint"}):
+        runtimes["markdownlint"] = ensure("markdownlint", root, config.runtime, notify)
+    return run_format(
+        args.paths or [Path(".")],
+        config,
+        check=args.check,
+        diff=args.diff,
+        cache_root=root,
+        runtimes=runtimes,
+        notify=notify,
+    )
 
 
 def _runtime_command(args: argparse.Namespace, notify: Callable[[str], None]) -> int:

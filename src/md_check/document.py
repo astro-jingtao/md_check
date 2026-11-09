@@ -100,7 +100,7 @@ class Document:
         resolved against the process working directory when relative.
     """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, text: str | None = None) -> None:
         """Read and parse one Markdown file.
 
         Parameters
@@ -108,10 +108,16 @@ class Document:
         path : Path
             Path as passed on the command line (kept verbatim for display);
             resolved against the process working directory when relative.
+        text : str, optional
+            Document content, overriding the file on disk. The format flow
+            re-parses after each rewrite without touching files; every
+            other caller reads the real file.
         """
         self.path = path
         self.absolute_path = path.resolve()
-        self.text = path.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff")
+        if text is None:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        self.text = text.lstrip("\ufeff")
         self.lines = self.text.splitlines()
         self.tokens = make_parser().parse(self.text)
         self.frontmatter_range = self._find_frontmatter()

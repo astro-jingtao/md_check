@@ -48,6 +48,7 @@ class TestDefaults:
         assert config.lint.enabled is True
         assert config.reference.url_check is True
         assert config.runtime.auto_download is True
+        assert config.format.markdownlint_fix is True
         assert config.content.forbidden_words == []
         assert config.lint.select == ["all"]
         assert config.lint.ignore == []
@@ -58,6 +59,20 @@ class TestDefaults:
     def test_missing_explicit_file_raises(self, tmp_path):
         with pytest.raises(ConfigError, match="cannot read"):
             load_config(tmp_path / "absent.toml")
+
+
+class TestFormatSection:
+    def test_markdownlint_fix_can_be_disabled(self, tmp_path):
+        config = load(tmp_path, "[format]\nmarkdownlint_fix = false\n")
+        assert config.format.markdownlint_fix is False
+
+    def test_unknown_key_is_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match=r"\[format\]: unknown keys"):
+            load(tmp_path, "[format]\nreformat = true\n")
+
+    def test_non_boolean_value_is_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="must be a boolean"):
+            load(tmp_path, "[format]\nmarkdownlint_fix = 'nope'\n")
 
 
 class TestValidValues:
@@ -176,6 +191,7 @@ class TestExampleFile:
         example = Path(__file__).resolve().parents[1] / "docs" / "md-check.example.toml"
         config = load_config(example)
         assert config.runtime.auto_download is True
+        assert config.format.markdownlint_fix is True
         assert config.files.exclude == ["inbox", "drafts/*.md"]
         assert (config.render.math_engine, config.render.mermaid_engine) == (True, True)
         assert config.render.latex_delimiters == "forbid"

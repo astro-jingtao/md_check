@@ -2,7 +2,7 @@
 
 Everything `.md-check.toml` can carry. md-check looks for the file in the working directory and each ancestor (an explicit `--config FILE` overrides the search); CLI flags win over the file, built-in defaults fill the rest. A file that is not valid TOML, carries an unknown section or key, or holds a value outside its allowed set stops the run with exit code 2 and the reason — no silently ignored settings.
 
-The schema has three top-level sections. `[runtime]` configures the npm tool cache; `[global]` holds the check settings every document runs under, one sub-table per check area (`files`, `render`, `reference`, `content`, `lint`); `[per-file."<glob>"]` re-scopes those settings to the files a glob selects.
+The schema has four top-level sections. `[runtime]` configures the npm tool cache; `[format]` configures `md-check format`; `[global]` holds the check settings every document runs under, one sub-table per check area (`files`, `render`, `reference`, `content`, `lint`); `[per-file."<glob>"]` re-scopes those settings to the files a glob selects.
 
 A complete, commented example lives in [md-check.example.toml](md-check.example.toml).
 
@@ -11,6 +11,9 @@ A complete, commented example lives in [md-check.example.toml](md-check.example.
 auto_download = true
 npm_registry = ""            # e.g. https://registry.npmmirror.com
 proxy = ""                   # e.g. http://127.0.0.1:10800
+
+[format]
+markdownlint_fix = true      # let md-check format run markdownlint's fixers
 
 [global.files]
 exclude = ["inbox"]
@@ -62,6 +65,12 @@ required_titles = [{ title = "Usage", level = 2 }]
 ## `[runtime]` — npm tool cache
 
 `auto_download` (default `true`) installs missing npm packages (markdownlint-cli2, KaTeX, Mermaid) into the user cache on first use; `false` (or `--no-runtime-download`) makes a missing package stop the run. `npm_registry` and `proxy` pass through to npm for mirror and proxy setups. The `MD_CHECK_CACHE` environment variable moves the cache directory (`md-check runtime status` shows it); `md-check runtime ensure` pre-populates it.
+
+## `[format]` — format flow
+
+`markdownlint_fix` (default `true`) lets `md-check format` run markdownlint-cli2's fixers alongside md-check's own formatters. The engine's fixes preserve rendering by design and are on by default; three fixable rules rewrite content by design and stay tunable under `[global.lint.markdownlint.config]`: MD010 replaces hard tabs with spaces inside code blocks too (set `code_blocks = false` for tab-sensitive code), MD014 strips `$` command prompts, MD044 rewrites proper names to the preferred spelling.
+
+The fixer runs under the same selection the check flow reports: rules the effective `ignore` vetoes are not fixed, and files whose effective `select` is narrower than the whole lint layer are not fixed at all. Fixes are partial by design — a rule's remaining violations stay the check flow's findings.
 
 ## `[global.files]` — document discovery
 

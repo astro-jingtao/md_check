@@ -252,3 +252,77 @@ class TestFullPipeline:
         monkeypatch.setenv("MD_CHECK_CACHE", str(cache_root()))
         code = main(["--no-color", "--config", str(config), str(doc)])
         assert code == 0  # nothing checks math with the engine off
+
+
+@pytest.fixture
+def run_format(monkeypatch, runtime_cache, tmp_path, capsys):
+    """Run `md-check format` with the integration cache over a temp document."""
+
+    def _run(doc_text: str, extra_args: list[str] | None = None) -> tuple[int, str, str]:
+        doc = tmp_path / "doc.md"
+        doc.write_text(doc_text, encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["format", *(extra_args or []), str(doc)])
+        captured = capsys.readouterr()
+        return code, captured.out, captured.err
+
+    return _run
+
+
+class TestFormatEngine:
+    def test_fixes_trailing_spaces_in_place(self, run_format, tmp_path):
+        code, _, err = run_format("# Title\n\nsome text   \n")
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text\n"
+        assert "reformatted 1 file" in err
+
+    def test_check_previews_without_writing(self, run_format, tmp_path):
+        original = "# Title\n\nsome text   \n"
+        code, out, _ = run_format(original, extra_args=["--check"])
+        assert code == 1
+        assert f"would reformat: {tmp_path / 'doc.md'}" in out
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == original
+
+    def test_check_clean_file_exits_zero(self, run_format):
+        code, out, _ = run_format("# Title\n\ntext\n", extra_args=["--check"])
+        assert code == 0
+        assert out == ""
+
+    def test_diff_shows_the_change(self, run_format):
+        code, out, _ = run_format("# Title\n\nsome text   \n", extra_args=["--diff"])
+        assert code == 1
+        assert "-some text   " in out
+        assert "+some text" in out
+
+    def test_ignored_rule_is_not_fixed(self, run_format, tmp_path):
+        config = tmp_path / "ignore.toml"
+        config.write_text('[global.lint]\nignore = ["MD009"]\n', encoding="utf-8")
+        code, _, _ = run_format(
+            "# Title\n\nsome text   \n", extra_args=["--check", "--config", str(config)]
+        )
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8").endswith("   \n")
+
+    def test_engine_config_disabled_rule_is_not_fixed(self, run_format, tmp_path):
+        config = tmp_path / "engine-off.toml"
+        config.write_text("[global.lint.markdownlint.config]\nMD009 = false\n", encoding="utf-8")
+        code, _, _ = run_format(
+            "# Title\n\nsome text   \n", extra_args=["--check", "--config", str(config)]
+        )
+        assert code == 0
+
+    def test_per_file_ignored_rule_is_not_fixed(self, run_format, tmp_path):
+        config = tmp_path / "per-file.toml"
+        config.write_text('[per-file."*doc.md".lint]\nignore = ["MD009"]\n', encoding="utf-8")
+        code, _, _ = run_format(
+            "# Title\n\nsome text   \n", extra_args=["--check", "--config", str(config)]
+        )
+        assert code == 0
+
+    def test_narrow_select_skips_engine_fixing(self, run_format, tmp_path):
+        config = tmp_path / "narrow.toml"
+        config.write_text('[global.lint]\nselect = ["MD047"]\n', encoding="utf-8")
+        code, _, _ = run_format(
+            "# Title\n\nsome text   \n", extra_args=["--check", "--config", str(config)]
+        )
+        assert code == 0

@@ -1,0 +1,129 @@
+"""Format-flow unit tests over temp documents, with the engine fixer off.
+
+The engine-backed fix paths (markdownlint-cli2 --fix, preview restore) are
+integration tests; here the own-formatter plumbing is exercised with an
+injected formatter, so nothing needs the npm runtime.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from md_check.cli import main
+import md_check.format
+
+ENGINES_OFF = """
+[global.render]
+math_engine = false
+mermaid_engine = false
+
+[global.reference]
+url_check = false
+
+[global.lint]
+enabled = false
+
+[format]
+markdownlint_fix = false
+"""
+
+
+def run(tmp_path, capsys, doc_text: str, extra_args: list[str] | None = None):
+    """Run `md-check format` over one temp document; return (code, out, err)."""
+    doc = tmp_path / "doc.md"
+    doc.write_text(doc_text, encoding="utf-8")
+    config = tmp_path / "test.toml"
+    config.write_text(ENGINES_OFF, encoding="utf-8")
+    code = main(["format", *(extra_args or []), "--config", str(config), str(doc)])
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def with_formatter(monkeypatch):
+    """Inject an own formatter that appends a marker line."""
+    monkeypatch.setattr(
+        md_check.format,
+        "OWN_FORMATTERS",
+        [lambda doc, config: doc.text + "<formatted>\n"],
+    )
+
+
+class TestWriteMode:
+    def test_formatter_result_is_written(self, tmp_path, capsys, monkeypatch):
+        with_formatter(monkeypatch)
+        code, _, err = run(tmp_path, capsys, "# T\n")
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# T\n<formatted>\n"
+        assert "reformatted 1 file" in err
+
+    def test_unchanged_document_is_not_touched(self, tmp_path, capsys, monkeypatch):
+        monkeypatch.setattr(md_check.format, "OWN_FORMATTERS", [lambda doc, config: doc.text])
+        code, _, err = run(tmp_path, capsys, "# T\n")
+        assert code == 0
+        assert err == ""
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# T\n"
+
+    def test_crlf_line_endings_preserved(self, tmp_path, capsys, monkeypatch):
+        with_formatter(monkeypatch)
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"# T\r\n\r\nbody\r\n")
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--config", str(config), str(doc)])
+        assert code == 0
+        assert doc.read_bytes() == b"# T\r\n\r\nbody\r\n<formatted>\r\n"
+
+
+class TestPreviewModes:
+    def test_check_reports_and_keeps_file(self, tmp_path, capsys, monkeypatch):
+        with_formatter(monkeypatch)
+        original = b"# T\n"
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(original)
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--check", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 1
+        assert f"would reformat: {doc}" in out
+        assert doc.read_bytes() == original
+
+    def test_check_clean_document_exits_zero(self, tmp_path, capsys, monkeypatch):
+        monkeypatch.setattr(md_check.format, "OWN_FORMATTERS", [lambda doc, config: doc.text])
+        code, out, _ = run(tmp_path, capsys, "# T\n", extra_args=["--check"])
+        assert code == 0
+        assert out == ""
+
+    def test_diff_shows_unified_diff(self, tmp_path, capsys, monkeypatch):
+        with_formatter(monkeypatch)
+        original = b"# T\n"
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(original)
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--diff", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 1
+        assert "@@ -1 +1,2 @@" in out
+        assert "+<formatted>" in out
+        assert doc.read_bytes() == original
+
+    def test_check_and_diff_are_mutually_exclusive(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        with pytest.raises(SystemExit) as excinfo:
+            main(["format", "--check", "--diff", "--config", str(config), str(doc)])
+        assert excinfo.value.code == 2
+
+
+class TestConfig:
+    def test_unknown_format_key_is_config_error(self, tmp_path, capsys):
+        config = tmp_path / "bad.toml"
+        config.write_text("[format]\nnope = true\n", encoding="utf-8")
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n", encoding="utf-8")
+        code = main(["format", "--config", str(config), str(doc)])
+        assert code == 2
+        assert "unknown keys" in capsys.readouterr().err

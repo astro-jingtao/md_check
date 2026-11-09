@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- `md-check format` — the check command's write-side twin, ruff-style:
+  rewrites documents in place, with `--check` (report what would change,
+  write nothing, exit 1 when any) and `--diff` (unified diffs, no writes).
+  It runs md-check's own formatters plus, under `[format] markdownlint_fix`
+  (default `true` — markdownlint's fixes preserve rendering by design), the
+  markdownlint-cli2 fixers, translated to the same selection the check flow
+  reports: rules the effective `ignore` vetoes are not fixed, files under a
+  narrow `select` are not fixed at all. New `[format]` top-level section
+  (key: `markdownlint_fix`); the reserved-key reason for the engine's `fix`
+  now points at `md-check format`. Line endings of formatted files are
+  preserved; `--check`/`--diff` preview both phases and restore originals
+  even on engine failure.
+
 - `[global.render] latex_delimiters` (`parse` | `ignore` | `forbid`,
   default `forbid`) governs `\(`/`\[` delimiters and their closers, under
   the new `render.latex-delimiters` rule: `parse` shape-checks pairs and

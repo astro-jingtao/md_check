@@ -3,9 +3,10 @@
 Precedence: CLI flags > project config file > defaults. Parsing happens only
 here; providers and runtime receive explicit values.
 
-The schema has three top-level sections: ``[runtime]`` (npm tool cache
-behavior), ``[global]`` (check settings for every document, one sub-table
-per check area), and ``[per-file."<glob>"]`` (the same check settings
+The schema has four top-level sections: ``[runtime]`` (npm tool cache
+behavior), ``[format]`` (format-flow settings), ``[global]`` (check
+settings for every document, one sub-table per check area), and
+``[per-file."<glob>"]`` (the same check settings
 scoped to the files a glob selects — everything ``[global]`` carries except
 ``files``, which selects the documents themselves and cannot be scoped).
 """
@@ -42,6 +43,9 @@ PER_FILE_SECTION_NAMES = frozenset({"render", "reference", "content", "lint"})
 #: Keys of ``[runtime]``.
 RUNTIME_KEYS = frozenset({"auto_download", "npm_registry", "proxy"})
 
+#: Keys of ``[format]``.
+FORMAT_KEYS = frozenset({"markdownlint_fix"})
+
 #: markdownlint-cli2 configuration keys md-check passes through to the
 #: engine: everything markdownlint-cli2 reads for linting semantics. Keys
 #: that only steer the engine's console output, file discovery, or fixing
@@ -61,14 +65,14 @@ MARKDOWNLINT_ALLOWED_KEYS = frozenset(
 #: Reserved markdownlint-cli2 keys and the reason md-check rejects them:
 #: md-check wires the engine's JSON output formatter (the engine's console
 #: output is captured, never shown), owns which files get linted
-#: (``[global.files]``), never rewrites the documents it checks, and keeps
-#: per-file rule patches in one place (``[per-file]``).
+#: (``[global.files]``), keeps fixing under its own ``format`` command, and
+#: keeps per-file rule patches in one place (``[per-file]``).
 _MARKDOWNLINT_RESERVED_REASONS = {
     "outputFormatters": "md-check wires its own JSON output formatter",
     "noBanner": "the engine's console output is captured, not shown",
     "noProgress": "the engine's console output is captured, not shown",
     "showFound": "the engine's console output is captured, not shown",
-    "fix": "md-check never rewrites documents",
+    "fix": "fixing belongs to md-check format ([format] markdownlint_fix)",
     "globs": "file selection belongs to md-check's [global.files] section",
     "ignores": "file selection belongs to md-check's [global.files] section",
     "gitignore": "file selection belongs to md-check's [global.files] section",
@@ -174,6 +178,20 @@ class RuntimeConfig:
     auto_download: bool = True
     npm_registry: str = ""  # e.g. https://registry.npmmirror.com
     proxy: str = ""  # e.g. http://127.0.0.1:10800
+
+
+@dataclass
+class FormatConfig:
+    """Format-flow settings (``[format]``).
+
+    ``markdownlint_fix`` lets ``md-check format`` run markdownlint-cli2's
+    fixers. The engine's fixes preserve rendering by design, so the default
+    is on; the rules whose fixes touch content by design (MD010 replaces
+    tabs inside code blocks, MD014 strips command prompts, MD044 rewrites
+    proper names) are tunable under ``[global.lint.markdownlint.config]``.
+    """
+
+    markdownlint_fix: bool = True
 
 
 @dataclass
@@ -339,6 +357,7 @@ class Config:
 
     source: Path | None = None
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
+    format: FormatConfig = field(default_factory=FormatConfig)
     files: FilesConfig = field(default_factory=FilesConfig)
     render: RenderConfig = field(default_factory=RenderConfig)
     reference: ReferenceConfig = field(default_factory=ReferenceConfig)
@@ -537,13 +556,14 @@ def _build(path: Path, raw: dict) -> Config:
     if not isinstance(raw, dict):
         msg = f"{path}: config root must be a table"
         raise ConfigError(msg)
-    unknown = set(raw) - {"runtime", "global", "per-file"}
+    unknown = set(raw) - {"runtime", "global", "per-file", "format"}
     if unknown:
-        msg = f"{path}: unknown config sections {sorted(unknown)} (allowed: global, per-file, runtime)"
+        msg = f"{path}: unknown config sections {sorted(unknown)} (allowed: format, global, per-file, runtime)"
         raise ConfigError(msg)
     config = Config()
     config.source = path
     _build_runtime(path, raw, config)
+    _build_format(path, raw, config)
     global_table = _table(path, raw, "global")
     unknown = set(global_table) - GLOBAL_SECTION_NAMES
     if unknown:
@@ -579,6 +599,17 @@ def _build_runtime(path: Path, raw: dict, config: Config) -> None:
         config.runtime.npm_registry = _expect_str(path, runtime, "npm_registry", "runtime")
     if "proxy" in runtime:
         config.runtime.proxy = _expect_str(path, runtime, "proxy", "runtime")
+
+
+def _build_format(path: Path, raw: dict, config: Config) -> None:
+    """Validate and apply the [format] section."""
+    fmt = _table(path, raw, "format")
+    unknown = set(fmt) - FORMAT_KEYS
+    if unknown:
+        msg = f"{path}: [format]: unknown keys {sorted(unknown)}"
+        raise ConfigError(msg)
+    if "markdownlint_fix" in fmt:
+        config.format.markdownlint_fix = _expect_bool(path, fmt, "markdownlint_fix", "format")
 
 
 def _build_files(path: Path, global_table: dict, config: Config) -> None:

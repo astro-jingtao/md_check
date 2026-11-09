@@ -2,7 +2,8 @@
 # carrying its default value where one exists. md-check also runs with no
 # configuration file at all; copy the parts you need.
 #
-# Schema: `[runtime]` configures the npm tool cache, `[global.<area>]` holds
+# Schema: `[runtime]` configures the npm tool cache, `[format]` configures
+# `md-check format`, `[global.<area>]` holds
 # the settings every document runs under, and `[per-file."<glob>".<area>]`
 # re-scopes any area except `files` to the documents a glob selects.
 # Full reference: docs/config.md; per-rule switches: docs/checks.md.
@@ -11,6 +12,9 @@
 auto_download = true         # install missing npm packages on first use
 npm_registry = ""            # e.g. "https://registry.npmmirror.com"
 proxy = ""                   # e.g. "http://127.0.0.1:10800"
+
+[format]
+markdownlint_fix = true      # md-check format also runs markdownlint's fixers
 
 [global.files]
 # fnmatch patterns; `*` crosses directory boundaries; a pattern also drops

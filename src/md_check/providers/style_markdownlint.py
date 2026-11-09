@@ -10,6 +10,11 @@ whose effective per-file settings disable the lint engine (or whose
 selection admits no lint rule) are not handed to the engine at all. Lint
 findings map to severity ``warn`` by default — lint is not a delivery
 defect until the project says so via ``[global.lint.severity]``.
+
+The same invocation machinery drives the fixer for ``md-check format``
+(:func:`fix_documents`): the engine's ``--fix`` rewrites the files passed
+to it, under the identical configuration the check flow uses plus the
+rules md-check's own handling vetoes, disabled for the fix.
 """
 
 from __future__ import annotations
@@ -35,6 +40,9 @@ BATCH_SIZE = 50
 #: CLI timeout per batch (seconds).
 TIMEOUT_S = 60
 
+#: An md-check rule pattern that names one markdownlint rule exactly.
+_MD_RULE_ID_RE = re.compile(r"MD\d+")
+
 
 def check_documents(docs: list[Document], context: CheckContext) -> list[Finding]:
     """Lint all documents with markdownlint-cli2 and map findings.
@@ -55,6 +63,61 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
         batch = docs[start : start + BATCH_SIZE]
         findings.extend(_run_batch(cli, batch, by_path, context))
     return findings
+
+
+def fix_documents(docs: list[Document], context: CheckContext) -> None:
+    """Fix lint findings in place with markdownlint-cli2 ``--fix``.
+
+    The engine fixes only what it is configured to report; md-check's own
+    rule handling joins in translated form, so the fixer never rewrites
+    against the project's stated selection: every exact markdownlint id the
+    effective ``ignore`` lists veto is disabled for the fix, and a file
+    whose effective ``select`` is narrower than the whole lint layer is not
+    fixed at all (an id-level translation of a narrow select would need the
+    engine's full rule universe to invert). Files whose fixes remain after
+    the run — every rule's fix is partial by design — are the check flow's
+    findings, not a format failure.
+
+    Raises
+    ------
+    ToolFailureError
+        markdownlint-cli2 itself failed (exit 2, crash, timeout).
+    """
+    docs = _fixable(docs, context.config)
+    if not docs:
+        return
+    package_dir = context.runtimes["markdownlint"]
+    cli = package_dir / "node_modules" / "markdownlint-cli2" / "markdownlint-cli2-bin.mjs"
+    for start in range(0, len(docs), BATCH_SIZE):
+        _run_batch(cli, docs[start : start + BATCH_SIZE], {}, context, fix=True)
+
+
+def _fixable(docs: list[Document], config: Config) -> list[Document]:
+    """Documents the fixer may rewrite: lintable, under a full-admission select."""
+
+    def fixable(doc: Document) -> bool:
+        rules = effective_lint(config, str(doc.path))
+        return (
+            rules.enabled
+            and selection_admits_layer(rules.select, rules.ignore, "lint")
+            and _select_admits_all(rules.select)
+        )
+
+    return [doc for doc in docs if fixable(doc)]
+
+
+def _select_admits_all(select: list[str]) -> bool:
+    """True when a select list admits every lint rule.
+
+    ``["all"]`` and lint-only spellings (``lint``, ``lint.``) admit the
+    whole layer; anything else narrows to specific rules.
+    """
+    return "all" in select or all(pattern in ("lint", "lint.") for pattern in select)
+
+
+def _disabled_ids(ignore: list[str]) -> dict[str, bool]:
+    """Exact markdownlint ids in an ignore list, shaped as engine disables."""
+    return {pattern: False for pattern in ignore if _MD_RULE_ID_RE.fullmatch(pattern)}
 
 
 def _lintable(docs: list[Document], config: Config) -> list[Document]:
@@ -78,6 +141,7 @@ def _run_batch(
     batch: list[Document],
     by_path: dict[Path, Document],
     context: CheckContext,
+    fix: bool = False,
 ) -> list[Finding]:
     """Run one markdownlint-cli2 invocation over a batch of documents.
 
@@ -90,12 +154,15 @@ def _run_batch(
     name the matching batch files exactly, spelled relative to the engine's
     working directory. The process runs with the config file's directory as
     working directory, so those spellings stay project-relative, exactly as
-    in a project-run markdownlint-cli2.
+    in a project-run markdownlint-cli2. With ``fix``, the same invocation
+    carries ``--fix`` and additionally disables, per file, the exact
+    markdownlint ids the effective ignore lists veto — findings are not
+    collected (remaining violations are the check flow's to report).
     """
     run_cwd = (
         context.config.source.parent if context.config.source is not None else Path.cwd()
     ).resolve()
-    overrides = _per_file_overrides(batch, context, run_cwd)
+    overrides = _per_file_overrides(batch, context, run_cwd, fix)
     with scratch_dir() as scratch:
         results_path = scratch / "markdownlint-results.json"
         base_config = {
@@ -112,6 +179,8 @@ def _run_batch(
             "--config",
             str(config_path),
         ]
+        if fix:
+            args.append("--fix")
         try:
             proc = nodejs_wheel.node(
                 args,
@@ -130,6 +199,8 @@ def _run_batch(
             stderr = (proc.stderr or "").strip().splitlines()
             tail = stderr[-5:] if stderr else ["(no stderr)"]
             raise ToolFailureError("markdownlint-cli2 failed: " + " | ".join(tail))
+        if fix:
+            return []
         if not results_path.exists():
             raise ToolFailureError(
                 f"markdownlint-cli2 produced no JSON results (exit {proc.returncode})"
@@ -138,7 +209,9 @@ def _run_batch(
     return _map_findings(raw, by_path, run_cwd)
 
 
-def _per_file_overrides(batch: list[Document], context: CheckContext, run_cwd: Path) -> list[dict]:
+def _per_file_overrides(
+    batch: list[Document], context: CheckContext, run_cwd: Path, fix: bool = False
+) -> list[dict]:
     """Translate per-file ``markdownlint`` settings into engine overrides.
 
     md-check owns the file list, so no glob ever reaches the engine. Every
@@ -149,14 +222,18 @@ def _per_file_overrides(batch: list[Document], context: CheckContext, run_cwd: P
     semantics; there is no replace mode). Files sharing one effective table
     share one engine entry, spelled relative to the engine's working
     directory: the engine applies only the first entry whose filter matches
-    a file, so every file must appear in exactly one entry.
+    a file, so every file must appear in exactly one entry. With ``fix``,
+    each file's exact-id ignore vetoes join the table as disables, so the
+    fixer runs under the selection the check flow applies.
     """
     grouped: dict[str, tuple[dict, list[str]]] = {}
     for doc in batch:
-        settings = effective_lint(context.config, str(doc.path)).markdownlint
-        if not settings:
+        rules = effective_lint(context.config, str(doc.path))
+        merged = dict(rules.markdownlint)
+        if fix:
+            merged.update(_disabled_ids(rules.ignore))
+        if not merged:
             continue
-        merged = dict(settings)
         key = json.dumps(merged, sort_keys=True)
         if key not in grouped:
             grouped[key] = (merged, [])
