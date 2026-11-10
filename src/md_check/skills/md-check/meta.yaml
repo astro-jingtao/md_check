@@ -3,7 +3,7 @@
 requires:
   - kind: cli
     name: md-check
-    check: md-check --version
+    check: mdc --version
     note: the CLI ships with the Python package this skill arrived in; a miss means the package's scripts directory is not on PATH (try the same environment's bin/Scripts directory, or `python -m md_check.cli`)
 notes:
   - The npm engine packages (markdownlint-cli2, KaTeX, Mermaid) install on first use into a user cache; offline environments run with --no-runtime-download and get exit 2 with a fix hint when a package is missing.

@@ -1,6 +1,6 @@
 """The format flow: md-check's write side, the check command's twin.
 
-``md-check format`` rewrites the discovered documents in two phases: the
+``mdc format`` rewrites the discovered documents in two phases: the
 own formatters first — deterministic rewrites md-check itself owns,
 registered in :data:`OWN_FORMATTERS` — then markdownlint-cli2's fixers
 (``[format] markdownlint_fix``, default on: the engine's fixes preserve

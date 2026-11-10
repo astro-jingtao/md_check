@@ -77,7 +77,7 @@ _MARKDOWNLINT_RESERVED_REASONS = {
     "noBanner": "the engine's console output is captured, not shown",
     "noProgress": "the engine's console output is captured, not shown",
     "showFound": "the engine's console output is captured, not shown",
-    "fix": "fixing belongs to md-check format ([format] markdownlint_fix)",
+    "fix": "fixing belongs to mdc format ([format] markdownlint_fix)",
     "globs": "file selection belongs to md-check's [global.files] section",
     "ignores": "file selection belongs to md-check's [global.files] section",
     "gitignore": "file selection belongs to md-check's [global.files] section",

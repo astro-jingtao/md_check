@@ -37,5 +37,5 @@ jobs:
         env:
           MD_CHECK_ITEST: "1"
           MD_CHECK_ITEST_CACHE: ${{ github.workspace }}/.md-check-cache
-      - name: Self-check (md-check on its own docs)
-        run: md-check --no-color
+      - name: Self-check (mdc on its own docs)
+        run: mdc check --no-color

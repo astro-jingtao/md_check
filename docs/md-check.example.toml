@@ -3,7 +3,7 @@
 # configuration file at all; copy the parts you need.
 #
 # Schema: `[runtime]` configures the npm tool cache, `[format]` configures
-# `md-check format`, `[global.<area>]` holds
+# `mdc format`, `[global.<area>]` holds
 # the settings every document runs under, and `[per-file."<glob>".<area>]`
 # re-scopes any area except `files` to the documents a glob selects.
 # Full reference: docs/config.md; per-rule switches: docs/checks.md.
@@ -14,7 +14,7 @@ npm_registry = ""            # e.g. "https://registry.npmmirror.com"
 proxy = ""                   # e.g. "http://127.0.0.1:10800"
 
 [format]
-markdownlint_fix = true      # md-check format also runs markdownlint's fixers
+markdownlint_fix = true      # mdc format also runs markdownlint's fixers
 # Fix is a subset of check: a rule the check selection filters out is never
 # fixed. would_format re-enables the fix-off-by-default content rewriters
 # (MD010 tabs-to-spaces, MD014 $-prompt stripping, MD044 proper names);

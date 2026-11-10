@@ -1,12 +1,12 @@
 # CLI reference
 
-Every flag and exit code of the three commands. The first argument decides which one runs: `format` and `runtime` are subcommands, anything else is the check flow — pass `./format` or an absolute path to check a file or directory that is itself named like a subcommand.
+Every flag and exit code of the three commands. The first argument decides which one runs: `check`, `format`, and `runtime` are subcommands, anything else is the check flow too (bare `mdc docs/` = `mdc check docs/`) — pass `./check` or an absolute path to check a file or directory that is itself named like a subcommand.
 
-## `md-check` — check
+## `mdc check` — check
 
 ```console
-md-check [paths ...] [--layers LIST] [--no-<layer>] [--json]
-         [--config FILE] [--no-color] [--no-runtime-download]
+mdc check [paths ...] [--layers LIST] [--no-<layer>] [--json]
+          [--config FILE] [--no-color] [--no-runtime-download]
 ```
 
 Checks Markdown documents and reports findings (see [checks.md](checks.md)). Directories are searched recursively for `.md` and `.markdown` files, skipping hidden and build directories; plain files are accepted whatever their suffix. `[global.files] exclude` patterns apply to discovered files (explicitly passed files are exempt).
@@ -24,10 +24,10 @@ Checks Markdown documents and reports findings (see [checks.md](checks.md)). Dir
 
 Exit codes: `0` no errors (warnings allowed), `1` error findings, `2` usage, configuration, or environment failure — including an enabled engine whose packages cannot be made available.
 
-## `md-check format` — format
+## `mdc format` — format
 
 ```console
-md-check format [paths ...] [--check | --diff]
+mdc format [paths ...] [--check | --diff]
                 [--config FILE] [--no-runtime-download]
 ```
 
@@ -45,10 +45,10 @@ Rewrites documents in place: md-check's own formatters first (frontmatter repair
 
 Exit codes: `0` success (write mode rewrote what it rewrote; preview modes found nothing to change), `1` preview modes found files that would change, `2` usage, configuration, or environment failure.
 
-## `md-check runtime` — npm tool cache
+## `mdc runtime` — npm tool cache
 
 ```console
-md-check runtime {status,ensure,clean,update} [--config FILE]
+mdc runtime {status,ensure,clean,update} [--config FILE]
 ```
 
 | Action | Meaning |
@@ -64,6 +64,6 @@ Exit codes: `0` success, `2` usage or environment failure (a download that canno
 
 | Variable | Meaning |
 | --- | --- |
-| `MD_CHECK_CACHE` | move the npm package cache (default: the platform user cache — `%LOCALAPPDATA%\md-check` on Windows, `~/.cache/md-check` elsewhere); `md-check runtime status` shows the active location |
+| `MD_CHECK_CACHE` | move the npm package cache (default: the platform user cache — `%LOCALAPPDATA%\md-check` on Windows, `~/.cache/md-check` elsewhere); `mdc runtime status` shows the active location |
 
 Configuration precedence everywhere: CLI flags over the config file over built-in defaults; `--config FILE` replaces the upward search, it does not add to it. The schema is [config.md](config.md).

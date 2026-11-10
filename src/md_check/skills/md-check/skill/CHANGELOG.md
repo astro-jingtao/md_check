@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-11
+
+- Changed — the CLI is invoked as `mdc` (package name stays md-check): the check flow is the `mdc check` subcommand (bare `mdc docs/` still checks), commands in this skill updated (`mdc check`, `mdc runtime ensure`, `mdc --help`).
+
 ## 2026-10-31
 
 - Changed — configuration map: sections regrouped under `[global.<area>]` and `[per-file."<glob>".<area>]`; engine switches are booleans (`math_engine`, `mermaid_engine`, `url_check`, lint `enabled`); the lint layer is named lint (rule ids `lint.MD###`, `--no-lint`) and the policy layer is named content (`content.*` rule ids). Per-file sections carry any global area except `files`.

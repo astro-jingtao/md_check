@@ -10,7 +10,7 @@ Frontmatter runs under the project's declared dialect
 (``[global.content.frontmatter] format``, default YAML): a block written
 in another dialect — a TOML body under ``---``, a ``+++`` block in a YAML
 project — is detected (:func:`assess_frontmatter`) and flagged under
-``content.frontmatter-dialect``; ``md-check format`` rewrites it in the
+``content.frontmatter-dialect``; ``mdc format`` rewrites it in the
 declared dialect (:func:`emit_frontmatter`).
 """
 
@@ -68,7 +68,7 @@ def assess_frontmatter(doc: Document, frontmatter: FrontmatterConfig) -> Frontma
 
     A block that parses under the declared dialect but sits between the
     wrong delimiters, or that parses only under another dialect, is a
-    dialect finding carrying the parsed mapping — ``md-check format``
+    dialect finding carrying the parsed mapping — ``mdc format``
     re-emits it in the declared dialect. A body no dialect parses is an
     invalid finding with the declared dialect's own error wording.
     """
@@ -404,7 +404,7 @@ def cjk_spacing_edits(doc: Document) -> list[CjkSpacingEdit]:
     one. Inline code spans and inline math spans are protected — nothing
     inside them changes — but they are spaced as a unit: CJK directly
     against a span's edge gains a space, two or more spaces against it
-    collapse to one. Both the check rule and ``md-check format`` run off
+    collapse to one. Both the check rule and ``mdc format`` run off
     this one list, so a finding is exactly a fix.
     """
     if not _CJK_CHAR.search(doc.text):

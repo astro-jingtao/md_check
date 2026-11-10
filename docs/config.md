@@ -2,7 +2,7 @@
 
 Everything `.md-check.toml` can carry. md-check looks for the file in the working directory and each ancestor (an explicit `--config FILE` overrides the search); CLI flags win over the file, built-in defaults fill the rest. A file that is not valid TOML, carries an unknown section or key, or holds a value outside its allowed set stops the run with exit code 2 and the reason — no silently ignored settings.
 
-The schema has four top-level sections. `[runtime]` configures the npm tool cache; `[format]` configures `md-check format`; `[global]` holds the check settings every document runs under, one sub-table per check area (`files`, `render`, `reference`, `content`, `lint`); `[per-file."<glob>"]` re-scopes those settings to the files a glob selects.
+The schema has four top-level sections. `[runtime]` configures the npm tool cache; `[format]` configures `mdc format`; `[global]` holds the check settings every document runs under, one sub-table per check area (`files`, `render`, `reference`, `content`, `lint`); `[per-file."<glob>"]` re-scopes those settings to the files a glob selects.
 
 A complete, commented example lives in [md-check.example.toml](md-check.example.toml).
 
@@ -13,7 +13,7 @@ npm_registry = ""            # e.g. https://registry.npmmirror.com
 proxy = ""                   # e.g. http://127.0.0.1:10800
 
 [format]
-markdownlint_fix = true      # let md-check format run markdownlint's fixers
+markdownlint_fix = true      # let mdc format run markdownlint's fixers
 
 [global.files]
 exclude = ["inbox"]
@@ -65,7 +65,7 @@ required_titles = [{ title = "Usage", level = 2 }]
 
 ## `[runtime]` — npm tool cache
 
-`auto_download` (default `true`) installs missing npm packages (markdownlint-cli2, KaTeX, Mermaid) into the user cache on first use; `false` (or `--no-runtime-download`) makes a missing package stop the run. `npm_registry` and `proxy` pass through to npm for mirror and proxy setups. The `MD_CHECK_CACHE` environment variable moves the cache directory (`md-check runtime status` shows it); `md-check runtime ensure` pre-populates it.
+`auto_download` (default `true`) installs missing npm packages (markdownlint-cli2, KaTeX, Mermaid) into the user cache on first use; `false` (or `--no-runtime-download`) makes a missing package stop the run. `npm_registry` and `proxy` pass through to npm for mirror and proxy setups. The `MD_CHECK_CACHE` environment variable moves the cache directory (`mdc runtime status` shows it); `mdc runtime ensure` pre-populates it.
 
 ## `[format]` — format flow
 
@@ -108,8 +108,8 @@ The engine fixer runs under the same selection the check flow reports: rules the
 
 - `forbidden_words` — list of strings flagged in prose; case-sensitive, substring-based. Code blocks, code spans, math (display and inline), and frontmatter are excluded.
 - `alt_min_length` — integer >= 0; `0` (the default) disables the alt-length check.
-- `cjk_latin_spacing` — boolean, default `true`: flag CJK text meeting Latin letters or digits without exactly one space between them (rule `content.cjk-latin-spacing`); `md-check format` applies the fixes. Documents without CJK text are never touched.
-- `frontmatter.format` — the dialect a project's frontmatter blocks are written in: `yaml` (the default; `---` … `---`), `toml` (`+++` … `+++`), or `json` (`---` … `---` with a JSON body). A block written in another dialect is detected and flagged under `content.frontmatter-dialect`, and `md-check format` rewrites it in the declared dialect; a block already valid in it is never rewritten.
+- `cjk_latin_spacing` — boolean, default `true`: flag CJK text meeting Latin letters or digits without exactly one space between them (rule `content.cjk-latin-spacing`); `mdc format` applies the fixes. Documents without CJK text are never touched.
+- `frontmatter.format` — the dialect a project's frontmatter blocks are written in: `yaml` (the default; `---` … `---`), `toml` (`+++` … `+++`), or `json` (`---` … `---` with a JSON body). A block written in another dialect is detected and flagged under `content.frontmatter-dialect`, and `mdc format` rewrites it in the declared dialect; a block already valid in it is never rewritten.
 - `frontmatter.required` — list of keys a frontmatter block must carry; checked only when the document has frontmatter.
 - `required_titles` — array of tables (`[[global.content.required_titles]]`): `title` (required, the heading text), `level` (optional, exact heading level 1-6), `parent` (optional, the text of a heading this one must nest under — transitively). A requirement is met when any one heading with the text satisfies every constraint; the empty list runs no check.
 

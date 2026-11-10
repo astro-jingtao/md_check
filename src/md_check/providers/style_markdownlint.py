@@ -11,7 +11,7 @@ selection admits no lint rule) are not handed to the engine at all. Lint
 findings map to severity ``warn`` by default — lint is not a delivery
 defect until the project says so via ``[global.lint.severity]``.
 
-The same invocation machinery drives the fixer for ``md-check format``
+The same invocation machinery drives the fixer for ``mdc format``
 (:func:`fix_documents`): the engine's ``--fix`` rewrites the files passed
 to it, under the identical configuration the check flow uses plus the
 rules md-check's own handling vetoes, disabled for the fix. The files it

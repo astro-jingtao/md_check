@@ -39,7 +39,7 @@ enabled = false
 
 
 def run(tmp_path, capsys, doc_text: str, extra_args: list[str] | None = None) -> tuple[int, str]:
-    """Run md-check over one temp document; return (exit_code, stdout)."""
+    """Run mdc over one temp document; return (exit_code, stdout)."""
     doc = tmp_path / "doc.md"
     doc.write_text(doc_text, encoding="utf-8")
     config = tmp_path / "test.toml"
@@ -213,7 +213,7 @@ url_check = false
         captured = capsys.readouterr()
         assert code == 2
         assert "markdownlint" in captured.err
-        assert "md-check runtime ensure" in captured.err
+        assert "mdc runtime ensure" in captured.err
         # Nothing ran in place of markdownlint: no findings were reported.
         assert captured.out == ""
 

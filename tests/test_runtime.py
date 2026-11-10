@@ -62,7 +62,7 @@ class TestEnsureNoDegradation:
             ensure("katex", tmp_path, config, notify=lambda _m: None)
         message = str(excinfo.value)
         assert "katex" in message
-        assert "md-check runtime ensure" in message
+        assert "mdc runtime ensure" in message
 
     def test_ready_cache_returns_dir_without_network(self, tmp_path):
         populate_fake_cache(tmp_path, "katex")

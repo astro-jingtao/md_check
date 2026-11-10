@@ -151,10 +151,10 @@ def ensure(
             tool_id,
             f"{tool_id} packages are not installed in {cache_root} and "
             "automatic download is disabled",
-            "fix: run 'md-check runtime ensure', or enable [runtime] auto_download = true",
+            "fix: run 'mdc runtime ensure', or enable [runtime] auto_download = true",
         )
     notify(
-        f"md-check: installing {', '.join(spec.packages)} into "
+        f"mdc: installing {', '.join(spec.packages)} into "
         f"{package_dir(cache_root, tool_id)}"
         + (f" (registry: {runtime_cfg.npm_registry})" if runtime_cfg.npm_registry else "")
     )
@@ -287,7 +287,7 @@ def _force_reinstall(
             "fix: run with [runtime] auto_download = true",
         )
     spec = TOOLS[tool_id]
-    notify(f"md-check: reinstalling {', '.join(spec.packages)}")
+    notify(f"mdc: reinstalling {', '.join(spec.packages)}")
     _install(spec, cache_root, runtime_cfg)
     metadata = load_metadata(cache_root)
     metadata[tool_id] = {

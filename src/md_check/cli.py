@@ -44,18 +44,19 @@ from md_check.runtime import (
 LAYERS = LAYER_NAMES
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """Assemble the md-check check-flow argument parser (no subparsers).
+def build_parser(prog: str = "mdc") -> argparse.ArgumentParser:
+    """Assemble the mdc check-flow argument parser (no subparsers).
 
-    The runtime subcommand is dispatched before argparse: a ``nargs="*"``
+    The subcommands are dispatched before argparse: a ``nargs="*"``
     positional plus an argparse subparser makes the first path look like a
-    subcommand choice, so `md-check runtime status` never shares this parser.
+    subcommand choice, so `mdc check docs/` and bare `mdc docs/` share this
+    parser (``prog`` distinguishes them in usage and error lines).
     """
     parser = argparse.ArgumentParser(
-        prog="md-check",
+        prog=prog,
         description="Markdown QA: render, reference, lint, content.",
     )
-    parser.add_argument("--version", action="version", version=f"md-check {__version__}")
+    parser.add_argument("--version", action="version", version=f"mdc {__version__}")
     parser.add_argument(
         "paths",
         nargs="*",
@@ -85,19 +86,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _build_runtime_parser() -> argparse.ArgumentParser:
-    """Assemble the `md-check runtime` parser."""
-    parser = argparse.ArgumentParser(
-        prog="md-check runtime", description="Manage the npm tool cache."
-    )
+    """Assemble the `mdc runtime` parser."""
+    parser = argparse.ArgumentParser(prog="mdc runtime", description="Manage the npm tool cache.")
     parser.add_argument("action", choices=["status", "ensure", "clean", "update"])
     parser.add_argument("--config", type=Path, help="path to .md-check.toml")
     return parser
 
 
 def _build_format_parser() -> argparse.ArgumentParser:
-    """Assemble the `md-check format` parser."""
+    """Assemble the `mdc format` parser."""
     parser = argparse.ArgumentParser(
-        prog="md-check format",
+        prog="mdc format",
         description="Format Markdown files in place.",
     )
     parser.add_argument(
@@ -127,7 +126,16 @@ def _build_format_parser() -> argparse.ArgumentParser:
 
 
 def _dispatch_subcommand(args_list: list[str], notify: Callable[[str], None]) -> int | None:
-    """Run the subcommand named by the first argument, if any."""
+    """Run the subcommand named by the first argument, if any.
+
+    ``check``, ``format``, and ``runtime`` are the subcommands; anything
+    else (a path, a flag) falls through to the implicit check flow, so
+    ``mdc docs/`` still checks and a file literally named ``check`` is
+    reachable as ``./check`` or by its absolute path.
+    """
+    if args_list and args_list[0] == "check":
+        args = build_parser("mdc check").parse_args(args_list[1:])
+        return _check_command(args, notify)
     if args_list and args_list[0] == "runtime":
         args = _build_runtime_parser().parse_args(args_list[1:])
         return _runtime_command(args, notify)
@@ -138,7 +146,7 @@ def _dispatch_subcommand(args_list: list[str], notify: Callable[[str], None]) ->
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run md-check; returns the process exit code."""
+    """Run mdc; returns the process exit code."""
     args_list = list(sys.argv[1:] if argv is None else argv)
     notify = _notify
     try:
@@ -148,16 +156,16 @@ def main(argv: list[str] | None = None) -> int:
         args = build_parser().parse_args(args_list)
         return _check_command(args, notify)
     except ConfigError as err:
-        print(f"md-check: config error: {err}", file=sys.stderr)
+        print(f"mdc: config error: {err}", file=sys.stderr)
         return 2
     except FileNotFoundError as err:
-        print(f"md-check: {err}", file=sys.stderr)
+        print(f"mdc: {err}", file=sys.stderr)
         return 2
     except RuntimeUnavailableError as err:
-        print(f"md-check: environment error: {err}", file=sys.stderr)
+        print(f"mdc: environment error: {err}", file=sys.stderr)
         return 2
     except ToolFailureError as err:
-        print(f"md-check: tool failure: {err}", file=sys.stderr)
+        print(f"mdc: tool failure: {err}", file=sys.stderr)
         return 2
 
 

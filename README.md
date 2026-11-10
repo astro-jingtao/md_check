@@ -24,12 +24,12 @@ isolated from any Python environment you have active:
 
 ```console
 uv tool install git+https://github.com/astro-jingtao/md_check
-uvx --from git+https://github.com/astro-jingtao/md_check md-check --version
+uvx --from git+https://github.com/astro-jingtao/md_check mdc --version
 ```
 
-The first command installs the tool permanently (`md-check` on PATH); the
+The first command installs the tool permanently (`mdc` on PATH); the
 second runs it once without installing anything. Once md-check is published
-to PyPI, both shorten to `uv tool install md-check` / `uvx md-check`.
+to PyPI, both shorten to `uv tool install md-check` / `uvx --from md-check mdc`.
 
 Node.js arrives with the Python package (via the
 [nodejs-wheel](https://pypi.org/project/nodejs-wheel-binaries/) wheel), so
@@ -43,16 +43,16 @@ a visible error and a fix hint, never a silent skip.
 ## Usage
 
 ```console
-md-check README.md docs/               # all layers
-md-check --layers render,reference docs/
-md-check --no-lint --json README.md    # Agent-friendly JSON
-md-check format docs/                  # rewrite in place
-md-check format --check docs/          # what would change? write nothing
-md-check format --diff docs/           # unified diffs, no writes
-md-check runtime status                # inspect the tool cache
-md-check runtime ensure                # pre-install (CI warm-up)
-md-check runtime clean                 # drop cached packages
-md-check runtime update                # reinstall pinned versions
+mdc check README.md docs/              # all layers
+mdc check --layers render,reference docs/
+mdc check --no-lint --json README.md   # agent-friendly JSON
+mdc format docs/                       # rewrite in place
+mdc format --check docs/               # what would change? write nothing
+mdc format --diff docs/                # unified diffs, no writes
+mdc runtime status                     # inspect the tool cache
+mdc runtime ensure                     # pre-install (CI warm-up)
+mdc runtime clean                      # drop cached packages
+mdc runtime update                     # reinstall pinned versions
 ```
 
 Exit codes: `0` no errors (warnings allowed), `1` error findings — or, for
@@ -63,14 +63,14 @@ whose packages cannot be made available).
 Every flag and exit code of all three commands:
 **[docs/cli.md](docs/cli.md)**.
 
-`md-check format` runs md-check's own safe formatters and, when
+`mdc format` runs md-check's own safe formatters and, when
 `[format] markdownlint_fix` is on (the default — the engine's fixes
 preserve rendering by design), markdownlint-cli2's fixers under the same
 rule selection the check flow reports.
 
 ### Claude Code skill
 
-The package ships a Claude Agent Skill that runs md-check as a project's
+The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's
 Markdown gate. `python -m md_check.skills` prints the skill directory and
 the deployment guide (`SKILL-DEPLOY.md` inside the package); link the
 directory into `~/.claude/skills/` or a project's `.claude/skills/` per
@@ -96,7 +96,7 @@ that guide. Code reaches the directory through `md_check.skills.skill_dir()`.
 | Content | `content.frontmatter-invalid` / `content.frontmatter-dialect` / `content.frontmatter-missing-key` | built-in | a leading frontmatter block that is unclosed, unparsable in the declared dialect (`yaml`/`toml`/`json`), written in another dialect, or missing a required key |
 | Content | `content.required-title` | built-in | a configured title no heading satisfies — absent, at the wrong level, or not nested under the required parent (MD043 covers only full-sequence templates) |
 | Content | `content.forbidden-word` | built-in | configured words in prose — code blocks, code spans, math (display and inline), and frontmatter are excluded |
-| Content | `content.cjk-latin-spacing` | built-in | CJK text (Han, kana, Hangul) meeting Latin letters or digits without exactly one space between them; `md-check format` inserts or collapses the space |
+| Content | `content.cjk-latin-spacing` | built-in | CJK text (Han, kana, Hangul) meeting Latin letters or digits without exactly one space between them; `mdc format` inserts or collapses the space |
 | Content | `content.image-alt-short` | built-in | image alt text shorter than `alt_min_length` (markdownlint's MD045 covers only an absent alt) |
 
 Every rule carries an example, its default severity, and its
@@ -143,7 +143,7 @@ shows every allowed entry. Per-rule examples and every disabling switch:
 The cache location defaults to the platform user cache
 (`%LOCALAPPDATA%\md-check` on Windows, `~/.cache/md-check` elsewhere) and
 can be moved with the `MD_CHECK_CACHE` environment variable — CI can
-pre-populate it with `md-check runtime ensure`.
+pre-populate it with `mdc runtime ensure`.
 
 ## Architecture
 

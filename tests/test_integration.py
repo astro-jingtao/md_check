@@ -256,7 +256,7 @@ class TestFullPipeline:
 
 @pytest.fixture
 def run_format(monkeypatch, runtime_cache, tmp_path, capsys):
-    """Run `md-check format` with the integration cache over a temp document."""
+    """Run `mdc format` with the integration cache over a temp document."""
 
     def _run(doc_text: str, extra_args: list[str] | None = None) -> tuple[int, str, str]:
         doc = tmp_path / "doc.md"

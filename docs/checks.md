@@ -210,7 +210,7 @@ Reported as: `doc.md:2: warn: content.frontmatter-invalid: frontmatter is not va
 
 ### `content.frontmatter-dialect` — built-in
 
-Flags a frontmatter block written in a dialect other than the declared one: a body that parses under the declared dialect but sits between the wrong delimiters, or a body only another dialect accepts — a TOML body under `---` fences, a `+++` block in a YAML project, YAML in a JSON project. The detected dialect is named in the message; `md-check format` rewrites the block in the declared dialect (a block already valid in it is never rewritten — comments, key order, and quoting survive). Required-key checks run on the parsed mapping either way.
+Flags a frontmatter block written in a dialect other than the declared one: a body that parses under the declared dialect but sits between the wrong delimiters, or a body only another dialect accepts — a TOML body under `---` fences, a `+++` block in a YAML project, YAML in a JSON project. The detected dialect is named in the message; `mdc format` rewrites the block in the declared dialect (a block already valid in it is never rewritten — comments, key order, and quoting survive). Required-key checks run on the parsed mapping either way.
 
 ```toml
 [global.content.frontmatter]
@@ -266,7 +266,7 @@ Reported as: `doc.md:1:1: warn: content.forbidden-word: forbidden word 'TODO'`.
 
 ### `content.cjk-latin-spacing` — built-in
 
-Flags Chinese, Japanese, or Korean text meeting Latin letters or digits without exactly one space between them — none, or two or more. The CJK side is the Han, Hiragana, Katakana, and Hangul scripts (half-width katakana included; full-width Latin and digits are not Latin here); the Latin side is `[0-9A-Za-z]`. Inline code spans and inline math are protected — their interior never changes — but they are spaced as a unit at their edges. `md-check format` applies exactly the fixes this rule reports (documents with no CJK text are never touched). Off with `[global.content] cjk_latin_spacing = false`.
+Flags Chinese, Japanese, or Korean text meeting Latin letters or digits without exactly one space between them — none, or two or more. The CJK side is the Han, Hiragana, Katakana, and Hangul scripts (half-width katakana included; full-width Latin and digits are not Latin here); the Latin side is `[0-9A-Za-z]`. Inline code spans and inline math are protected — their interior never changes — but they are spaced as a unit at their edges. `mdc format` applies exactly the fixes this rule reports (documents with no CJK text are never touched). Off with `[global.content] cjk_latin_spacing = false`.
 
 ````markdown
 中文english混合 — no space at both boundaries

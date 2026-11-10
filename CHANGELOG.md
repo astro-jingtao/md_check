@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The command is now `mdc` (package and project name stay md-check): the
+  check flow becomes the `mdc check` subcommand — bare `mdc docs/` still
+  checks — alongside `mdc format` and `mdc runtime`, so no command reads
+  "md-check check". `--version`, usage lines, error prefixes, docs, the
+  shipped skill, and CI now say `mdc`; the console script `md-check` is
+  gone (a one-line pyproject change restores it as an alias if wanted).
+  Unchanged: the package name, `.md-check.toml`, `MD_CHECK_CACHE`, cache
+  locations.
+
 - Format fixes are now a shaped subset of what check reports, configured
   under `[format]`: `not_format` (rule patterns) vetoes fixing a rule while
   the check keeps reporting it (`lint` vetoes the whole engine phase,
@@ -46,7 +55,7 @@
   cjk_latin_spacing` to disable): CJK text — Han including extensions, kana
   (half-width included), Hangul — meeting Latin letters or digits wants
   exactly one space between them; none or two-plus is flagged, and
-  `md-check format` inserts or collapses the space. Inline code spans and
+  `mdc format` inserts or collapses the space. Inline code spans and
   inline math keep their interior untouched and are spaced as units at
   their edges; full-width Latin/digits are not treated as Latin. The check
   and the formatter run off one edit list, so a finding is exactly a fix.
@@ -56,13 +65,13 @@
   in; `+++` … `+++` blocks are recognized (Hugo-style TOML). A block written
   in another dialect — a TOML body under `---`, a `+++` block in a YAML
   project, YAML in a JSON project — is detected and flagged under the new
-  `content.frontmatter-dialect` rule, and `md-check format` rewrites it in
+  `content.frontmatter-dialect` rule, and `mdc format` rewrites it in
   the declared dialect (a block already valid in it is left byte-identical).
   `content.frontmatter-invalid` now reports the declared dialect's own
   parse errors (TOML and JSON bodies included) and keeps anchoring at the
   parser's offending line.
 
-- `md-check format` — the check command's write-side twin, ruff-style:
+- `mdc format` — the check command's write-side twin, ruff-style:
   rewrites documents in place, with `--check` (report what would change,
   write nothing, exit 1 when any) and `--diff` (unified diffs, no writes).
   It runs md-check's own formatters plus, under `[format] markdownlint_fix`
@@ -71,7 +80,7 @@
   reports: rules the effective `ignore` vetoes are not fixed, files under a
   narrow `select` are not fixed at all. New `[format]` top-level section
   (key: `markdownlint_fix`); the reserved-key reason for the engine's `fix`
-  now points at `md-check format`. Line endings of formatted files are
+  now points at `mdc format`. Line endings of formatted files are
   preserved; `--check`/`--diff` preview both phases and restore originals
   even on engine failure.
 

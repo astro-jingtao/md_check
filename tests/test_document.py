@@ -41,8 +41,8 @@ class TestHeadingsAndAnchors:
         assert doc.effective_anchors() == ["install", "install-1", "install-2"]
 
     def test_heading_text_includes_code_span_content(self, tmp_path):
-        doc = write_doc(tmp_path, "a.md", "# Using `md-check` CLI\n")
-        assert doc.headings()[0].text == "Using md-check CLI"
+        doc = write_doc(tmp_path, "a.md", "# Using `mdc` CLI\n")
+        assert doc.headings()[0].text == "Using mdc CLI"
 
 
 class TestFrontmatter:

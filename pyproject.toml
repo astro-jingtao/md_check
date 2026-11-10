@@ -25,7 +25,7 @@ dev = [
 ]
 
 [project.scripts]
-md-check = "md_check.cli:main"
+mdc = "md_check.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/md_check"]

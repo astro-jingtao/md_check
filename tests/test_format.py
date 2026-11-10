@@ -29,7 +29,7 @@ markdownlint_fix = false
 
 
 def run(tmp_path, capsys, doc_text: str, extra_args: list[str] | None = None):
-    """Run `md-check format` over one temp document; return (code, out, err)."""
+    """Run `mdc format` over one temp document; return (code, out, err)."""
     doc = tmp_path / "doc.md"
     doc.write_text(doc_text, encoding="utf-8")
     config = tmp_path / "test.toml"
