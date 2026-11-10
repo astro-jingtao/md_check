@@ -310,3 +310,48 @@ class TestFrontmatterDialects:
         result = check(tmp_path, '+++\nnote = "TODO"\n+++\n\nprose\n', cfg)
         # Only the dialect finding fires — the block's body is not prose.
         assert [r for r, _ in result] == ["content.frontmatter-dialect"]
+
+
+class TestCjkLatinSpacing:
+    def test_missing_space_both_sides(self, tmp_path):
+        result = check(tmp_path, "# 标题\n\n中文english混合\n")
+        assert [r for r, _ in result] == ["content.cjk-latin-spacing"] * 2
+
+    def test_digits_are_latin(self, tmp_path):
+        result = check(tmp_path, "第1章\n")
+        assert [r for r, _ in result] == ["content.cjk-latin-spacing"] * 2
+
+    def test_two_spaces_collapse(self, tmp_path):
+        result = check(tmp_path, "中文  english\n")
+        assert [r for r, _ in result] == ["content.cjk-latin-spacing"]
+        assert "2 spaces" in result[0][1]
+
+    def test_exactly_one_space_passes(self, tmp_path):
+        assert check(tmp_path, "中文 english 混合\n") == []
+
+    def test_code_span_interior_untouched_edges_spaced(self, tmp_path):
+        # Interior 文a is inside the span; the edges against 见 and 例 gain spaces.
+        result = check(tmp_path, "见`中文a`例\n")
+        assert [r for r, _ in result] == ["content.cjk-latin-spacing"] * 2
+
+    def test_inline_math_spaced_at_edge(self, tmp_path):
+        result = check(tmp_path, "价格$x$是多少\n")
+        assert [r for r, _ in result] == ["content.cjk-latin-spacing"] * 2
+
+    def test_frontmatter_and_code_blocks_excluded(self, tmp_path):
+        result = check(tmp_path, "---\ntitle: 中文abc\n---\n\n```\n中文abc\n```\n")
+        assert result == []
+
+    def test_kana_and_hangul_count(self, tmp_path):
+        assert check(tmp_path, "これはenglishです\n")[0][0] == "content.cjk-latin-spacing"
+        assert check(tmp_path, "한국english어\n")[0][0] == "content.cjk-latin-spacing"
+
+    def test_full_width_latin_is_not_latin(self, tmp_path):
+        assert check(tmp_path, "中文ａｂｃ结束\n") == []
+
+    def test_no_cjk_no_findings(self, tmp_path):
+        assert check(tmp_path, "plain english text\n") == []
+
+    def test_disabled_by_config(self, tmp_path):
+        cfg = ContentConfig(cjk_latin_spacing=False)
+        assert check(tmp_path, "中文english\n", cfg) == []

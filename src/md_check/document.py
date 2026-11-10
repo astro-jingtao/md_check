@@ -374,8 +374,24 @@ _NON_PROSE_BLOCKS = frozenset(
 _LATEX_DELIM_RE = re.compile(r"(\\+)([()\[\]])")
 
 
-def prose_line_spans(doc: Document) -> list[tuple[int, str]]:
-    """Yield (line_index, masked_text) for every prose line of a document.
+@dataclass(frozen=True)
+class ProseLine:
+    """One prose line: the raw text, its masked view, and the inline spans.
+
+    ``spans`` are the 0-based ``[start, end)`` column ranges of the inline
+    code spans and inline math spans on this line — the regions ``masked``
+    blanks out. Rules that must see the raw line use them as protected
+    zones instead of the mask.
+    """
+
+    index: int  # 0-based document line
+    text: str
+    masked: str
+    spans: list[tuple[int, int]]
+
+
+def prose_lines(doc: Document) -> list[ProseLine]:
+    """Every prose line of a document, raw and masked.
 
     Lines inside fenced/indented code, math blocks, HTML blocks, and a closed
     frontmatter block are dropped; on kept lines, inline code spans and
@@ -394,15 +410,21 @@ def prose_line_spans(doc: Document) -> list[tuple[int, str]]:
             excluded.update(range(doc.frontmatter_range[1]))
     math_blanks = _inline_span_blanks(doc, _math_spans)
     code_blanks = _inline_span_blanks(doc, _code_spans)
-    spans: list[tuple[int, str]] = []
+    result: list[ProseLine] = []
     for index, line in enumerate(doc.lines):
         if index in excluded:
             continue
+        spans = [*math_blanks.get(index, []), *code_blanks.get(index, [])]
         masked = line
-        for start, end in (*math_blanks.get(index, []), *code_blanks.get(index, [])):
+        for start, end in spans:
             masked = masked[:start] + " " * (end - start) + masked[end:]
-        spans.append((index, masked))
-    return spans
+        result.append(ProseLine(index=index, text=line, masked=masked, spans=spans))
+    return result
+
+
+def prose_line_spans(doc: Document) -> list[tuple[int, str]]:
+    """Yield (line_index, masked_text) for every prose line of a document."""
+    return [(line.index, line.masked) for line in prose_lines(doc)]
 
 
 def _inline_span_blanks(

@@ -59,7 +59,29 @@ def format_frontmatter(doc: Document, config: Config) -> str:
     return text + "\n" if doc.text.endswith("\n") else text
 
 
+def format_cjk_spacing(doc: Document, config: Config) -> str:
+    """Space CJK and Latin text exactly one apart, per the check rule.
+
+    The edits come from the rule's own list, so what format fixes is
+    exactly what check reports; protected spans (code, math) keep their
+    interior and gain a space at the edge at most.
+    """
+    effective = effective_content(config, str(doc.path))
+    if not effective.cjk_latin_spacing:
+        return doc.text
+    edits = content.cjk_spacing_edits(doc)
+    if not edits:
+        return doc.text
+    lines = list(doc.lines)
+    for edit in sorted(edits, key=lambda e: (e.line, e.col), reverse=True):
+        line = lines[edit.line]
+        lines[edit.line] = line[: edit.col] + edit.text + line[edit.col + edit.length :]
+    text = "\n".join(lines)
+    return text + "\n" if doc.text.endswith("\n") else text
+
+
 OWN_FORMATTERS.append(format_frontmatter)
+OWN_FORMATTERS.append(format_cjk_spacing)
 
 
 def run_format(

@@ -36,6 +36,7 @@ methods = ["head", "get"]    # tried in order; 404/405/501 to HEAD falls through
 [global.content]
 forbidden_words = ["TODO", "FIXME"]   # empty list runs no scan
 alt_min_length = 0                    # 0 disables the alt-length check
+cjk_latin_spacing = true              # one space between CJK and Latin text
 
 [global.content.frontmatter]
 format = "yaml"             # yaml (--- fences) | toml (+++ fences) | json

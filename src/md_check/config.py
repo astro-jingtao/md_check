@@ -233,6 +233,7 @@ class ContentConfig:
 
     forbidden_words: list[str] = field(default_factory=list)
     alt_min_length: int = 0  # 0 disables the alt-length check
+    cjk_latin_spacing: bool = True
     frontmatter: FrontmatterConfig = field(default_factory=FrontmatterConfig)
     required_titles: list[RequiredTitle] = field(default_factory=list)
 
@@ -246,6 +247,7 @@ class ContentOverrides:
 
     forbidden_words: list[str] | None = None
     alt_min_length: int | None = None
+    cjk_latin_spacing: bool | None = None
     frontmatter_format: str | None = None
     frontmatter_required: list[str] | None = None
     required_titles: list[RequiredTitle] | None = None
@@ -255,6 +257,7 @@ class ContentOverrides:
         return ContentOverrides(
             forbidden_words=_last_set(self.forbidden_words, later.forbidden_words),
             alt_min_length=_last_set(self.alt_min_length, later.alt_min_length),
+            cjk_latin_spacing=_last_set(self.cjk_latin_spacing, later.cjk_latin_spacing),
             frontmatter_format=_last_set(self.frontmatter_format, later.frontmatter_format),
             frontmatter_required=_last_set(self.frontmatter_required, later.frontmatter_required),
             required_titles=_last_set(self.required_titles, later.required_titles),
@@ -530,6 +533,9 @@ def effective_content(config: Config, file: str) -> ContentConfig:
         alt_min_length=base.alt_min_length
         if merged.alt_min_length is None
         else merged.alt_min_length,
+        cjk_latin_spacing=base.cjk_latin_spacing
+        if merged.cjk_latin_spacing is None
+        else merged.cjk_latin_spacing,
         frontmatter=FrontmatterConfig(
             format=base.frontmatter.format
             if merged.frontmatter_format is None
@@ -722,6 +728,9 @@ def _build_content(path: Path, global_table: dict, config: Config) -> None:
     config.content = ContentConfig(
         forbidden_words=overrides.forbidden_words or [],
         alt_min_length=overrides.alt_min_length if overrides.alt_min_length is not None else 0,
+        cjk_latin_spacing=overrides.cjk_latin_spacing
+        if overrides.cjk_latin_spacing is not None
+        else True,
         frontmatter=FrontmatterConfig(
             format=overrides.frontmatter_format or "yaml",
             required=overrides.frontmatter_required or [],
@@ -737,7 +746,13 @@ def _content_overrides(path: Path, table: dict, where: str) -> ContentOverrides:
     per-file level replaces the global value for the files the section
     selects.
     """
-    allowed = {"forbidden_words", "alt_min_length", "frontmatter", "required_titles"}
+    allowed = {
+        "forbidden_words",
+        "alt_min_length",
+        "cjk_latin_spacing",
+        "frontmatter",
+        "required_titles",
+    }
     unknown = set(table) - allowed
     if unknown:
         msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
@@ -747,30 +762,41 @@ def _content_overrides(path: Path, table: dict, where: str) -> ContentOverrides:
         overrides.forbidden_words = _expect_str_list(path, table, "forbidden_words", where)
     if "alt_min_length" in table:
         overrides.alt_min_length = _alt_min_length(path, table, where)
+    if "cjk_latin_spacing" in table:
+        overrides.cjk_latin_spacing = _expect_bool(path, table, "cjk_latin_spacing", where)
     if "frontmatter" in table:
-        frontmatter = _table(path, table, "frontmatter", where)
-        unknown = set(frontmatter) - {"format", "required"}
-        if unknown:
-            msg = f"{path}: {where}.frontmatter: unknown keys {sorted(unknown)}"
-            raise ConfigError(msg)
-        if "format" in frontmatter:
-            value = _expect_str(path, frontmatter, "format", f"{where}.frontmatter")
-            if value not in FRONTMATTER_DIALECTS:
-                msg = (
-                    f"{path}: {where}.frontmatter.format: {value!r} is not one of "
-                    f"{sorted(FRONTMATTER_DIALECTS)}"
-                )
-                raise ConfigError(msg)
-            overrides.frontmatter_format = value
-        if "required" in frontmatter:
-            overrides.frontmatter_required = _expect_str_list(
-                path, frontmatter, "required", f"{where}.frontmatter"
-            )
+        overrides.frontmatter_format, overrides.frontmatter_required = _frontmatter_overrides(
+            path, table, where
+        )
     if "required_titles" in table:
         overrides.required_titles = _required_titles(
             path, table["required_titles"], f"{where}.required_titles"
         )
     return overrides
+
+
+def _frontmatter_overrides(
+    path: Path, table: dict, where: str
+) -> tuple[str | None, list[str] | None]:
+    """Validate the ``frontmatter`` sub-table of a content section."""
+    frontmatter = _table(path, table, "frontmatter", where)
+    unknown = set(frontmatter) - {"format", "required"}
+    if unknown:
+        msg = f"{path}: {where}.frontmatter: unknown keys {sorted(unknown)}"
+        raise ConfigError(msg)
+    dialect = None
+    if "format" in frontmatter:
+        dialect = _expect_str(path, frontmatter, "format", f"{where}.frontmatter")
+        if dialect not in FRONTMATTER_DIALECTS:
+            msg = (
+                f"{path}: {where}.frontmatter.format: {dialect!r} is not one of "
+                f"{sorted(FRONTMATTER_DIALECTS)}"
+            )
+            raise ConfigError(msg)
+    required = None
+    if "required" in frontmatter:
+        required = _expect_str_list(path, frontmatter, "required", f"{where}.frontmatter")
+    return dialect, required
 
 
 def _alt_min_length(path: Path, table: dict, where: str) -> int:

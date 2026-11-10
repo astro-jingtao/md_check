@@ -93,6 +93,7 @@ that guide. Code reaches the directory through `md_check.skills.skill_dir()`.
 | Content | `content.frontmatter-invalid` / `content.frontmatter-dialect` / `content.frontmatter-missing-key` | built-in | a leading frontmatter block that is unclosed, unparsable in the declared dialect (`yaml`/`toml`/`json`), written in another dialect, or missing a required key |
 | Content | `content.required-title` | built-in | a configured title no heading satisfies — absent, at the wrong level, or not nested under the required parent (MD043 covers only full-sequence templates) |
 | Content | `content.forbidden-word` | built-in | configured words in prose — code blocks, code spans, math (display and inline), and frontmatter are excluded |
+| Content | `content.cjk-latin-spacing` | built-in | CJK text (Han, kana, Hangul) meeting Latin letters or digits without exactly one space between them; `md-check format` inserts or collapses the space |
 | Content | `content.image-alt-short` | built-in | image alt text shorter than `alt_min_length` (markdownlint's MD045 covers only an absent alt) |
 
 Every rule carries an example, its default severity, and its

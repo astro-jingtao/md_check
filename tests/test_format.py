@@ -195,3 +195,36 @@ class TestFrontmatterRepair:
         assert code == 1
         assert "would reformat" in out
         assert doc.read_text(encoding="utf-8") == original
+
+
+class TestCjkSpacingFormat:
+    def fix(self, tmp_path, capsys, doc_text: str) -> str:
+        """Run format over one document; return the file text after."""
+        run(tmp_path, capsys, doc_text)
+        return (tmp_path / "doc.md").read_text(encoding="utf-8")
+
+    def test_missing_spaces_inserted(self, tmp_path, capsys):
+        assert self.fix(tmp_path, capsys, "中文english混合\n") == "中文 english 混合\n"
+
+    def test_extra_space_collapsed(self, tmp_path, capsys):
+        assert self.fix(tmp_path, capsys, "中文  english\n") == "中文 english\n"
+
+    def test_code_span_edges_spaced_interior_kept(self, tmp_path, capsys):
+        assert self.fix(tmp_path, capsys, "见`中文a`例\n") == "见 `中文a` 例\n"
+
+    def test_already_spaced_untouched(self, tmp_path, capsys):
+        code, _, err = run(tmp_path, capsys, "中文 english 混合\n")
+        assert code == 0
+        assert err == ""
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "中文 english 混合\n"
+
+    def test_disabled_by_config(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_text("中文english\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            ENGINES_OFF + "[global.content]\ncjk_latin_spacing = false\n", encoding="utf-8"
+        )
+        code = main(["format", "--config", str(config), str(doc)])
+        assert code == 0
+        assert doc.read_text(encoding="utf-8") == "中文english\n"

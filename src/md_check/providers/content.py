@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import re
 
 from markdown_it.token import Token
 import tomli_w
@@ -27,10 +28,12 @@ from md_check.config import ContentConfig, FrontmatterConfig, RequiredTitle, eff
 from md_check.document import (
     Document,
     Heading,
+    ProseLine,
     canonical_frontmatter_opener,
     detect_frontmatter_dialect,
     parse_frontmatter_body,
     prose_line_spans,
+    prose_lines,
 )
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
@@ -40,6 +43,7 @@ RULE_FRONTMATTER_KEY = "content.frontmatter-missing-key"
 RULE_FRONTMATTER_DIALECT = "content.frontmatter-dialect"
 RULE_REQUIRED_TITLE = "content.required-title"
 RULE_FORBIDDEN_WORD = "content.forbidden-word"
+RULE_CJK_SPACING = "content.cjk-latin-spacing"
 RULE_ALT_SHORT = "content.image-alt-short"
 
 
@@ -185,6 +189,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
         findings.extend(_check_frontmatter(doc, content))
         findings.extend(_check_required_titles(doc, content))
         findings.extend(_check_forbidden_words(doc, content))
+        findings.extend(_check_cjk_spacing(doc, content))
         findings.extend(_check_alt_length(doc, content))
     return findings
 
@@ -353,3 +358,139 @@ def _alt_text(image_token: Token) -> str:
         elif child.type in ("softbreak", "hardbreak"):
             parts.append(" ")
     return "".join(parts)
+
+
+#: The CJK scripts whose text is spaced against Latin letters and digits —
+#: equivalent to the Unicode script classes Han | Hiragana | Katakana |
+#: Hangul (half-width katakana included), spelled as ranges because
+#: stdlib ``re`` has no ``\p{}`` script properties. Full-width digits and
+#: Latin letters (the U+FF00 block) are not Latin here, matching those
+#: script classes.
+_CJK_RANGES = (
+    "぀-ヿ"  # kana
+    "ｦ-ﾝ"  # half-width katakana
+    "㐀-䶿"  # CJK extension A
+    "一-鿿"  # CJK unified ideographs
+    "豈-﫿"  # CJK compatibility ideographs
+    "ᄀ-ᇿ"  # hangul jamo
+    "㄰-㆏"  # hangul compatibility jamo
+    "가-힯"  # hangul syllables
+    "\U00020000-\U0002a6df"  # CJK extension B
+    "\U0002a700-\U0002ebef"  # CJK extensions C and D
+)
+
+#: CJK text, a run of spaces (possibly empty), then Latin — and the mirror.
+_CJK_TO_LATIN = re.compile(f"([{_CJK_RANGES}])( *)([0-9A-Za-z])")
+_LATIN_TO_CJK = re.compile(f"([0-9A-Za-z])( *)([{_CJK_RANGES}])")
+_CJK_CHAR = re.compile(f"[{_CJK_RANGES}]")
+
+
+@dataclass(frozen=True)
+class CjkSpacingEdit:
+    """One spacing fix: replace ``length`` characters at 0-based ``col`` of
+    ``line`` with ``text`` (always a single space in practice)."""
+
+    line: int
+    col: int
+    length: int
+    text: str
+
+
+def cjk_spacing_edits(doc: Document) -> list[CjkSpacingEdit]:
+    """Every CJK-Latin spacing fix the document needs, on its raw lines.
+
+    CJK text meeting Latin letters or digits wants exactly one space
+    between them: none means insert one, two or more means collapse to
+    one. Inline code spans and inline math spans are protected — nothing
+    inside them changes — but they are spaced as a unit: CJK directly
+    against a span's edge gains a space, two or more spaces against it
+    collapse to one. Both the check rule and ``md-check format`` run off
+    this one list, so a finding is exactly a fix.
+    """
+    if not _CJK_CHAR.search(doc.text):
+        return []
+    edits: list[CjkSpacingEdit] = []
+    for prose in prose_lines(doc):
+        edits.extend(_text_adjacency_edits(prose))
+        edits.extend(_span_edge_edits(prose))
+    return edits
+
+
+def _text_adjacency_edits(prose: ProseLine) -> list[CjkSpacingEdit]:
+    """Spacing fixes at CJK↔Latin boundaries in the raw line text.
+
+    A match whose span reaches into a protected inline span (code, math)
+    is dropped — the span's interior is not text to space.
+    """
+    edits: list[CjkSpacingEdit] = []
+    for pattern in (_CJK_TO_LATIN, _LATIN_TO_CJK):
+        for match in pattern.finditer(prose.text):
+            start, end = match.start(), match.end()
+            if any(s < end and e > start for s, e in prose.spans):
+                continue
+            spaces = match.group(2)
+            if len(spaces) == 1:
+                continue
+            if not spaces:
+                # Insert between the two matched characters (group 3 is
+                # whichever side follows the gap).
+                edits.append(CjkSpacingEdit(prose.index, match.start(3), 0, " "))
+            else:
+                edits.append(CjkSpacingEdit(prose.index, match.start(2), len(spaces), " "))
+    return edits
+
+
+def _span_edge_edits(prose: ProseLine) -> list[CjkSpacingEdit]:
+    """Spacing fixes at the edges of protected inline spans.
+
+    CJK directly against a span's edge gains one space; a run of two or
+    more spaces between CJK and the edge collapses to one.
+    """
+    edits: list[CjkSpacingEdit] = []
+    text = prose.text
+    for start, end in prose.spans:
+        left = _walk_spaces(text, start - 1, -1)
+        if left >= 0 and _CJK_CHAR.match(text[left]):
+            if start - left > 1:
+                edits.append(CjkSpacingEdit(prose.index, left + 1, start - left - 1, " "))
+            elif start - left == 1:
+                edits.append(CjkSpacingEdit(prose.index, start, 0, " "))
+        right = _walk_spaces(text, end, 1)
+        if right < len(text) and _CJK_CHAR.match(text[right]):
+            if right - end > 1:
+                edits.append(CjkSpacingEdit(prose.index, end, right - end, " "))
+            elif right == end:
+                edits.append(CjkSpacingEdit(prose.index, end, 0, " "))
+    return edits
+
+
+def _walk_spaces(text: str, start: int, step: int) -> int:
+    """The index of the first non-space character from ``start`` in
+    ``step`` direction, or the off-the-end sentinel."""
+    index = start
+    while 0 <= index < len(text) and text[index] == " ":
+        index += step
+    return index
+
+
+def _check_cjk_spacing(doc: Document, content: ContentConfig) -> list[Finding]:
+    """Flag CJK-Latin boundaries without exactly one space."""
+    if not content.cjk_latin_spacing:
+        return []
+    findings: list[Finding] = []
+    for edit in cjk_spacing_edits(doc):
+        if edit.length == 0:
+            message = "no space between CJK and Latin text; want exactly one"
+        else:
+            message = f"{edit.length} spaces between CJK and Latin text; want exactly one"
+        findings.append(
+            Finding(
+                file=str(doc.path),
+                line=edit.line + 1,
+                severity=Severity.WARN,
+                rule=RULE_CJK_SPACING,
+                message=message,
+                col=edit.col + 1,
+            )
+        )
+    return findings

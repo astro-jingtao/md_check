@@ -51,6 +51,7 @@ class TestDefaults:
         assert config.runtime.auto_download is True
         assert config.format.markdownlint_fix is True
         assert config.content.forbidden_words == []
+        assert config.content.cjk_latin_spacing is True
         assert config.lint.select == ["all"]
         assert config.lint.ignore == []
         assert config.lint.severity == {}

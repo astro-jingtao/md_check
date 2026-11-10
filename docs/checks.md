@@ -25,7 +25,7 @@ The complete configuration reference — every section and key, the embedded mar
 
 - **Engines** — `[global.render] math_engine`, `[global.render] mermaid_engine`, `[global.reference] url_check` are booleans; `false` stops that engine's rules only, the built-in rules of the layer keep running. `[global.lint] enabled = false` stops the markdownlint engine entirely.
 - **Layers** — `--no-render` / `--no-reference` / `--no-lint` / `--no-content`, or `--layers render,reference`.
-- **Content data** — the content rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles.
+- **Content data** — the content rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles.
 
 ## Render layer
 
@@ -263,6 +263,17 @@ TODO: rewrite this paragraph.
 ````
 
 Reported as: `doc.md:1:1: warn: content.forbidden-word: forbidden word 'TODO'`.
+
+### `content.cjk-latin-spacing` — built-in
+
+Flags Chinese, Japanese, or Korean text meeting Latin letters or digits without exactly one space between them — none, or two or more. The CJK side is the Han, Hiragana, Katakana, and Hangul scripts (half-width katakana included; full-width Latin and digits are not Latin here); the Latin side is `[0-9A-Za-z]`. Inline code spans and inline math are protected — their interior never changes — but they are spaced as a unit at their edges. `md-check format` applies exactly the fixes this rule reports (documents with no CJK text are never touched). Off with `[global.content] cjk_latin_spacing = false`.
+
+````markdown
+中文english混合 — no space at both boundaries
+中文  english    — two spaces, wants one
+````
+
+Reported as: `doc.md:3:5: warn: content.cjk-latin-spacing: no space between CJK and Latin text; want exactly one`.
 
 ### `content.image-alt-short` — built-in
 

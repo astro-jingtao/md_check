@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- New `content.cjk-latin-spacing` rule (default on, `[global.content]
+  cjk_latin_spacing` to disable): CJK text — Han including extensions, kana
+  (half-width included), Hangul — meeting Latin letters or digits wants
+  exactly one space between them; none or two-plus is flagged, and
+  `md-check format` inserts or collapses the space. Inline code spans and
+  inline math keep their interior untouched and are spaced as units at
+  their edges; full-width Latin/digits are not treated as Latin. The check
+  and the formatter run off one edit list, so a finding is exactly a fix.
+
 - Frontmatter speaks three dialects: `[global.content.frontmatter] format`
   (`yaml` — the default, `toml`, `json`) declares the one a project writes
   in; `+++` … `+++` blocks are recognized (Hugo-style TOML). A block written
