@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New CLI reference (docs/cli.md, linked from the README): every flag and
+  exit code of the check, format, and runtime commands, the subcommand
+  dispatch rule, and the `MD_CHECK_CACHE` environment variable.
+
 - New `content.cjk-latin-spacing` rule (default on, `[global.content]
   cjk_latin_spacing` to disable): CJK text — Han including extensions, kana
   (half-width included), Hangul — meeting Latin letters or digits wants

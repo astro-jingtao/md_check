@@ -60,6 +60,9 @@ Exit codes: `0` no errors (warnings allowed), `1` error findings — or, for
 configuration, or environment failure (including an enabled engine
 whose packages cannot be made available).
 
+Every flag and exit code of all three commands:
+**[docs/cli.md](docs/cli.md)**.
+
 `md-check format` runs md-check's own safe formatters and, when
 `[format] markdownlint_fix` is on (the default — the engine's fixes
 preserve rendering by design), markdownlint-cli2's fixers under the same
