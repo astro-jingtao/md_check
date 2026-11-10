@@ -15,6 +15,12 @@ proxy = ""                   # e.g. "http://127.0.0.1:10800"
 
 [format]
 markdownlint_fix = true      # md-check format also runs markdownlint's fixers
+# Fix is a subset of check: a rule the check selection filters out is never
+# fixed. would_format re-enables the fix-off-by-default content rewriters
+# (MD010 tabs-to-spaces, MD014 $-prompt stripping, MD044 proper names);
+# not_format vetoes a fix while the check keeps reporting.
+would_format = []
+not_format = []
 
 [global.files]
 # fnmatch patterns; `*` crosses directory boundaries; a pattern also drops

@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- Format fixes are now a shaped subset of what check reports, configured
+  under `[format]`: `not_format` (rule patterns) vetoes fixing a rule while
+  the check keeps reporting it (`lint` vetoes the whole engine phase,
+  `content` both own formatters), and `would_format` opts into the fixes
+  that are off by default because they rewrite content — MD010 (hard tabs
+  become spaces, inside code blocks too), MD014 (`$` command prompts
+  stripped), MD044 (proper names re-spelled). Everything else md-check can
+  fix — both own formatters and the engine's rendering-preserving fixers —
+  still fixes by default. The subset rule is enforced structurally: a rule
+  the effective check selection (`enabled`/`select`/`ignore`, per-file
+  sections included) filters out is never fixed, and `would_format` cannot
+  override it.
+
+- The engine's per-file rule tables now travel as one generated base
+  configuration per effective-table group instead of markdownlint-cli2
+  `overrides`: override filters are globs the engine matches against each
+  file's path relative to its directory group — a spelling md-check cannot
+  know (groups merge upward through directories without their own
+  configuration files, and no relative spelling exists across drives) —
+  so per-file `markdownlint` tables and fix-time disables were silently
+  lost for out-of-tree files on Windows multi-drive setups and for files
+  below directories carrying their own `.markdownlint*` configuration.
+  Affects check and format alike.
+
 - The format flow's engine phase no longer writes the documents even
   transiently: markdownlint-cli2 (which has no fixing dry-run) now fixes
   `<file>.mdc-fmt-*` sibling copies created in each file's own directory —

@@ -22,8 +22,8 @@ phase returns text, and the format flow alone writes documents.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 import json
-import os
 from pathlib import Path
 import re
 import secrets
@@ -31,12 +31,19 @@ import subprocess
 
 import nodejs_wheel
 
-from md_check.config import Config, effective_lint
+from md_check.config import Config, FormatConfig, effective_lint
 from md_check.document import Document
-from md_check.finding import Finding, Severity, selection_admits_layer
+from md_check.finding import Finding, Severity, rule_admitted, selection_admits_layer
 from md_check.providers.base import CheckContext
 from md_check.runtime import ToolFailureError
 from md_check.util import scratch_dir
+
+#: markdownlint rules whose fixes rewrite content by design — off for
+#: ``format`` unless ``[format] would_format`` names them: MD010 replaces
+#: hard tabs with spaces (inside code blocks too), MD014 strips ``$``
+#: command prompts, MD044 rewrites proper names. Every other engine fixer
+#: preserves rendering and fixes by default.
+FIX_OFF_RULES = frozenset({"MD010", "MD014", "MD044"})
 
 #: Files per markdownlint-cli2 invocation (keeps command lines bounded).
 BATCH_SIZE = 50
@@ -90,15 +97,22 @@ def fix_documents(docs: list[Document], context: CheckContext) -> dict[Path, str
     effective ``ignore`` lists veto is disabled for the fix, and a file
     whose effective ``select`` is narrower than the whole lint layer is not
     fixed at all (an id-level translation of a narrow select would need the
-    engine's full rule universe to invert). Files whose fixes remain after
-    the run — every rule's fix is partial by design — are the check flow's
-    findings, not a format failure.
+    engine's full rule universe to invert). The format flow's own
+    constraints translate just as exactly — :data:`FIX_OFF_RULES` the
+    ``would_format`` list does not name are disabled, and so are the exact
+    ids ``not_format`` vetoes; a layer-level veto (``lint``, ``all``) skips
+    the engine phase entirely — exact, because only exact ids, layer
+    prefixes, and ``all`` can match a lint rule. Files whose fixes remain
+    after the run — every rule's fix is partial by design — are the check
+    flow's findings, not a format failure.
 
     Raises
     ------
     ToolFailureError
         markdownlint-cli2 itself failed (exit 2, crash, timeout).
     """
+    if lint_fix_vetoed(context.config.format):
+        return {}
     docs = _fixable(docs, context.config)
     if not docs:
         return {}
@@ -123,6 +137,26 @@ def fix_documents(docs: list[Document], context: CheckContext) -> dict[Path, str
 def _read_fixed(path: Path) -> str:
     """A fixed copy's text: decoded, any byte-order mark dropped."""
     return path.read_text(encoding="utf-8", errors="replace").lstrip("﻿")
+
+
+def lint_fix_vetoed(fmt: FormatConfig) -> bool:
+    """True when ``not_format`` vetoes every lint-rule fix.
+
+    ``lint``, ``lint.``, and ``all`` veto the whole layer, and skipping the
+    engine phase is their exact translation: a rule pattern can only match
+    a lint rule as an exact id, a layer prefix, or ``all``, so a layer-wide
+    veto has no narrower spelling and an id-level veto never reaches here.
+    """
+    return any(pattern == "all" or pattern in ("lint", "lint.") for pattern in fmt.not_format)
+
+
+def _format_disables(fmt: FormatConfig) -> dict[str, bool]:
+    """Engine rules the format constraints turn off, shaped as disables."""
+    disables = _disabled_ids(fmt.not_format)
+    for rule in FIX_OFF_RULES:
+        if not rule_admitted(f"lint.{rule}", fmt.would_format, []):
+            disables.setdefault(rule, False)
+    return disables
 
 
 def _fixable(docs: list[Document], config: Config) -> list[Document]:
@@ -199,21 +233,51 @@ def _run_batch(
     run_cwd = (
         context.config.source.parent if context.config.source is not None else Path.cwd()
     ).resolve()
-    overrides = _per_file_overrides(batch, context, run_cwd, fix, fix_names)
+    names = fix_names or (lambda path: path)
+    findings: list[Finding] = []
+    for group in _engine_groups(batch, context, fix):
+        findings.extend(_run_group(cli, group, by_path, context, run_cwd, fix=fix, names=names))
+    return findings
+
+
+def _run_group(
+    cli: Path,
+    group: _EngineGroup,
+    by_path: dict[Path, Document],
+    context: CheckContext,
+    run_cwd: Path,
+    *,
+    fix: bool,
+    names: Callable[[Path], Path],
+) -> list[Finding]:
+    """Run one markdownlint-cli2 invocation over one effective-rule-table group.
+
+    The generated base config must carry the ``.markdownlint-cli2.jsonc``
+    suffix (markdownlint-cli2 parses by file name); it embeds the project's
+    ``[global.lint.markdownlint]`` settings verbatim below md-check's output
+    formatter, which stays the last key so it can never be overridden from
+    the TOML side (the loader already rejects the reserved key), with the
+    group's rule-settings table layered onto the embedded ``config`` table.
+    The process runs with the config file's directory as working directory,
+    so project-relative spellings stay project-relative, exactly as in a
+    project-run markdownlint-cli2. With ``fix``, the same invocation carries
+    ``--fix`` and fixes ``names``-spelled targets instead of the documents
+    (sibling copies; identity when None) — findings are not collected
+    (remaining violations are the check flow's to report).
+    """
     with scratch_dir() as scratch:
         results_path = scratch / "markdownlint-results.json"
+        settings = {**context.config.lint.markdownlint.settings}
         base_config = {
-            **context.config.lint.markdownlint.settings,
+            **settings,
+            "config": {**settings.pop("config", {}), **group.table},
             "outputFormatters": [["markdownlint-cli2-formatter-json", {"name": str(results_path)}]],
         }
-        if overrides:
-            base_config["overrides"] = overrides
         config_path = scratch / "md-check-base.markdownlint-cli2.jsonc"
         config_path.write_text(json.dumps(base_config, ensure_ascii=False), encoding="utf-8")
-        names = fix_names or (lambda path: path)
         args = [
             str(cli),
-            *(f":{names(doc.absolute_path)}" for doc in batch),
+            *(f":{names(doc.absolute_path)}" for doc in group.docs),
             "--config",
             str(config_path),
         ]
@@ -247,60 +311,43 @@ def _run_batch(
     return _map_findings(raw, by_path, run_cwd)
 
 
-def _per_file_overrides(
-    batch: list[Document],
-    context: CheckContext,
-    run_cwd: Path,
-    fix: bool = False,
-    fix_names: Callable[[Path], Path] | None = None,
-) -> list[dict]:
-    """Translate per-file ``markdownlint`` settings into engine overrides.
+@dataclass
+class _EngineGroup:
+    """One set of documents sharing one effective markdownlint rule table."""
 
-    md-check owns the file list, so no glob ever reaches the engine. Every
-    section whose glob selects a file contributes — their rule-settings
-    tables merge in config order, a later section's rule id replacing an
-    earlier one's — and the merged table always layers onto the base
-    ``[global.lint.markdownlint.config]`` (markdownlint-cli2 override
-    semantics; there is no replace mode). Files sharing one effective table
-    share one engine entry, spelled relative to the engine's working
-    directory — or, when fixing, the ``fix_names`` spelling of the file, so
-    the filter matches the sibling copy the engine fixes: the engine applies
-    only the first entry whose filter matches a file, so every file must
-    appear in exactly one entry. With ``fix``, each file's exact-id ignore
-    vetoes join the table as disables, so the fixer runs under the selection
-    the check flow applies.
+    docs: list[Document]
+    #: Rule settings layered onto the embedded base ``config`` table.
+    table: dict
+
+
+def _engine_groups(batch: list[Document], context: CheckContext, fix: bool) -> list[_EngineGroup]:
+    """Split a batch into groups sharing one effective rule-settings table.
+
+    Every ``[per-file]`` section whose glob selects a file contributes —
+    their ``markdownlint`` tables merge in config order, a later section's
+    rule id replacing an earlier one's — and the merged table always layers
+    onto the base ``[global.lint.markdownlint.config]``. With ``fix``, each
+    file's exact-id ignore vetoes and the format constraints' disables join
+    the table, so the fixer runs under the selection the check flow applies.
+    The table rides the invocation's base config, never the engine's
+    ``overrides``: override filters are globs the engine matches against
+    each file's path relative to its directory group — a spelling md-check
+    cannot know, since groups merge upward through directories that carry
+    no configuration of their own and no relative spelling exists across
+    drives.
     """
-    names = fix_names or (lambda path: path)
-    grouped: dict[str, tuple[dict, list[str]]] = {}
+    grouped: dict[str, tuple[dict, list[Document]]] = {}
     for doc in batch:
         rules = effective_lint(context.config, str(doc.path))
         merged = dict(rules.markdownlint)
         if fix:
             merged.update(_disabled_ids(rules.ignore))
-        if not merged:
-            continue
+            merged.update(_format_disables(context.config.format))
         key = json.dumps(merged, sort_keys=True)
         if key not in grouped:
             grouped[key] = (merged, [])
-        grouped[key][1].append(_engine_relative(names(doc.absolute_path), run_cwd))
-    return [
-        {"filter": names, "config": merged, "combine": "merge"}
-        for merged, names in grouped.values()
-    ]
-
-
-def _engine_relative(path: Path, run_cwd: Path) -> str:
-    """Spell a document path the way the engine matches filter globs.
-
-    Relative to the engine's working directory, forward slashes; across
-    drives (Windows) there is no relative spelling, and the absolute one is
-    returned — the same name the engine itself reports such files under.
-    """
-    try:
-        relative = os.path.relpath(path, run_cwd)
-    except ValueError:
-        return path.as_posix()
-    return relative.replace("\\", "/")
+        grouped[key][1].append(doc)
+    return [_EngineGroup(docs=docs, table=table) for table, docs in grouped.values()]
 
 
 def _map_findings(raw: list[dict], by_path: dict[Path, Document], run_cwd: Path) -> list[Finding]:

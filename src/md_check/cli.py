@@ -298,7 +298,11 @@ def _format_command(args: argparse.Namespace, notify: Callable[[str], None]) -> 
         config.runtime.auto_download = False
     root = cache_dir(os.environ.get("MD_CHECK_CACHE"))
     runtimes: dict[str, Path] = {}
-    if config.format.markdownlint_fix and _lint_wanted(config, {"lint"}):
+    if (
+        config.format.markdownlint_fix
+        and not style_markdownlint.lint_fix_vetoed(config.format)
+        and _lint_wanted(config, {"lint"})
+    ):
         runtimes["markdownlint"] = ensure("markdownlint", root, config.runtime, notify)
     return run_format(
         args.paths or [Path(".")],

@@ -69,9 +69,24 @@ required_titles = [{ title = "Usage", level = 2 }]
 
 ## `[format]` — format flow
 
-`markdownlint_fix` (default `true`) lets `md-check format` run markdownlint-cli2's fixers alongside md-check's own formatters. The engine's fixes preserve rendering by design and are on by default; three fixable rules rewrite content by design and stay tunable under `[global.lint.markdownlint.config]`: MD010 replaces hard tabs with spaces inside code blocks too (set `code_blocks = false` for tab-sensitive code), MD014 strips `$` command prompts, MD044 rewrites proper names to the preferred spelling.
+Format is the write side of check: what it fixes is a subset of what check reports, never more. A rule the effective check selection filters out — `enabled`, `select`, `ignore`, per-file sections included — is never fixed, whatever this section says. On top of that:
 
-The fixer runs under the same selection the check flow reports: rules the effective `ignore` vetoes are not fixed, and files whose effective `select` is narrower than the whole lint layer are not fixed at all. Fixes are partial by design — a rule's remaining violations stay the check flow's findings.
+- `markdownlint_fix` (default `true`) — run markdownlint-cli2's fixers alongside md-check's own formatters.
+- `not_format` (default `[]`) — rule patterns whose fixes are vetoed; the check keeps reporting them. `lint` vetoes the whole engine phase, `content` both own formatters.
+- `would_format` (default `[]`) — rule patterns re-enabling fixes that are off by default.
+
+The default fix table:
+
+| Rule | Fixed by default | Note |
+| --- | --- | --- |
+| `content.frontmatter-dialect` | yes | own formatter: rewrites a misdialected frontmatter block in the project's dialect |
+| `content.cjk-latin-spacing` | yes | own formatter: inserts or collapses the space |
+| every engine fixer except the three below | yes | rendering-preserving fixes by design |
+| `lint.MD010` | no — `would_format` opts in | rewrites content: hard tabs become spaces, inside code blocks too |
+| `lint.MD014` | no — `would_format` opts in | rewrites content: strips `$` command prompts |
+| `lint.MD044` | no — `would_format` opts in | rewrites content: proper names re-spelled |
+
+The engine fixer runs under the same selection the check flow reports: rules the effective `ignore` vetoes are not fixed, and files whose effective `select` is narrower than the whole lint layer are not fixed at all (an id-level translation of a narrow select would need the engine's full rule universe to invert). Fixes are partial by design — a rule's remaining violations stay the check flow's findings.
 
 ## `[global.files]` — document discovery
 

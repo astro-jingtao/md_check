@@ -39,12 +39,12 @@ def run(tmp_path, capsys, doc_text: str, extra_args: list[str] | None = None):
     return code, captured.out, captured.err
 
 
-def with_formatter(monkeypatch):
+def with_formatter(monkeypatch, rule: str = "content.test-marker"):
     """Inject an own formatter that appends a marker line."""
     monkeypatch.setattr(
         md_check.format,
         "OWN_FORMATTERS",
-        [lambda doc, config: doc.text + "<formatted>\n"],
+        [(rule, lambda doc, config: doc.text + "<formatted>\n")],
     )
 
 
@@ -57,7 +57,11 @@ class TestWriteMode:
         assert "reformatted 1 file" in err
 
     def test_unchanged_document_is_not_touched(self, tmp_path, capsys, monkeypatch):
-        monkeypatch.setattr(md_check.format, "OWN_FORMATTERS", [lambda doc, config: doc.text])
+        monkeypatch.setattr(
+            md_check.format,
+            "OWN_FORMATTERS",
+            [("content.test-marker", lambda doc, config: doc.text)],
+        )
         code, _, err = run(tmp_path, capsys, "# T\n")
         assert code == 0
         assert err == ""
@@ -89,7 +93,11 @@ class TestPreviewModes:
         assert doc.read_bytes() == original
 
     def test_check_clean_document_exits_zero(self, tmp_path, capsys, monkeypatch):
-        monkeypatch.setattr(md_check.format, "OWN_FORMATTERS", [lambda doc, config: doc.text])
+        monkeypatch.setattr(
+            md_check.format,
+            "OWN_FORMATTERS",
+            [("content.test-marker", lambda doc, config: doc.text)],
+        )
         code, out, _ = run(tmp_path, capsys, "# T\n", extra_args=["--check"])
         assert code == 0
         assert out == ""
@@ -226,5 +234,109 @@ class TestCjkSpacingFormat:
             ENGINES_OFF + "[global.content]\ncjk_latin_spacing = false\n", encoding="utf-8"
         )
         code = main(["format", "--config", str(config), str(doc)])
+        assert code == 0
+        assert doc.read_text(encoding="utf-8") == "中文english\n"
+
+
+CHECKS_OFF = """
+[global.render]
+math_engine = false
+mermaid_engine = false
+
+[global.reference]
+url_check = false
+
+[global.lint]
+enabled = false
+"""
+
+
+class TestFixSelection:
+    """An own formatter runs only under the selection its rule reports;
+    ``[format] not_format`` vetoes the fix without silencing the check."""
+
+    def run(
+        self, tmp_path, capsys, monkeypatch, config_extra: str = "", fmt_extra: str = ""
+    ) -> tuple[int, str]:
+        with_formatter(monkeypatch)
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            f"[format]\nmarkdownlint_fix = false\n{fmt_extra}{config_extra}", encoding="utf-8"
+        )
+        code = main(["format", "--config", str(config), str(doc)])
+        capsys.readouterr()
+        return code, doc.read_text(encoding="utf-8")
+
+    def test_default_selection_fixes(self, tmp_path, capsys, monkeypatch):
+        code, text = self.run(tmp_path, capsys, monkeypatch)
+        assert code == 0
+        assert text == "# T\n<formatted>\n"
+
+    def test_ignored_rule_is_not_fixed(self, tmp_path, capsys, monkeypatch):
+        code, text = self.run(
+            tmp_path,
+            capsys,
+            monkeypatch,
+            '[global.lint]\nignore = ["content.test-marker"]\n',
+        )
+        assert code == 0
+        assert text == "# T\n"
+
+    def test_would_format_cannot_revive_an_ignored_rule(self, tmp_path, capsys, monkeypatch):
+        code, text = self.run(
+            tmp_path,
+            capsys,
+            monkeypatch,
+            '[global.lint]\nignore = ["content.test-marker"]\n',
+            fmt_extra='would_format = ["content.test-marker"]\n',
+        )
+        assert code == 0
+        assert text == "# T\n"
+
+    def test_narrow_select_without_the_rule_skips_it(self, tmp_path, capsys, monkeypatch):
+        code, text = self.run(
+            tmp_path,
+            capsys,
+            monkeypatch,
+            '[global.lint]\nselect = ["content.cjk-latin-spacing"]\n',
+        )
+        assert code == 0
+        assert text == "# T\n"
+
+    def test_narrow_select_with_the_rule_fixes_it(self, tmp_path, capsys, monkeypatch):
+        code, text = self.run(
+            tmp_path,
+            capsys,
+            monkeypatch,
+            '[global.lint]\nselect = ["content.test-marker"]\n',
+        )
+        assert code == 0
+        assert text == "# T\n<formatted>\n"
+
+    def test_not_format_vetoes_the_fix(self, tmp_path, capsys, monkeypatch):
+        code, text = self.run(
+            tmp_path, capsys, monkeypatch, fmt_extra='not_format = ["content.test-marker"]\n'
+        )
+        assert code == 0
+        assert text == "# T\n"
+
+    def test_not_format_keeps_check_reporting(self, tmp_path, capsys):
+        """Fix is a subset of check: not_format silences the fix only — the
+        check flow still reports the finding."""
+        doc = tmp_path / "doc.md"
+        doc.write_text("中文english\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            CHECKS_OFF + '[format]\nnot_format = ["content.cjk-latin-spacing"]\n',
+            encoding="utf-8",
+        )
+        code = main(["--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 0
+        assert "content.cjk-latin-spacing" in out
+        code = main(["format", "--config", str(config), str(doc)])
+        capsys.readouterr()
         assert code == 0
         assert doc.read_text(encoding="utf-8") == "中文english\n"

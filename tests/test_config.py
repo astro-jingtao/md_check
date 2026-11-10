@@ -68,6 +68,13 @@ class TestFormatSection:
         config = load(tmp_path, "[format]\nmarkdownlint_fix = false\n")
         assert config.format.markdownlint_fix is False
 
+    def test_rule_constraint_lists_round_trip(self, tmp_path):
+        config = load(
+            tmp_path, '[format]\nwould_format = ["MD010"]\nnot_format = ["lint", "content"]\n'
+        )
+        assert config.format.would_format == ["MD010"]
+        assert config.format.not_format == ["lint", "content"]
+
     def test_unknown_key_is_rejected(self, tmp_path):
         with pytest.raises(ConfigError, match=r"\[format\]: unknown keys"):
             load(tmp_path, "[format]\nreformat = true\n")
@@ -75,6 +82,14 @@ class TestFormatSection:
     def test_non_boolean_value_is_rejected(self, tmp_path):
         with pytest.raises(ConfigError, match="must be a boolean"):
             load(tmp_path, "[format]\nmarkdownlint_fix = 'nope'\n")
+
+    def test_unknown_layer_prefix_is_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="unknown layer 'lintt'"):
+            load(tmp_path, '[format]\nnot_format = ["lintt.MD013"]\n')
+
+    def test_all_combined_with_other_patterns_is_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="cannot be combined"):
+            load(tmp_path, '[format]\nwould_format = ["all", "MD010"]\n')
 
 
 class TestFrontmatterFormatKey:

@@ -21,8 +21,9 @@ from collections.abc import Callable
 import difflib
 from pathlib import Path
 
-from md_check.config import Config, effective_content
+from md_check.config import Config, effective_content, effective_lint
 from md_check.document import Document, discover
+from md_check.finding import rule_admitted
 from md_check.providers import content, style_markdownlint
 from md_check.providers.base import CheckContext
 from md_check.report import emit
@@ -32,8 +33,11 @@ from md_check.report import emit
 #: each seeing a freshly parsed document carrying the previous one's text.
 Formatter = Callable[[Document, Config], str]
 
-#: md-check's own formatters, in run order.
-OWN_FORMATTERS: list[Formatter] = []
+#: md-check's own formatters, in run order: the check rule each one is the
+#: write side of, paired with its rewriting function. The pairing is the
+#: fix-subset contract — a formatter runs only when its rule is one the
+#: check flow reports for that file.
+OWN_FORMATTERS: list[tuple[str, Formatter]] = []
 
 
 def format_frontmatter(doc: Document, config: Config) -> str:
@@ -79,8 +83,19 @@ def format_cjk_spacing(doc: Document, config: Config) -> str:
     return text + "\n" if doc.text.endswith("\n") else text
 
 
-OWN_FORMATTERS.append(format_frontmatter)
-OWN_FORMATTERS.append(format_cjk_spacing)
+OWN_FORMATTERS.append(("content.frontmatter-dialect", format_frontmatter))
+OWN_FORMATTERS.append(("content.cjk-latin-spacing", format_cjk_spacing))
+
+
+def _fix_admits(config: Config, doc: Document, rule: str) -> bool:
+    """True when format may fix ``rule`` for ``doc``: the check flow's
+    effective selection reports the rule, and ``[format] not_format`` does
+    not veto the fix. Fixing is always a subset of reporting — the reverse
+    (silencing the check while fixing) has no spelling."""
+    rules = effective_lint(config, str(doc.path))
+    return rule_admitted(rule, rules.select, rules.ignore) and rule_admitted(
+        rule, ["all"], config.format.not_format
+    )
 
 
 def run_format(
@@ -106,8 +121,13 @@ def run_format(
     originals = {doc.absolute_path: doc.path.read_bytes() for doc in documents}
     original_texts = {doc.absolute_path: doc.text for doc in documents}
     docs = documents
-    for formatter in OWN_FORMATTERS:
-        docs = [_reparse_if_changed(doc, formatter(doc, config)) for doc in docs]
+    for rule, formatter in OWN_FORMATTERS:
+        docs = [
+            _reparse_if_changed(doc, formatter(doc, config))
+            if _fix_admits(config, doc, rule)
+            else doc
+            for doc in docs
+        ]
     final = {doc.absolute_path: doc.text for doc in docs}
     if config.format.markdownlint_fix and runtimes:
         context = CheckContext(

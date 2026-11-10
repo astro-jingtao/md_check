@@ -23,7 +23,7 @@ import re
 import tomllib
 from typing import TypeVar
 
-from md_check.finding import SEVERITY_VALUES, Finding, relevel, rule_admitted
+from md_check.finding import LAYER_NAMES, SEVERITY_VALUES, Finding, relevel, rule_admitted
 
 #: File name searched for while walking up from the working directory.
 CONFIG_FILENAME = ".md-check.toml"
@@ -49,7 +49,7 @@ PER_FILE_SECTION_NAMES = frozenset({"render", "reference", "content", "lint"})
 RUNTIME_KEYS = frozenset({"auto_download", "npm_registry", "proxy"})
 
 #: Keys of ``[format]``.
-FORMAT_KEYS = frozenset({"markdownlint_fix"})
+FORMAT_KEYS = frozenset({"markdownlint_fix", "would_format", "not_format"})
 
 #: markdownlint-cli2 configuration keys md-check passes through to the
 #: engine: everything markdownlint-cli2 reads for linting semantics. Keys
@@ -189,14 +189,22 @@ class RuntimeConfig:
 class FormatConfig:
     """Format-flow settings (``[format]``).
 
-    ``markdownlint_fix`` lets ``md-check format`` run markdownlint-cli2's
-    fixers. The engine's fixes preserve rendering by design, so the default
-    is on; the rules whose fixes touch content by design (MD010 replaces
-    tabs inside code blocks, MD014 strips command prompts, MD044 rewrites
-    proper names) are tunable under ``[global.lint.markdownlint.config]``.
+    Format is the write side of check — what it fixes is a subset of what
+    check reports, never more. Every rule the effective check selection
+    filters out (``select``/``ignore``/``enabled``) is unfixed, whatever
+    this section says. On top of that, two rule-pattern lists shape the fix
+    set: ``not_format`` vetoes fixing (the check keeps reporting), and
+    ``would_format`` re-enables rules whose fixes are off by default — the
+    content-touching markdownlint fixers MD010 (tabs inside code blocks
+    become spaces), MD014 (``$`` command prompts stripped), and MD044
+    (proper names rewritten). Everything else md-check can fix — both own
+    formatters and the engine's rendering-preserving fixers — is fixed by
+    default.
     """
 
     markdownlint_fix: bool = True
+    would_format: list[str] = field(default_factory=list)
+    not_format: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -634,6 +642,27 @@ def _build_format(path: Path, raw: dict, config: Config) -> None:
         raise ConfigError(msg)
     if "markdownlint_fix" in fmt:
         config.format.markdownlint_fix = _expect_bool(path, fmt, "markdownlint_fix", "format")
+    config.format.would_format = _format_rule_patterns(path, fmt, "would_format")
+    config.format.not_format = _format_rule_patterns(path, fmt, "not_format")
+
+
+def _format_rule_patterns(path: Path, fmt: dict, key: str) -> list[str]:
+    """Read a ``[format]`` rule-pattern list (``would_format``/``not_format``).
+
+    The same rule-pattern grammar as check-side ``select``/``ignore``, plus
+    one typo net: a dotted pattern must start with a real layer name
+    (``lintt.MD013`` is a config error, not a silently dead pattern).
+    """
+    patterns = _rule_patterns(path, fmt, key, "format", []) or []
+    for pattern in patterns:
+        layer = pattern.split(".", 1)[0]
+        if "." in pattern and layer not in LAYER_NAMES:
+            msg = (
+                f"{path}: format.{key}: {pattern!r} names unknown layer "
+                f"{layer!r} (layers: {', '.join(LAYER_NAMES)})"
+            )
+            raise ConfigError(msg)
+    return patterns
 
 
 def _build_files(path: Path, global_table: dict, config: Config) -> None:

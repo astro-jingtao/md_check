@@ -342,3 +342,41 @@ class TestFormatEngine:
             "# Title\n\nsome text   \n", extra_args=["--check", "--config", str(config)]
         )
         assert code == 0
+
+    def test_content_rewriting_rule_not_fixed_by_default(self, run_format, tmp_path):
+        code, _, _ = run_format("# Title\n\nsome text   \n\n```\n\ttabbed code\n```\n")
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == (
+            "# Title\n\nsome text\n\n```\n\ttabbed code\n```\n"
+        )
+
+    def test_would_format_enables_content_rewriting_rule(self, run_format, tmp_path):
+        config = tmp_path / "would.toml"
+        config.write_text('[format]\nwould_format = ["MD010"]\n', encoding="utf-8")
+        code, _, _ = run_format("```\n\ttabbed code\n```\n", extra_args=["--config", str(config)])
+        assert code == 0
+        assert "\t" not in (tmp_path / "doc.md").read_text(encoding="utf-8")
+
+    def test_would_format_cannot_revive_an_ignored_engine_rule(self, run_format, tmp_path):
+        config = tmp_path / "would-ignored.toml"
+        config.write_text(
+            '[global.lint]\nignore = ["MD009"]\n[format]\nwould_format = ["MD009"]\n',
+            encoding="utf-8",
+        )
+        code, _, _ = run_format("# Title\n\nsome text   \n", extra_args=["--config", str(config)])
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text   \n"
+
+    def test_not_format_vetoes_engine_rule(self, run_format, tmp_path):
+        config = tmp_path / "notfmt.toml"
+        config.write_text('[format]\nnot_format = ["MD009"]\n', encoding="utf-8")
+        code, _, _ = run_format("# Title\n\nsome text   \n", extra_args=["--config", str(config)])
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text   \n"
+
+    def test_not_format_layer_skips_engine_fixing(self, run_format, tmp_path):
+        config = tmp_path / "layer.toml"
+        config.write_text('[format]\nnot_format = ["lint"]\n', encoding="utf-8")
+        code, _, _ = run_format("# Title\n\nsome text   \n", extra_args=["--config", str(config)])
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text   \n"

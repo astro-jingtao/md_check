@@ -31,7 +31,7 @@ md-check format [paths ...] [--check | --diff]
                 [--config FILE] [--no-runtime-download]
 ```
 
-Rewrites documents in place: md-check's own formatters first (frontmatter repair into the declared dialect, CJK-Latin spacing), then markdownlint-cli2's fixers when `[format] markdownlint_fix` is on (the default). The engine fixer runs under the same rule selection the check flow reports — rules the effective `ignore` vetoes are not fixed, files under a narrow `select` are not fixed at all. Document discovery matches the check command; line endings of each file are preserved.
+Rewrites documents in place: md-check's own formatters first (frontmatter repair into the declared dialect, CJK-Latin spacing), then markdownlint-cli2's fixers when `[format] markdownlint_fix` is on (the default). The engine fixer runs under the same rule selection the check flow reports — rules the effective `ignore` vetoes are not fixed, files under a narrow `select` are not fixed at all — shaped further by `[format] would_format` / `not_format` (the three content-rewriting fixers MD010, MD014, MD044 are fix-off until `would_format` names them; see docs/config.md). Document discovery matches the check command; line endings of each file are preserved.
 
 | Flag | Meaning |
 | --- | --- |
