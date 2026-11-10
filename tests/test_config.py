@@ -19,6 +19,7 @@ from md_check.config import (
     RequiredTitle,
     UrlOverrides,
     apply_lint_handling,
+    effective_content,
     effective_lint,
     effective_reference,
     effective_render,
@@ -73,6 +74,21 @@ class TestFormatSection:
     def test_non_boolean_value_is_rejected(self, tmp_path):
         with pytest.raises(ConfigError, match="must be a boolean"):
             load(tmp_path, "[format]\nmarkdownlint_fix = 'nope'\n")
+
+
+class TestFrontmatterFormatKey:
+    def test_declared_dialect_round_trips(self, tmp_path):
+        config = load(tmp_path, '[global.content.frontmatter]\nformat = "toml"\n')
+        assert config.content.frontmatter.format == "toml"
+
+    def test_unknown_dialect_is_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match=r"frontmatter\.format"):
+            load(tmp_path, '[global.content.frontmatter]\nformat = "xml"\n')
+
+    def test_per_file_override_scopes_the_dialect(self, tmp_path):
+        config = load(tmp_path, '[per-file."docs/*.md".content.frontmatter]\nformat = "json"\n')
+        assert effective_content(config, "docs/a.md").frontmatter.format == "json"
+        assert effective_content(config, "other.md").frontmatter.format == "yaml"
 
 
 class TestValidValues:

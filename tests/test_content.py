@@ -235,3 +235,78 @@ class TestPerFileContent:
         }
         findings = self._run(tmp_path, "docs/a.md", "---\nauthor: X\n---\n", per_file)
         assert [f.rule for f in findings] == ["content.frontmatter-missing-key"]
+
+
+class TestFrontmatterDialects:
+    """The declared-dialect model: yaml (---), toml (+++), json (---)."""
+
+    def test_toml_block_in_yaml_project_is_dialect_finding(self, tmp_path):
+        result = check(tmp_path, '+++\ntitle = "T"\n+++\n\n# H\n')
+        assert [r for r, _ in result] == ["content.frontmatter-dialect"]
+        assert "toml" in result[0][1]
+
+    def test_toml_body_under_yaml_fences_is_detected(self, tmp_path):
+        result = check(tmp_path, '---\ntitle = "T"\n---\n')
+        assert [r for r, _ in result] == ["content.frontmatter-dialect"]
+        assert "toml" in result[0][1]
+
+    def test_scalar_body_is_invalid_not_misdialect(self, tmp_path):
+        result = check(tmp_path, "---\njust-a-string\n---\n")
+        assert [r for r, _ in result] == ["content.frontmatter-invalid"]
+        assert "mapping" in result[0][1]
+
+    def test_declared_toml_block_passes(self, tmp_path):
+        cfg = ContentConfig(frontmatter=FrontmatterConfig(format="toml", required=["title"]))
+        result = check(tmp_path, '+++\ntitle = "T"\n+++\n', cfg)
+        assert result == []
+
+    def test_yaml_body_in_toml_project_is_dialect_finding(self, tmp_path):
+        cfg = ContentConfig(frontmatter=FrontmatterConfig(format="toml"))
+        result = check(tmp_path, "---\ntitle: T\n---\n", cfg)
+        assert [r for r, _ in result] == ["content.frontmatter-dialect"]
+        assert "yaml" in result[0][1]
+        assert "toml" in result[0][1]
+
+    def test_json_block_passes_under_declared_json(self, tmp_path):
+        cfg = ContentConfig(frontmatter=FrontmatterConfig(format="json", required=["title"]))
+        result = check(tmp_path, '---\n{"title": "T"}\n---\n', cfg)
+        assert result == []
+
+    def test_yaml_body_in_json_project_is_dialect_finding(self, tmp_path):
+        cfg = ContentConfig(frontmatter=FrontmatterConfig(format="json"))
+        result = check(tmp_path, "---\ntitle: T\n---\n", cfg)
+        assert [r for r, _ in result] == ["content.frontmatter-dialect"]
+
+    def test_json_list_body_is_invalid(self, tmp_path):
+        cfg = ContentConfig(frontmatter=FrontmatterConfig(format="json"))
+        result = check(tmp_path, "---\n[1, 2]\n---\n", cfg)
+        assert [r for r, _ in result] == ["content.frontmatter-invalid"]
+        assert "mapping" in result[0][1]
+
+    def test_invalid_toml_reports_declared_error(self, tmp_path):
+        cfg = ContentConfig(frontmatter=FrontmatterConfig(format="toml"))
+        # A leading unterminated quote fails every dialect, so the declared
+        # dialect's own wording is reported.
+        result = check(tmp_path, '+++\n"title\n+++\n', cfg)
+        assert [r for r, _ in result] == ["content.frontmatter-invalid"]
+        assert "TOML" in result[0][1]
+
+    def test_toml_garbage_that_is_a_yaml_scalar_reports_mapping(self, tmp_path):
+        cfg = ContentConfig(frontmatter=FrontmatterConfig(format="toml"))
+        result = check(tmp_path, "+++\ntitle =\n+++\n", cfg)
+        assert [r for r, _ in result] == ["content.frontmatter-invalid"]
+        assert "mapping" in result[0][1]
+
+    def test_required_keys_checked_in_toml_block(self, tmp_path):
+        cfg = ContentConfig(frontmatter=FrontmatterConfig(required=["title"]))
+        result = check(tmp_path, '+++\nauthor = "X"\n+++\n', cfg)
+        assert [r for r, _ in result] == [
+            "content.frontmatter-dialect",
+            "content.frontmatter-missing-key",
+        ]
+
+    def test_toml_block_body_excluded_from_prose_scan(self, tmp_path):
+        cfg = ContentConfig(forbidden_words=["TODO"])
+        result = check(tmp_path, '+++\nnote = "TODO"\n+++\n\nprose\n', cfg)
+        # Only the dialect finding fires — the block's body is not prose.
+        assert [r for r, _ in result] == ["content.frontmatter-dialect"]

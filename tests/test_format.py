@@ -127,3 +127,71 @@ class TestConfig:
         code = main(["format", "--config", str(config), str(doc)])
         assert code == 2
         assert "unknown keys" in capsys.readouterr().err
+
+
+class TestFrontmatterRepair:
+    """format rewrites a misdialected frontmatter block in the project's
+    dialect; a block already valid in it is left byte-identical."""
+
+    def repair(self, tmp_path, capsys, doc_text: str, config_extra: str = ""):
+        doc = tmp_path / "doc.md"
+        doc.write_text(doc_text, encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF + config_extra, encoding="utf-8")
+        code = main(["format", "--config", str(config), str(doc)])
+        captured = capsys.readouterr()
+        return code, captured.err, doc.read_text(encoding="utf-8")
+
+    def test_toml_body_under_yaml_fences_becomes_yaml(self, tmp_path, capsys):
+        code, _, text = self.repair(tmp_path, capsys, '---\ntitle = "T"\n---\n\n# H\n')
+        assert code == 0
+        assert text == "---\ntitle: T\n---\n\n# H\n"
+
+    def test_toml_block_in_yaml_project_becomes_yaml_fences(self, tmp_path, capsys):
+        code, _, text = self.repair(tmp_path, capsys, '+++\ntitle = "T"\n+++\nbody\n')
+        assert code == 0
+        assert text == "---\ntitle: T\n---\nbody\n"
+
+    def test_yaml_block_in_toml_project_becomes_toml(self, tmp_path, capsys):
+        code, _, text = self.repair(
+            tmp_path,
+            capsys,
+            "---\ntitle: T\n---\nbody\n",
+            config_extra='[global.content.frontmatter]\nformat = "toml"\n',
+        )
+        assert code == 0
+        assert text == '+++\ntitle = "T"\n+++\nbody\n'
+
+    def test_yaml_body_in_json_project_becomes_json(self, tmp_path, capsys):
+        code, _, text = self.repair(
+            tmp_path,
+            capsys,
+            "---\ntitle: T\n---\nbody\n",
+            config_extra='[global.content.frontmatter]\nformat = "json"\n',
+        )
+        assert code == 0
+        assert text == '---\n{\n  "title": "T"\n}\n---\nbody\n'
+
+    def test_valid_yaml_block_is_untouched(self, tmp_path, capsys):
+        original = "---\n# comment\ntitle: T   # trailing\n---\nbody\n"
+        code, err, text = self.repair(tmp_path, capsys, original)
+        assert code == 0
+        assert text == original
+        assert err == ""
+
+    def test_scalar_body_is_not_repaired(self, tmp_path, capsys):
+        code, _, text = self.repair(tmp_path, capsys, "---\njust-a-string\n---\nbody\n")
+        assert code == 0
+        assert text == "---\njust-a-string\n---\nbody\n"
+
+    def test_check_previews_the_repair(self, tmp_path, capsys):
+        original = '---\ntitle = "T"\n---\nbody\n'
+        doc = tmp_path / "doc.md"
+        doc.write_text(original, encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--check", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 1
+        assert "would reformat" in out
+        assert doc.read_text(encoding="utf-8") == original

@@ -36,6 +36,11 @@ GLOBAL_SECTION_NAMES = frozenset({"files", "render", "reference", "content", "li
 #: ``ignore`` treats them as plain text, ``forbid`` flags every occurrence.
 LATEX_DELIMITER_MODES = frozenset({"parse", "ignore", "forbid"})
 
+#: Values of ``[global.content.frontmatter] format``: the dialect a
+#: project's frontmatter blocks are written in. ``yaml`` and ``json`` open
+#: with ``---``, ``toml`` opens with ``+++``.
+FRONTMATTER_DIALECTS = frozenset({"yaml", "toml", "json"})
+
 #: Check areas a ``[per-file."<glob>"]`` section may carry — ``[global]``
 #: minus ``files``.
 PER_FILE_SECTION_NAMES = frozenset({"render", "reference", "content", "lint"})
@@ -196,8 +201,16 @@ class FormatConfig:
 
 @dataclass
 class FrontmatterConfig:
-    """Frontmatter content rules."""
+    """Frontmatter content rules.
 
+        ``format`` is the dialect a project's frontmatter blocks are written
+        in (``yaml`` | ``toml`` | ``json``; see :data:`FRONTMATTER_DIALECTS`).
+        A block written in another dialect — TOML bodies under ``---``, a
+    //! ``+++`` block in a YAML project — is detected and flagged; ``md-check
+        format`` rewrites it in the project's dialect.
+    """
+
+    format: str = "yaml"
     required: list[str] = field(default_factory=list)
 
 
@@ -233,6 +246,7 @@ class ContentOverrides:
 
     forbidden_words: list[str] | None = None
     alt_min_length: int | None = None
+    frontmatter_format: str | None = None
     frontmatter_required: list[str] | None = None
     required_titles: list[RequiredTitle] | None = None
 
@@ -241,6 +255,7 @@ class ContentOverrides:
         return ContentOverrides(
             forbidden_words=_last_set(self.forbidden_words, later.forbidden_words),
             alt_min_length=_last_set(self.alt_min_length, later.alt_min_length),
+            frontmatter_format=_last_set(self.frontmatter_format, later.frontmatter_format),
             frontmatter_required=_last_set(self.frontmatter_required, later.frontmatter_required),
             required_titles=_last_set(self.required_titles, later.required_titles),
         )
@@ -516,9 +531,12 @@ def effective_content(config: Config, file: str) -> ContentConfig:
         if merged.alt_min_length is None
         else merged.alt_min_length,
         frontmatter=FrontmatterConfig(
+            format=base.frontmatter.format
+            if merged.frontmatter_format is None
+            else merged.frontmatter_format,
             required=base.frontmatter.required
             if merged.frontmatter_required is None
-            else merged.frontmatter_required
+            else merged.frontmatter_required,
         ),
         required_titles=base.required_titles
         if merged.required_titles is None
@@ -704,7 +722,10 @@ def _build_content(path: Path, global_table: dict, config: Config) -> None:
     config.content = ContentConfig(
         forbidden_words=overrides.forbidden_words or [],
         alt_min_length=overrides.alt_min_length if overrides.alt_min_length is not None else 0,
-        frontmatter=FrontmatterConfig(required=overrides.frontmatter_required or []),
+        frontmatter=FrontmatterConfig(
+            format=overrides.frontmatter_format or "yaml",
+            required=overrides.frontmatter_required or [],
+        ),
         required_titles=overrides.required_titles or [],
     )
 
@@ -728,10 +749,19 @@ def _content_overrides(path: Path, table: dict, where: str) -> ContentOverrides:
         overrides.alt_min_length = _alt_min_length(path, table, where)
     if "frontmatter" in table:
         frontmatter = _table(path, table, "frontmatter", where)
-        unknown = set(frontmatter) - {"required"}
+        unknown = set(frontmatter) - {"format", "required"}
         if unknown:
             msg = f"{path}: {where}.frontmatter: unknown keys {sorted(unknown)}"
             raise ConfigError(msg)
+        if "format" in frontmatter:
+            value = _expect_str(path, frontmatter, "format", f"{where}.frontmatter")
+            if value not in FRONTMATTER_DIALECTS:
+                msg = (
+                    f"{path}: {where}.frontmatter.format: {value!r} is not one of "
+                    f"{sorted(FRONTMATTER_DIALECTS)}"
+                )
+                raise ConfigError(msg)
+            overrides.frontmatter_format = value
         if "required" in frontmatter:
             overrides.frontmatter_required = _expect_str_list(
                 path, frontmatter, "required", f"{where}.frontmatter"

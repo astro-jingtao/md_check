@@ -198,7 +198,7 @@ Content asks whether project rules on the document's content are satisfied. Each
 
 ### `content.frontmatter-invalid` — built-in
 
-Flags a frontmatter block (the document's first line is exactly `---`, closed by a later `---` or `...` line) that never closes, whose body is not valid YAML, or whose YAML is not a mapping of keys to values. The body is parsed with a real YAML parser (`yaml.safe_load`), and a parse failure is reported with the parser's own defect wording, anchored at the offending line of the frontmatter body.
+Flags a frontmatter block that never closes, whose body does not parse under the project's declared dialect (`[global.content.frontmatter] format`, default `yaml`), or that parses to something other than a mapping of keys to values. The body is parsed with the dialect's real parser (`yaml.safe_load`, `tomllib`, `json`), and a parse failure is reported with the parser's own defect wording, anchored at the offending line of the frontmatter body. A block opens with `---` (yaml, json) or `+++` (toml) and closes with the same delimiter (`---` also accepts the YAML `...`).
 
 ````markdown
 ---
@@ -207,6 +207,17 @@ title: [unclosed flow
 ````
 
 Reported as: `doc.md:2: warn: content.frontmatter-invalid: frontmatter is not valid YAML: expected ',' or ']', but got '<stream end>'`.
+
+### `content.frontmatter-dialect` — built-in
+
+Flags a frontmatter block written in a dialect other than the declared one: a body that parses under the declared dialect but sits between the wrong delimiters, or a body only another dialect accepts — a TOML body under `---` fences, a `+++` block in a YAML project, YAML in a JSON project. The detected dialect is named in the message; `md-check format` rewrites the block in the declared dialect (a block already valid in it is never rewritten — comments, key order, and quoting survive). Required-key checks run on the parsed mapping either way.
+
+```toml
+[global.content.frontmatter]
+format = "toml"   # yaml (default) | toml | json
+```
+
+Reported as: `doc.md:1: warn: content.frontmatter-dialect: frontmatter appears to be toml but the project format is yaml`.
 
 ### `content.frontmatter-missing-key` — built-in
 

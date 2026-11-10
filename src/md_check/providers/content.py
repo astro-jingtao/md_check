@@ -5,23 +5,171 @@ required titles are content rules; markdownlint stops at conventions.
 required_titles covers what markdownlint's MD043 cannot express: MD043
 matches a document's whole heading sequence against a template, never an
 order-free "must contain this title" with level and nesting constraints.
+
+Frontmatter runs under the project's declared dialect
+(``[global.content.frontmatter] format``, default YAML): a block written
+in another dialect — a TOML body under ``---``, a ``+++`` block in a YAML
+project — is detected (:func:`assess_frontmatter`) and flagged under
+``content.frontmatter-dialect``; ``md-check format`` rewrites it in the
+declared dialect (:func:`emit_frontmatter`).
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+import json
+
 from markdown_it.token import Token
+import tomli_w
 import yaml
 
-from md_check.config import ContentConfig, RequiredTitle, effective_content
-from md_check.document import Document, Heading, prose_line_spans
+from md_check.config import ContentConfig, FrontmatterConfig, RequiredTitle, effective_content
+from md_check.document import (
+    Document,
+    Heading,
+    canonical_frontmatter_opener,
+    detect_frontmatter_dialect,
+    parse_frontmatter_body,
+    prose_line_spans,
+)
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
 
 RULE_FRONTMATTER_INVALID = "content.frontmatter-invalid"
 RULE_FRONTMATTER_KEY = "content.frontmatter-missing-key"
+RULE_FRONTMATTER_DIALECT = "content.frontmatter-dialect"
 RULE_REQUIRED_TITLE = "content.required-title"
 RULE_FORBIDDEN_WORD = "content.forbidden-word"
 RULE_ALT_SHORT = "content.image-alt-short"
+
+
+@dataclass(frozen=True)
+class FrontmatterAssessment:
+    """The verdict on one document's frontmatter against the declared format.
+
+    ``findings`` carries every defect (empty when the block is absent or
+    clean); ``data`` is the parsed mapping when one is available — under
+    the declared dialect, or under ``dialect`` when the block is written
+    in another dialect and awaits repair.
+    """
+
+    dialect: str | None
+    data: dict | None
+    findings: list[Finding]
+
+
+def assess_frontmatter(doc: Document, frontmatter: FrontmatterConfig) -> FrontmatterAssessment:
+    """Parse a leading frontmatter block and classify it against the
+    declared dialect: clean, wrong dialect (detected and named), or invalid.
+
+    A block that parses under the declared dialect but sits between the
+    wrong delimiters, or that parses only under another dialect, is a
+    dialect finding carrying the parsed mapping — ``md-check format``
+    re-emits it in the declared dialect. A body no dialect parses is an
+    invalid finding with the declared dialect's own error wording.
+    """
+    if doc.frontmatter_range is None:
+        return FrontmatterAssessment(dialect=None, data=None, findings=[])
+    file = str(doc.path)
+    start, end = doc.frontmatter_range
+    if end is None:
+        return FrontmatterAssessment(
+            dialect=None,
+            data=None,
+            findings=[
+                Finding(
+                    file=file,
+                    line=start + 1,
+                    severity=Severity.WARN,
+                    rule=RULE_FRONTMATTER_INVALID,
+                    message="frontmatter block opened but never closed",
+                )
+            ],
+        )
+    declared = frontmatter.format
+    body = doc.frontmatter_body() or ""
+    value, error = parse_frontmatter_body(body, declared)
+    if value is None and error is None:
+        value = {}  # an empty body is an empty mapping, never a dialect error
+    if error is None and isinstance(value, dict):
+        expected = canonical_frontmatter_opener(declared)
+        if doc.frontmatter_opener != expected:
+            return FrontmatterAssessment(
+                dialect=declared,
+                data=value,
+                findings=[
+                    Finding(
+                        file=file,
+                        line=start + 1,
+                        severity=Severity.WARN,
+                        rule=RULE_FRONTMATTER_DIALECT,
+                        message=(
+                            f"frontmatter is valid {declared} but is "
+                            f"{doc.frontmatter_opener}-delimited, not {expected}"
+                        ),
+                    )
+                ],
+            )
+        return FrontmatterAssessment(dialect=declared, data=value or {}, findings=[])
+    detected = detect_frontmatter_dialect(body)
+    if detected is not None:
+        source, data = detected
+        return FrontmatterAssessment(
+            dialect=source,
+            data=data,
+            findings=[
+                Finding(
+                    file=file,
+                    line=start + 1,
+                    severity=Severity.WARN,
+                    rule=RULE_FRONTMATTER_DIALECT,
+                    message=f"frontmatter appears to be {source} but the project format is {declared}",
+                )
+            ],
+        )
+    if _parses_somewhere(body):
+        message = "frontmatter must be a mapping of keys to values"
+        line = start + 1
+    else:
+        message = f"frontmatter is not valid {declared.upper()}: {error.detail}"
+        line = start + 1 + error.line if error.line is not None else start + 1
+    return FrontmatterAssessment(
+        dialect=None,
+        data=None,
+        findings=[
+            Finding(
+                file=file,
+                line=line,
+                severity=Severity.WARN,
+                rule=RULE_FRONTMATTER_INVALID,
+                message=message,
+            )
+        ],
+    )
+
+
+def _parses_somewhere(body: str) -> bool:
+    """True when some dialect parses the body (to a non-mapping value)."""
+    return any(
+        parse_frontmatter_body(body, dialect)[1] is None for dialect in ("yaml", "toml", "json")
+    )
+
+
+def emit_frontmatter(data: dict, dialect: str) -> list[str]:
+    """A frontmatter block's lines (opener, body, closer) in one dialect.
+
+    Raises :class:`TypeError`/:class:`ValueError` when ``data`` holds a
+    value the dialect cannot serialize (a TOML date into JSON, for
+    example); callers skip the repair and leave the finding in place.
+    """
+    if dialect == "toml":
+        body = tomli_w.dumps(data)
+    elif dialect == "json":
+        body = json.dumps(data, indent=2, ensure_ascii=False)
+    else:
+        body = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    opener = canonical_frontmatter_opener(dialect)
+    return [opener, *body.splitlines(), opener]
 
 
 def check_documents(docs: list[Document], context: CheckContext) -> list[Finding]:
@@ -43,75 +191,21 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
 
 def _check_frontmatter(doc: Document, content: ContentConfig) -> list[Finding]:
     """Validate a leading frontmatter block and its required keys."""
-    if doc.frontmatter_range is None:
-        return []
-    start, end = doc.frontmatter_range
-    file = str(doc.path)
-    if end is None:
-        return [
+    assessment = assess_frontmatter(doc, content.frontmatter)
+    findings = list(assessment.findings)
+    if assessment.data is not None:
+        missing = [key for key in content.frontmatter.required if key not in assessment.data]
+        findings.extend(
             Finding(
-                file=file,
-                line=start + 1,
+                file=str(doc.path),
+                line=doc.frontmatter_range[0] + 1,
                 severity=Severity.WARN,
-                rule=RULE_FRONTMATTER_INVALID,
-                message="frontmatter block opened but never closed",
+                rule=RULE_FRONTMATTER_KEY,
+                message=f"frontmatter is missing required key '{key}'",
             )
-        ]
-    body = "\n".join(doc.lines[1 : end - 1])
-    try:
-        data = yaml.safe_load(body)
-    except yaml.YAMLError as err:
-        return [_yaml_finding(file, start, err)]
-    if data is None:
-        data = {}
-    if not isinstance(data, dict):
-        return [
-            Finding(
-                file=file,
-                line=start + 1,
-                severity=Severity.WARN,
-                rule=RULE_FRONTMATTER_INVALID,
-                message="frontmatter must be a mapping of keys to values",
-            )
-        ]
-    missing = [key for key in content.frontmatter.required if key not in data]
-    return [
-        Finding(
-            file=file,
-            line=start + 1,
-            severity=Severity.WARN,
-            rule=RULE_FRONTMATTER_KEY,
-            message=f"frontmatter is missing required key '{key}'",
+            for key in missing
         )
-        for key in missing
-    ]
-
-
-def _yaml_finding(file: str, start: int, err: yaml.YAMLError) -> Finding:
-    """Map a YAML error onto an anchored frontmatter-invalid finding.
-
-    The frontmatter body is parsed for real (``yaml.safe_load``), so marked
-    errors — scanner/parser failures — carry the offending position inside
-    the body, which starts one line below the opening ``---``; the finding
-    anchors there. Unmarked errors anchor at the block's first line. The
-    message states the parser's own defect wording (``expected ',' or ']'``),
-    not the str(err) context preamble.
-    """
-    line = start + 1
-    detail = str(err).splitlines()[0]
-    if isinstance(err, yaml.MarkedYAMLError):
-        mark = err.problem_mark or err.context_mark
-        if mark is not None:
-            line = start + 2 + mark.line
-        if err.problem:
-            detail = err.problem
-    return Finding(
-        file=file,
-        line=line,
-        severity=Severity.WARN,
-        rule=RULE_FRONTMATTER_INVALID,
-        message=f"frontmatter is not valid YAML: {detail}",
-    )
+    return findings
 
 
 def _check_required_titles(doc: Document, content: ContentConfig) -> list[Finding]:

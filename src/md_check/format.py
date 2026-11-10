@@ -22,9 +22,9 @@ from collections.abc import Callable
 import difflib
 from pathlib import Path
 
-from md_check.config import Config
+from md_check.config import Config, effective_content
 from md_check.document import Document, discover
-from md_check.providers import style_markdownlint
+from md_check.providers import content, style_markdownlint
 from md_check.providers.base import CheckContext
 from md_check.report import emit
 
@@ -35,6 +35,31 @@ Formatter = Callable[[Document, Config], str]
 
 #: md-check's own formatters, in run order.
 OWN_FORMATTERS: list[Formatter] = []
+
+
+def format_frontmatter(doc: Document, config: Config) -> str:
+    """Rewrite a misdialected frontmatter block in the project's dialect.
+
+    Only blocks the check flow flags change: a block already valid in the
+    declared dialect is left byte-identical (comments, key order, and
+    quoting style survive). A mapping the target dialect cannot serialize
+    (a TOML date into JSON) skips the repair; the finding stays for the
+    check flow to report.
+    """
+    effective = effective_content(config, str(doc.path))
+    assessment = content.assess_frontmatter(doc, effective.frontmatter)
+    if not assessment.findings or assessment.data is None:
+        return doc.text
+    try:
+        block = content.emit_frontmatter(assessment.data, effective.frontmatter.format)
+    except (TypeError, ValueError):
+        return doc.text
+    lines = [*block, *doc.lines[doc.frontmatter_range[1] :]]
+    text = "\n".join(lines)
+    return text + "\n" if doc.text.endswith("\n") else text
+
+
+OWN_FORMATTERS.append(format_frontmatter)
 
 
 def run_format(

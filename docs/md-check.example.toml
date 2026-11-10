@@ -38,6 +38,7 @@ forbidden_words = ["TODO", "FIXME"]   # empty list runs no scan
 alt_min_length = 0                    # 0 disables the alt-length check
 
 [global.content.frontmatter]
+format = "yaml"             # yaml (--- fences) | toml (+++ fences) | json
 required = ["title"]        # checked only when the document has frontmatter
 
 [[global.content.required_titles]]

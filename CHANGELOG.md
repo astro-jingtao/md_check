@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Frontmatter speaks three dialects: `[global.content.frontmatter] format`
+  (`yaml` — the default, `toml`, `json`) declares the one a project writes
+  in; `+++` … `+++` blocks are recognized (Hugo-style TOML). A block written
+  in another dialect — a TOML body under `---`, a `+++` block in a YAML
+  project, YAML in a JSON project — is detected and flagged under the new
+  `content.frontmatter-dialect` rule, and `md-check format` rewrites it in
+  the declared dialect (a block already valid in it is left byte-identical).
+  `content.frontmatter-invalid` now reports the declared dialect's own
+  parse errors (TOML and JSON bodies included) and keeps anchoring at the
+  parser's offending line.
+
 - `md-check format` — the check command's write-side twin, ruff-style:
   rewrites documents in place, with `--check` (report what would change,
   write nothing, exit 1 when any) and `--diff` (unified diffs, no writes).

@@ -13,13 +13,16 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from fnmatch import fnmatch
+import json
 from pathlib import Path, PurePosixPath
 import re
+import tomllib
 from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from mdit_py_plugins.dollarmath import dollarmath_plugin
+import yaml
 
 #: Directory names never descended into during directory discovery.
 SKIP_DIRS = frozenset({"node_modules", "__pycache__"})
@@ -61,6 +64,82 @@ def github_slug(text: str) -> str:
     """
     stripped = re.sub(r"[^\w\- ]", "", text.lower(), flags=re.UNICODE)
     return stripped.replace(" ", "-")
+
+
+@dataclass(frozen=True)
+class FrontmatterError:
+    """One frontmatter parse failure: the parser's defect wording and the
+    1-based body line it points at (None when the parser names none)."""
+
+    detail: str
+    line: int | None
+
+
+def canonical_frontmatter_opener(dialect: str) -> str:
+    """The delimiter line a frontmatter dialect opens and closes with."""
+    return "+++" if dialect == "toml" else "---"
+
+
+def parse_frontmatter_body(
+    body: str, dialect: str
+) -> tuple[object | None, FrontmatterError | None]:
+    """Parse a frontmatter body under one dialect.
+
+    Returns ``(value, None)`` on success — the value may be anything the
+    dialect produces; valid frontmatter is a mapping — and ``(None,
+    error)`` on a parse error, with the parser's own defect wording
+    (``expected ',' or ']'``, not the str(err) context preamble) and the
+    1-based body line it anchors to, when the parser marks one.
+    """
+    if dialect == "toml":
+        try:
+            return tomllib.loads(body), None
+        except tomllib.TOMLDecodeError as err:
+            return None, FrontmatterError(str(err), _toml_error_line(str(err)))
+    if dialect == "json":
+        try:
+            return json.loads(body), None
+        except json.JSONDecodeError as err:
+            return None, FrontmatterError(err.msg, err.lineno)
+    try:
+        return yaml.safe_load(body), None
+    except yaml.YAMLError as err:
+        return None, _yaml_error(err)
+
+
+def _yaml_error(err: yaml.YAMLError) -> FrontmatterError:
+    """A YAML failure with its marked line, when the parser marks one."""
+    if isinstance(err, yaml.MarkedYAMLError):
+        mark = err.problem_mark or err.context_mark
+        return FrontmatterError(
+            err.problem or str(err).splitlines()[0],
+            mark.line + 1 if mark is not None else None,
+        )
+    return FrontmatterError(str(err).splitlines()[0], None)
+
+
+def _toml_error_line(message: str) -> int | None:
+    """The line tomllib's own message names, when it names one."""
+    match = re.search(r"line (\d+)", message)
+    return int(match.group(1)) if match else None
+
+
+def detect_frontmatter_dialect(body: str) -> tuple[str, dict] | None:
+    """The first dialect a body parses under as a mapping: yaml, toml, json.
+
+    A scalar or list body parses under yaml but is not frontmatter, so the
+    search demands a mapping; JSON bodies parse as YAML first (JSON is a
+    YAML subset), which affects only the reported dialect name, never the
+    value. An empty body is no dialect's mapping, and None is returned —
+    the caller treats it as an empty block, not a dialect error.
+    """
+    if not body.strip():
+        return None
+    for dialect in ("yaml", "toml", "json"):
+        value, error = parse_frontmatter_body(body, dialect)
+        if error is None and isinstance(value, dict):
+            return dialect, value
+    return None
 
 
 @dataclass(frozen=True)
@@ -120,7 +199,12 @@ class Document:
         self.text = text.lstrip("\ufeff")
         self.lines = self.text.splitlines()
         self.tokens = make_parser().parse(self.text)
-        self.frontmatter_range = self._find_frontmatter()
+        self.frontmatter_opener = self.lines[0].strip() if self.lines else ""
+        if self.frontmatter_opener in ("---", "+++"):
+            self.frontmatter_range = self._find_frontmatter()
+        else:
+            self.frontmatter_opener = None
+            self.frontmatter_range = None
 
     @property
     def base_dir(self) -> Path:
@@ -130,16 +214,22 @@ class Document:
     def _find_frontmatter(self) -> tuple[int, int | None]:
         """Return the (start, end) line span of a leading frontmatter block.
 
-        The span covers the opening ``---`` line up to and including the
-        closing ``---`` (or ``...``) line, 0-based. None when the document
-        does not start with ``---``; an unclosed block yields end None.
+        The span covers the opening delimiter line (``self.frontmatter_opener``,
+        already narrowed to ``---`` or ``+++`` by the caller) up to and
+        including the matching closer — ``---`` also accepts the YAML ``...``
+        document end — 0-based. An unclosed block yields end None.
         """
-        if not self.lines or self.lines[0].strip() != "---":
-            return None
+        closers = ("---", "...") if self.frontmatter_opener == "---" else ("+++",)
         for idx in range(1, len(self.lines)):
-            if self.lines[idx].strip() in ("---", "..."):
+            if self.lines[idx].strip() in closers:
                 return (0, idx + 1)
         return (0, None)
+
+    def frontmatter_body(self) -> str | None:
+        """The text between the delimiters of a closed frontmatter block."""
+        if self.frontmatter_range is None or self.frontmatter_range[1] is None:
+            return None
+        return "\n".join(self.lines[1 : self.frontmatter_range[1] - 1])
 
     def headings(self) -> list[Heading]:
         """Extract all headings with base slugs, in document order."""
