@@ -14,15 +14,19 @@ defect until the project says so via ``[global.lint.severity]``.
 The same invocation machinery drives the fixer for ``md-check format``
 (:func:`fix_documents`): the engine's ``--fix`` rewrites the files passed
 to it, under the identical configuration the check flow uses plus the
-rules md-check's own handling vetoes, disabled for the fix.
+rules md-check's own handling vetoes, disabled for the fix. The files it
+rewrites are sibling copies, never the documents themselves — the engine
+phase returns text, and the format flow alone writes documents.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 
 import nodejs_wheel
@@ -65,8 +69,20 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     return findings
 
 
-def fix_documents(docs: list[Document], context: CheckContext) -> None:
-    """Fix lint findings in place with markdownlint-cli2 ``--fix``.
+def fix_documents(docs: list[Document], context: CheckContext) -> dict[Path, str]:
+    """Fix lint findings on sibling copies; return each document's fixed text.
+
+    markdownlint-cli2 has no fixing dry-run and fixes the files it is given
+    in place, so the fixer never runs against the documents themselves:
+    every fixable document is staged as a sibling copy in its own directory
+    — the engine discovers ``.markdownlint*`` configuration files relative
+    to each file's directory chain, so a copy anywhere else would be fixed
+    under a different configuration — the engine fixes the copies, and the
+    copies' text is returned with the originals untouched. Preview and
+    write runs therefore differ only in what the caller does with the
+    result. Copies are named ``<file>.mdc-fmt-<token>`` — no Markdown
+    suffix, so a hard crash's leftovers are never discovered as documents —
+    and removed in a ``finally``.
 
     The engine fixes only what it is configured to report; md-check's own
     rule handling joins in translated form, so the fixer never rewrites
@@ -85,11 +101,28 @@ def fix_documents(docs: list[Document], context: CheckContext) -> None:
     """
     docs = _fixable(docs, context.config)
     if not docs:
-        return
+        return {}
     package_dir = context.runtimes["markdownlint"]
     cli = package_dir / "node_modules" / "markdownlint-cli2" / "markdownlint-cli2-bin.mjs"
-    for start in range(0, len(docs), BATCH_SIZE):
-        _run_batch(cli, docs[start : start + BATCH_SIZE], {}, context, fix=True)
+    token = secrets.token_hex(4)
+    siblings: dict[Path, Path] = {}
+    try:
+        for doc in docs:
+            sibling = doc.absolute_path.with_name(f"{doc.absolute_path.name}.mdc-fmt-{token}")
+            sibling.write_bytes(doc.text.encode("utf-8"))
+            siblings[doc.absolute_path] = sibling
+        for start in range(0, len(docs), BATCH_SIZE):
+            batch = docs[start : start + BATCH_SIZE]
+            _run_batch(cli, batch, {}, context, fix=True, fix_names=siblings.get)
+        return {doc.absolute_path: _read_fixed(siblings[doc.absolute_path]) for doc in docs}
+    finally:
+        for sibling in siblings.values():
+            sibling.unlink(missing_ok=True)
+
+
+def _read_fixed(path: Path) -> str:
+    """A fixed copy's text: decoded, any byte-order mark dropped."""
+    return path.read_text(encoding="utf-8", errors="replace").lstrip("﻿")
 
 
 def _fixable(docs: list[Document], config: Config) -> list[Document]:
@@ -141,7 +174,9 @@ def _run_batch(
     batch: list[Document],
     by_path: dict[Path, Document],
     context: CheckContext,
+    *,
     fix: bool = False,
+    fix_names: Callable[[Path], Path] | None = None,
 ) -> list[Finding]:
     """Run one markdownlint-cli2 invocation over a batch of documents.
 
@@ -155,14 +190,16 @@ def _run_batch(
     working directory. The process runs with the config file's directory as
     working directory, so those spellings stay project-relative, exactly as
     in a project-run markdownlint-cli2. With ``fix``, the same invocation
-    carries ``--fix`` and additionally disables, per file, the exact
-    markdownlint ids the effective ignore lists veto — findings are not
-    collected (remaining violations are the check flow's to report).
+    carries ``--fix``, fixes ``fix_names``-spelled targets instead of the
+    documents (sibling copies; identity when None), and additionally
+    disables, per file, the exact markdownlint ids the effective ignore
+    lists veto — findings are not collected (remaining violations are the
+    check flow's to report).
     """
     run_cwd = (
         context.config.source.parent if context.config.source is not None else Path.cwd()
     ).resolve()
-    overrides = _per_file_overrides(batch, context, run_cwd, fix)
+    overrides = _per_file_overrides(batch, context, run_cwd, fix, fix_names)
     with scratch_dir() as scratch:
         results_path = scratch / "markdownlint-results.json"
         base_config = {
@@ -173,9 +210,10 @@ def _run_batch(
             base_config["overrides"] = overrides
         config_path = scratch / "md-check-base.markdownlint-cli2.jsonc"
         config_path.write_text(json.dumps(base_config, ensure_ascii=False), encoding="utf-8")
+        names = fix_names or (lambda path: path)
         args = [
             str(cli),
-            *(f":{doc.absolute_path}" for doc in batch),
+            *(f":{names(doc.absolute_path)}" for doc in batch),
             "--config",
             str(config_path),
         ]
@@ -210,7 +248,11 @@ def _run_batch(
 
 
 def _per_file_overrides(
-    batch: list[Document], context: CheckContext, run_cwd: Path, fix: bool = False
+    batch: list[Document],
+    context: CheckContext,
+    run_cwd: Path,
+    fix: bool = False,
+    fix_names: Callable[[Path], Path] | None = None,
 ) -> list[dict]:
     """Translate per-file ``markdownlint`` settings into engine overrides.
 
@@ -221,11 +263,14 @@ def _per_file_overrides(
     ``[global.lint.markdownlint.config]`` (markdownlint-cli2 override
     semantics; there is no replace mode). Files sharing one effective table
     share one engine entry, spelled relative to the engine's working
-    directory: the engine applies only the first entry whose filter matches
-    a file, so every file must appear in exactly one entry. With ``fix``,
-    each file's exact-id ignore vetoes join the table as disables, so the
-    fixer runs under the selection the check flow applies.
+    directory — or, when fixing, the ``fix_names`` spelling of the file, so
+    the filter matches the sibling copy the engine fixes: the engine applies
+    only the first entry whose filter matches a file, so every file must
+    appear in exactly one entry. With ``fix``, each file's exact-id ignore
+    vetoes join the table as disables, so the fixer runs under the selection
+    the check flow applies.
     """
+    names = fix_names or (lambda path: path)
     grouped: dict[str, tuple[dict, list[str]]] = {}
     for doc in batch:
         rules = effective_lint(context.config, str(doc.path))
@@ -237,7 +282,7 @@ def _per_file_overrides(
         key = json.dumps(merged, sort_keys=True)
         if key not in grouped:
             grouped[key] = (merged, [])
-        grouped[key][1].append(_engine_relative(doc.absolute_path, run_cwd))
+        grouped[key][1].append(_engine_relative(names(doc.absolute_path), run_cwd))
     return [
         {"filter": names, "config": merged, "combine": "merge"}
         for merged, names in grouped.values()

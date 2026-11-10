@@ -41,7 +41,7 @@ Rewrites documents in place: md-check's own formatters first (frontmatter repair
 | `--config FILE` | read this `.md-check.toml` instead of searching |
 | `--no-runtime-download` | never install npm packages; a missing package stops the run |
 
-`--check` and `--diff` are mutually exclusive. Both preview the full two-phase flow without keeping any change (the original bytes are restored even when the engine fails); a hard crash mid-preview can at worst leave a file formatted — never corrupted — exactly what a completed run would have written.
+`--check` and `--diff` are mutually exclusive. Both preview the full two-phase flow without keeping any change — nothing but the final write-back ever touches the documents: the engine fixes `<file>.mdc-fmt-*` sibling copies in each file's own directory (a copy anywhere else would be fixed under a different `.markdownlint*` configuration chain) and returns their text. A hard crash mid-preview can at worst leave an inert sibling copy behind — never discovered as a document, deletable at any time; the documents themselves stay byte-identical.
 
 Exit codes: `0` success (write mode rewrote what it rewrote; preview modes found nothing to change), `1` preview modes found files that would change, `2` usage, configuration, or environment failure.
 

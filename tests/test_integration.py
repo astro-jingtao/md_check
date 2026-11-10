@@ -283,6 +283,22 @@ class TestFormatEngine:
         assert f"would reformat: {tmp_path / 'doc.md'}" in out
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == original
 
+    def test_preview_leaves_no_sibling_copies(self, run_format, tmp_path):
+        code, _, _ = run_format("# Title\n\nsome text   \n", extra_args=["--check"])
+        assert code == 1
+        assert [path.name for path in sorted(tmp_path.iterdir())] == ["doc.md"]
+
+    def test_engine_fix_preserves_crlf_line_endings(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"# Title\r\n\r\nsome text   \r\n")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["format", str(doc)])
+        capsys.readouterr()
+        assert code == 0
+        assert doc.read_bytes() == b"# Title\r\n\r\nsome text\r\n"
+
     def test_check_clean_file_exits_zero(self, run_format):
         code, out, _ = run_format("# Title\n\ntext\n", extra_args=["--check"])
         assert code == 0

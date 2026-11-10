@@ -4,16 +4,15 @@
 own formatters first — deterministic rewrites md-check itself owns,
 registered in :data:`OWN_FORMATTERS` — then markdownlint-cli2's fixers
 (``[format] markdownlint_fix``, default on: the engine's fixes preserve
-rendering by design). ``--check`` and ``--diff`` preview the same two
-phases and keep nothing: the engine phase still fixes the real files
-(markdownlint-cli2 has no fixing dry-run), the results are read back, and
-the original bytes are restored in a ``finally`` — a crash mid-preview can
-at worst leave a file formatted (never corrupted), exactly what a
-completed format run would have written.
+rendering by design). Neither phase writes the documents before the final
+write-back: the engine fixes sibling copies next to them and returns text
+(``style_markdownlint.fix_documents``), so ``--check`` and ``--diff``
+preview the exact two phases over a pristine tree and differ from a write
+run only in not keeping the result.
 
 The engine fixes only what the lint flow would report: rules the effective
 ``ignore`` vetoes are disabled for the fix, and files under a narrow
-``select`` are not fixed at all (``style_markdownlint.fix_documents``).
+``select`` are not fixed at all.
 """
 
 from __future__ import annotations
@@ -106,31 +105,22 @@ def run_format(
     display = {doc.absolute_path: doc.path for doc in documents}
     originals = {doc.absolute_path: doc.path.read_bytes() for doc in documents}
     original_texts = {doc.absolute_path: doc.text for doc in documents}
-    try:
-        docs = documents
-        for formatter in OWN_FORMATTERS:
-            docs = [_reparse_if_changed(doc, formatter(doc, config)) for doc in docs]
-        final = {doc.absolute_path: doc.text for doc in docs}
-        if config.format.markdownlint_fix and runtimes:
-            _stage(docs, final, original_texts, originals)
-            context = CheckContext(
-                config=config,
-                documents=docs,
-                notify=notify,
-                cache_root=cache_root,
-                runtimes=runtimes,
-            )
-            style_markdownlint.fix_documents(docs, context)
-            final = {
-                doc.absolute_path: doc.path.read_text(encoding="utf-8", errors="replace").lstrip("﻿")
-                for doc in docs
-            }
-        changed = {
-            absolute: text for absolute, text in final.items() if text != original_texts[absolute]
-        }
-    finally:
-        if check or diff:
-            _restore(display, originals)
+    docs = documents
+    for formatter in OWN_FORMATTERS:
+        docs = [_reparse_if_changed(doc, formatter(doc, config)) for doc in docs]
+    final = {doc.absolute_path: doc.text for doc in docs}
+    if config.format.markdownlint_fix and runtimes:
+        context = CheckContext(
+            config=config,
+            documents=docs,
+            notify=notify,
+            cache_root=cache_root,
+            runtimes=runtimes,
+        )
+        final.update(style_markdownlint.fix_documents(docs, context))
+    changed = {
+        absolute: text for absolute, text in final.items() if text != original_texts[absolute]
+    }
     if check:
         lines = [f"would reformat: {display[absolute]}" for absolute in sorted(changed)]
         if lines:
@@ -149,32 +139,6 @@ def run_format(
     if changed:
         notify(f"reformatted {len(changed)} file{'' if len(changed) == 1 else 's'}")
     return 0
-
-
-def _stage(
-    docs: list[Document],
-    final: dict[Path, str],
-    original_texts: dict[Path, str],
-    originals: dict[Path, bytes],
-) -> None:
-    """Write each formatter's result to disk, so the engine fixes the
-    formatted content and not the pre-format original."""
-    for doc in docs:
-        if final[doc.absolute_path] != original_texts[doc.absolute_path]:
-            _write(doc.path, final[doc.absolute_path], originals[doc.absolute_path])
-
-
-def _restore(display: dict[Path, Path], originals: dict[Path, bytes]) -> None:
-    """Put the original bytes back on every file the preview changed.
-
-    Runs in a ``finally``, so an engine failure mid-preview still restores;
-    a hard crash before it can at worst leave formatted (never corrupted)
-    content, exactly what a completed format run would have written.
-    """
-    for absolute, original in originals.items():
-        path = display[absolute]
-        if path.read_bytes() != original:
-            path.write_bytes(original)
 
 
 def _reparse_if_changed(doc: Document, text: str) -> Document:

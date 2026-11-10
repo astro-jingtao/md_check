@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- The format flow's engine phase no longer writes the documents even
+  transiently: markdownlint-cli2 (which has no fixing dry-run) now fixes
+  `<file>.mdc-fmt-*` sibling copies created in each file's own directory —
+  the engine discovers `.markdownlint*` configuration files relative to a
+  linted file's directory chain, so a copy anywhere else would be fixed
+  under a different configuration — and `format` alone writes the results
+  back. Preview modes (`--check`, `--diff`) and write runs therefore differ
+  only in the final write-back; the documents themselves stay byte-identical
+  throughout a preview, and a hard crash at worst leaves an inert sibling
+  copy (no Markdown suffix, never discovered as a document) instead of a
+  formatted file.
+
 - New CLI reference (docs/cli.md, linked from the README): every flag and
   exit code of the check, format, and runtime commands, the subcommand
   dispatch rule, and the `MD_CHECK_CACHE` environment variable.
