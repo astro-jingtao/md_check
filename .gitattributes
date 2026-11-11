@@ -1,0 +1,5 @@
+# Strict LF: text files are normalized to LF in the repository and checked
+# out with LF everywhere; binaries are left alone (text=auto detection).
+# Windows-side tools that rewrite whole files (editors, sweep scripts with
+# implicit newline translation) can no longer flip a repo's line endings.
+* text=auto eol=lf
