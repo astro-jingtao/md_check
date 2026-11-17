@@ -6,6 +6,7 @@ from md_check.config import (
     Config,
     ContentConfig,
     ContentOverrides,
+    ForbiddenWordGroup,
     FrontmatterConfig,
     PerFileRules,
     RequiredTitle,
@@ -13,6 +14,11 @@ from md_check.config import (
 from md_check.finding import Finding
 from md_check.providers import content
 from tests.conftest import make_context, write_doc
+
+
+def ban(*words, title: str | None = None, message: str | None = None) -> list[ForbiddenWordGroup]:
+    """One forbidden-word group of the given words, scope, and message."""
+    return [ForbiddenWordGroup(words=words, title=title, message=message)]
 
 
 def check(tmp_path, text: str, content_cfg: ContentConfig | None = None) -> list[tuple[str, str]]:
@@ -116,34 +122,76 @@ class TestRequiredTitles:
 
 class TestForbiddenWords:
     def test_word_in_prose_flagged_with_position(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=["TODO"])
+        cfg = ContentConfig(forbidden_words=ban("TODO"))
         result = check(tmp_path, "some TODO here\n", cfg)
         assert [r for r, _ in result] == ["content.forbidden-word"]
         assert "TODO" in result[0][1]
 
     def test_word_in_code_block_ignored(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=["TODO"])
+        cfg = ContentConfig(forbidden_words=ban("TODO"))
         assert check(tmp_path, "```\nTODO\n```\n", cfg) == []
 
     def test_word_in_inline_code_ignored(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=["TODO"])
+        cfg = ContentConfig(forbidden_words=ban("TODO"))
         assert check(tmp_path, "use `TODO` macro\n", cfg) == []
 
     def test_word_in_inline_math_ignored(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=["TODO"])
+        cfg = ContentConfig(forbidden_words=ban("TODO"))
         assert check(tmp_path, "fix $TODO x$ now\n", cfg) == []
 
     def test_word_in_frontmatter_ignored(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=["title"])
+        cfg = ContentConfig(forbidden_words=ban("title"))
         assert check(tmp_path, "---\ntitle: T\n---\n", cfg) == []
 
     def test_multiple_occurrences_each_flagged(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=["FIXME"])
+        cfg = ContentConfig(forbidden_words=ban("FIXME"))
         assert len(check(tmp_path, "a FIXME b\n\nc FIXME d\n", cfg)) == 2
 
     def test_matching_is_case_sensitive(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=["TODO"])
+        cfg = ContentConfig(forbidden_words=ban("TODO"))
         assert check(tmp_path, "a todo b\n", cfg) == []
+
+    def test_title_scoped_group_flags_only_under_the_heading(self, tmp_path):
+        cfg = ContentConfig(forbidden_words=ban("TODO", title="Notes"))
+        findings = check_findings(
+            tmp_path,
+            "intro TODO\n\n# Notes\n\na TODO b\n\n# Other\n\nTODO c\n",
+            cfg,
+        )
+        assert [(f.rule, f.line) for f in findings] == [("content.forbidden-word", 5)]
+
+    def test_title_scope_covers_nested_sections(self, tmp_path):
+        cfg = ContentConfig(forbidden_words=ban("TODO", title="Guide"))
+        result = check(tmp_path, "# Guide\n\n## Deep\n\nTODO here\n", cfg)
+        assert len(result) == 1
+
+    def test_title_scope_ends_with_the_section(self, tmp_path):
+        cfg = ContentConfig(forbidden_words=ban("TODO", title="Notes"))
+        result = check(tmp_path, "# Notes\n\nTODO\n\n# Elsewhere\n\nTODO\n", cfg)
+        assert len(result) == 1
+
+    def test_title_scoped_group_ignores_text_before_any_heading(self, tmp_path):
+        cfg = ContentConfig(forbidden_words=ban("TODO", title="Notes"))
+        assert check(tmp_path, "TODO preamble\n", cfg) == []
+
+    def test_custom_message_replaces_the_default(self, tmp_path):
+        cfg = ContentConfig(forbidden_words=ban("TODO", message="write XXX, never TODO"))
+        result = check(tmp_path, "a TODO b\n", cfg)
+        assert [m for _, m in result] == ["write XXX, never TODO"]
+
+    def test_group_words_share_scope_and_message(self, tmp_path):
+        cfg = ContentConfig(
+            forbidden_words=[
+                ForbiddenWordGroup(words=("TODO", "FIXME"), title="Notes", message="tracker words")
+            ]
+        )
+        result = check(tmp_path, "# Notes\n\nTODO and FIXME\n", cfg)
+        assert [m for _, m in result] == ["tracker words", "tracker words"]
+
+    def test_global_and_scoped_groups_both_fire(self, tmp_path):
+        cfg = ContentConfig(forbidden_words=[*ban("TODO"), *ban("WIP", title="Notes")])
+        result = check(tmp_path, "# Notes\n\nTODO WIP\n", cfg)
+        assert len(result) == 2
 
 
 class TestAltLength:
@@ -204,9 +252,9 @@ class TestPerFileContent:
 
     def test_per_file_forbidden_words_replace_global(self, tmp_path):
         config = Config()
-        config.content = ContentConfig(forbidden_words=["TODO"])
+        config.content = ContentConfig(forbidden_words=ban("TODO"))
         config.per_file = {
-            "*notes/*.md": PerFileRules(content=ContentOverrides(forbidden_words=["FIXME"]))
+            "*notes/*.md": PerFileRules(content=ContentOverrides(forbidden_words=ban("FIXME")))
         }
         notes = write_doc(tmp_path, "notes/a.md", "a TODO b\n")
         other = write_doc(tmp_path, "main.md", "a TODO b\n")
@@ -223,8 +271,8 @@ class TestPerFileContent:
 
     def test_sections_overlay_in_config_order(self, tmp_path):
         per_file = {
-            "*.md": PerFileRules(content=ContentOverrides(forbidden_words=["TODO"])),
-            "*a.md": PerFileRules(content=ContentOverrides(forbidden_words=["FIXME"])),
+            "*.md": PerFileRules(content=ContentOverrides(forbidden_words=ban("TODO"))),
+            "*a.md": PerFileRules(content=ContentOverrides(forbidden_words=ban("FIXME"))),
         }
         findings = self._run(tmp_path, "a.md", "a TODO b FIXME c\n", per_file)
         assert [f.message for f in findings] == ["forbidden word 'FIXME'"]
@@ -306,7 +354,7 @@ class TestFrontmatterDialects:
         ]
 
     def test_toml_block_body_excluded_from_prose_scan(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=["TODO"])
+        cfg = ContentConfig(forbidden_words=ban("TODO"))
         result = check(tmp_path, '+++\nnote = "TODO"\n+++\n\nprose\n', cfg)
         # Only the dialect finding fires — the block's body is not prose.
         assert [r for r, _ in result] == ["content.frontmatter-dialect"]

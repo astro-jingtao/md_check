@@ -10,6 +10,7 @@ from md_check.config import (
     Config,
     ConfigError,
     ContentOverrides,
+    ForbiddenWordGroup,
     LintConfig,
     LintOverrides,
     PerFileRules,
@@ -190,7 +191,7 @@ url_check = false
             "docs/guides/*.md": PerFileRules(
                 content=ContentOverrides(
                     required_titles=[RequiredTitle(title="Usage", level=2)],
-                    forbidden_words=["WIP"],
+                    forbidden_words=[ForbiddenWordGroup(words=("WIP",))],
                 )
             ),
             "inbox/*.md": PerFileRules(render=RenderOverrides(math_engine=False)),
@@ -229,7 +230,11 @@ class TestExampleFile:
         assert config.render.latex_delimiters == "forbid"
         assert config.reference.url_check is True
         assert config.reference.url.methods == ["head", "get"]
-        assert config.content.forbidden_words == ["TODO", "FIXME"]
+        assert config.content.forbidden_words == [
+            ForbiddenWordGroup(words=("TODO",)),
+            ForbiddenWordGroup(words=("FIXME", "HACK"), title="Release notes"),
+            ForbiddenWordGroup(words=("XXX",), message="placeholder XXX must be resolved"),
+        ]
         assert config.content.frontmatter.required == ["title"]
         assert config.content.required_titles == [RequiredTitle(title="Usage", level=2)]
         assert config.lint.enabled is True
@@ -259,6 +264,25 @@ class TestInvalidValues:
             ('[[global.content.required_titles]]\ntitle = "Usage"\nlevel = 7\n', "1-6"),
             ('[[global.content.required_titles]]\ntitle = "Usage"\nlevl = 2\n', "unknown keys"),
             ('[global.content]\nforbiden_words = ["x"]\n', "unknown keys"),
+            ('[global.content]\nforbidden_words = [""]\n', "must not be empty"),
+            ("[global.content]\nforbidden_words = 3\n", "list of words"),
+            ("[global.content]\nforbidden_words = [3]\n", "must be a word or a table"),
+            ('[global.content]\nforbidden_words = [{ title = "Notes" }]\n', "words list"),
+            ("[global.content]\nforbidden_words = [{ words = [] }]\n", "must not be empty"),
+            ('[global.content]\nforbidden_words = [{ words = "a" }]\n', "list of strings"),
+            ('[global.content]\nforbidden_words = [{ words = [""] }]\n', "must not be empty"),
+            (
+                '[global.content]\nforbidden_words = [{ words = ["a"], titel = "T" }]\n',
+                "unknown keys",
+            ),
+            (
+                '[global.content]\nforbidden_words = [{ words = ["a"], title = "" }]\n',
+                "non-empty string",
+            ),
+            (
+                '[global.content]\nforbidden_words = [{ words = ["a"], message = "" }]\n',
+                "non-empty string",
+            ),
             ('[global.lint]\nselect = ["all", "content"]\n', "cannot be combined"),
             ('[global.lint]\nignore = [""]\n', "non-empty strings"),
             ('[global.lint]\nselect = "content"\n', "list of strings"),
@@ -288,6 +312,33 @@ class TestInvalidValues:
     def test_invalid_toml_syntax_raises(self, tmp_path):
         with pytest.raises(ConfigError, match="invalid TOML"):
             load(tmp_path, "not [valid toml")
+
+
+class TestForbiddenWordGroups:
+    def test_plain_words_and_group_tables_parse(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[global.content]\nforbidden_words = [\n  "plain",\n'
+            '  { words = ["TODO", "FIXME"], title = "Notes", message = "tracker words" },\n'
+            '  { words = ["WIP"] },\n]\n',
+        )
+        assert config.content.forbidden_words == [
+            ForbiddenWordGroup(words=("plain",)),
+            ForbiddenWordGroup(words=("TODO", "FIXME"), title="Notes", message="tracker words"),
+            ForbiddenWordGroup(words=("WIP",)),
+        ]
+
+    def test_per_file_section_replaces_global_groups(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[global.content]\nforbidden_words = ["TODO"]\n'
+            '[per-file."notes/*.md".content]\n'
+            'forbidden_words = [{ words = ["WIP"], title = "Notes" }]\n',
+        )
+        assert config.content.forbidden_words == [ForbiddenWordGroup(words=("TODO",))]
+        assert config.per_file["notes/*.md"].content.forbidden_words == [
+            ForbiddenWordGroup(words=("WIP",), title="Notes")
+        ]
 
 
 class TestMarkdownlintEmbed:

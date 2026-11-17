@@ -294,30 +294,57 @@ def _check_forbidden_words(doc: Document, content: ContentConfig) -> list[Findin
     The scan runs over the masked prose lines (code spans and inline math
     blanked); each occurrence is reported with its position. Matching is
     case-sensitive — word lists are project rules, spelled exactly as
-    intended.
+    intended. A group scoped to a ``title`` runs only on the lines under a
+    heading with that text; a group's ``message``, when set, replaces the
+    default finding text for every word in it.
     """
     if not content.forbidden_words:
         return []
+    scopes = _title_scopes(doc)
     findings: list[Finding] = []
-    for word in content.forbidden_words:
+    for group in content.forbidden_words:
         for line_idx, text in prose_line_spans(doc):
-            cursor = 0
-            while True:
-                pos = text.find(word, cursor)
-                if pos < 0:
-                    break
-                findings.append(
-                    Finding(
-                        file=str(doc.path),
-                        line=line_idx + 1,
-                        severity=Severity.WARN,
-                        rule=RULE_FORBIDDEN_WORD,
-                        message=f"forbidden word '{word}'",
-                        col=pos + 1,
+            if group.title is not None and group.title not in scopes[line_idx]:
+                continue
+            for word in group.words:
+                cursor = 0
+                while True:
+                    pos = text.find(word, cursor)
+                    if pos < 0:
+                        break
+                    findings.append(
+                        Finding(
+                            file=str(doc.path),
+                            line=line_idx + 1,
+                            severity=Severity.WARN,
+                            rule=RULE_FORBIDDEN_WORD,
+                            message=group.message or f"forbidden word '{word}'",
+                            col=pos + 1,
+                        )
                     )
-                )
-                cursor = pos + len(word)
+                    cursor = pos + len(word)
     return findings
+
+
+def _title_scopes(doc: Document) -> list[frozenset[str]]:
+    """For every document line, the texts of the headings it nests under.
+
+    A line nests under its nearest preceding heading of smaller level,
+    transitively — the same nesting ``required_titles``' ``parent`` rule
+    uses. Lines before the first heading nest under nothing.
+    """
+    headings = doc.headings()
+    scopes: list[frozenset[str]] = []
+    stack: list[Heading] = []
+    index = 0
+    for line_idx in range(len(doc.lines)):
+        while index < len(headings) and headings[index].line <= line_idx:
+            while stack and stack[-1].level >= headings[index].level:
+                stack.pop()
+            stack.append(headings[index])
+            index += 1
+        scopes.append(frozenset(heading.text for heading in stack))
+    return scopes
 
 
 def _check_alt_length(doc: Document, content: ContentConfig) -> list[Finding]:

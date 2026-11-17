@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `forbidden_words` entries can now be tables as well as plain strings: a
+  table `{ words = [...], title = "...", message = "..." }` groups words
+  under an optional `title` scope — the words are banned only inside the
+  sections under a heading with that text, nested deeper sections included
+  (a plain string, and a table without `title`, ban everywhere) — and an
+  optional `message` that replaces the default `forbidden word '<word>'`
+  finding text for every word in the group. Plain-string entries parse
+  exactly as before; empty words are now a configuration error (an empty
+  word matched at every position without advancing the scan, hanging the
+  run).
+
 - `mdc format` now warns when a `would_format` entry cannot deliver: the
   named rule's fix is off anyway — the engine fixer is off, the lint
   engine is off, or the global check selection never reports the rule

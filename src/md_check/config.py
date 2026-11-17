@@ -235,11 +235,26 @@ class RequiredTitle:
     parent: str | None = None
 
 
+@dataclass(frozen=True)
+class ForbiddenWordGroup:
+    """One ``forbidden_words`` entry: words sharing a scope and a message.
+
+    ``title`` bans the group's words only inside the sections under a
+    heading with that text (nested deeper sections included; None bans
+    everywhere); ``message`` replaces the default finding text for every
+    word in the group (None keeps ``forbidden word '<word>'``).
+    """
+
+    words: tuple[str, ...]
+    title: str | None = None
+    message: str | None = None
+
+
 @dataclass
 class ContentConfig:
     """Content rules markdownlint does not cover."""
 
-    forbidden_words: list[str] = field(default_factory=list)
+    forbidden_words: list[ForbiddenWordGroup] = field(default_factory=list)
     alt_min_length: int = 0  # 0 disables the alt-length check
     cjk_latin_spacing: bool = True
     frontmatter: FrontmatterConfig = field(default_factory=FrontmatterConfig)
@@ -253,7 +268,7 @@ class ContentOverrides:
     ``[per-file."<glob>".content]`` produces one of these.
     """
 
-    forbidden_words: list[str] | None = None
+    forbidden_words: list[ForbiddenWordGroup] | None = None
     alt_min_length: int | None = None
     cjk_latin_spacing: bool | None = None
     frontmatter_format: str | None = None
@@ -788,7 +803,9 @@ def _content_overrides(path: Path, table: dict, where: str) -> ContentOverrides:
         raise ConfigError(msg)
     overrides = ContentOverrides()
     if "forbidden_words" in table:
-        overrides.forbidden_words = _expect_str_list(path, table, "forbidden_words", where)
+        overrides.forbidden_words = _forbidden_word_groups(
+            path, table["forbidden_words"], f"{where}.forbidden_words"
+        )
     if "alt_min_length" in table:
         overrides.alt_min_length = _alt_min_length(path, table, where)
     if "cjk_latin_spacing" in table:
@@ -826,6 +843,72 @@ def _frontmatter_overrides(
     if "required" in frontmatter:
         required = _expect_str_list(path, frontmatter, "required", f"{where}.frontmatter")
     return dialect, required
+
+
+def _forbidden_word_groups(path: Path, raw: object, where: str) -> list[ForbiddenWordGroup]:
+    """Parse a ``forbidden_words`` list of plain words and group tables.
+
+    A plain string is one globally banned word with the default message; a
+    table is a group of words sharing an optional ``title`` scope and an
+    optional ``message`` (see :func:`_forbidden_word_group`). Empty words
+    are rejected — a word that matches at every position would report every
+    line of prose.
+    """
+    if not isinstance(raw, list):
+        msg = f"{path}: {where} must be a list of words or word-group tables"
+        raise ConfigError(msg)
+    groups: list[ForbiddenWordGroup] = []
+    for index, entry in enumerate(raw):
+        at = f"{where}[{index}]"
+        if isinstance(entry, str):
+            groups.append(ForbiddenWordGroup(words=(_word(path, entry, at),)))
+        elif isinstance(entry, dict):
+            groups.append(_forbidden_word_group(path, entry, at))
+        else:
+            msg = f"{path}: {at} must be a word or a table"
+            raise ConfigError(msg)
+    return groups
+
+
+def _forbidden_word_group(path: Path, entry: dict, at: str) -> ForbiddenWordGroup:
+    """Parse one ``forbidden_words`` table entry.
+
+    ``words`` is the required non-empty word list; ``title`` scopes the ban
+    to the sections under a heading with that text (None bans everywhere);
+    ``message`` replaces the default finding text (None keeps it).
+    """
+    unknown = set(entry) - {"words", "title", "message"}
+    if unknown:
+        msg = f"{path}: {at}: unknown keys {sorted(unknown)} (allowed: message, title, words)"
+        raise ConfigError(msg)
+    if "words" not in entry:
+        msg = f"{path}: {at} must carry a words list"
+        raise ConfigError(msg)
+    words_raw = entry["words"]
+    if not isinstance(words_raw, list) or not all(isinstance(word, str) for word in words_raw):
+        msg = f"{path}: {at}.words must be a list of strings"
+        raise ConfigError(msg)
+    if not words_raw:
+        msg = f"{path}: {at}.words must not be empty"
+        raise ConfigError(msg)
+    title = entry.get("title")
+    if title is not None and (not isinstance(title, str) or not title):
+        msg = f"{path}: {at}.title must be a non-empty string"
+        raise ConfigError(msg)
+    message = entry.get("message")
+    if message is not None and (not isinstance(message, str) or not message):
+        msg = f"{path}: {at}.message must be a non-empty string"
+        raise ConfigError(msg)
+    words = tuple(_word(path, word, f"{at}.words") for word in words_raw)
+    return ForbiddenWordGroup(words=words, title=title, message=message)
+
+
+def _word(path: Path, word: str, where: str) -> str:
+    """Reject the empty word — it matches at every position."""
+    if not word:
+        msg = f"{path}: {where} must not be empty"
+        raise ConfigError(msg)
+    return word
 
 
 def _alt_min_length(path: Path, table: dict, where: str) -> int:

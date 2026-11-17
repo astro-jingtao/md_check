@@ -108,7 +108,7 @@ The engine fixer runs under the same selection the check flow reports: rules the
 
 ## `[global.content]` — project content rules
 
-- `forbidden_words` — list of strings flagged in prose; case-sensitive, substring-based. Code blocks, code spans, math (display and inline), and frontmatter are excluded.
+- `forbidden_words` — words flagged in prose; case-sensitive, substring-based. Code blocks, code spans, math (display and inline), and frontmatter are excluded. An entry is a plain string (banned everywhere, default finding text `forbidden word '<word>'`) or a table `{ words = [...], title = "...", message = "..." }`: `words` is the required non-empty word list; `title` (optional) bans the group's words only inside the sections under a heading with that exact text, nested deeper sections included; `message` (optional) replaces the default finding text for every word in the group.
 - `alt_min_length` — integer >= 0; `0` (the default) disables the alt-length check.
 - `cjk_latin_spacing` — boolean, default `true`: flag CJK text meeting Latin letters or digits without exactly one space between them (rule `content.cjk-latin-spacing`); `mdc format` applies the fixes. Documents without CJK text are never touched.
 - `frontmatter.format` — the dialect a project's frontmatter blocks are written in: `yaml` (the default; `---` … `---`), `toml` (`+++` … `+++`), or `json` (`---` … `---` with a JSON body). A block written in another dialect is detected and flagged under `content.frontmatter-dialect`, and `mdc format` rewrites it in the declared dialect; a block already valid in it is never rewritten.

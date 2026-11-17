@@ -253,16 +253,22 @@ With `title = "Installation"` configured, reported as: `doc.md:1: warn: content.
 
 Flags each configured word found in prose. Matching is case-sensitive and substring-based (`TODO` also matches `TODOS`). Scanned: prose lines. Excluded: fenced and indented code, HTML blocks, a closed frontmatter block, inline code spans, and math — display-math blocks and inline `$…$` spans alike.
 
+An entry is a plain string (banned everywhere, default message) or a table grouping words under two optional keys: `title` bans the group's words only inside the sections under a heading with that text (nested deeper sections included, exact text match); `message` replaces the default finding text for every word in the group.
+
 ```toml
 [global.content]
-forbidden_words = ["TODO", "FIXME"]   # empty list runs no scan
+forbidden_words = [
+  "TODO",                                                    # global, default message
+  { words = ["FIXME"], title = "Release notes" },            # only under that heading
+  { words = ["XXX"], message = "placeholder XXX must be resolved" },
+]
 ```
 
 ````markdown
 TODO: rewrite this paragraph.
 ````
 
-Reported as: `doc.md:1:1: warn: content.forbidden-word: forbidden word 'TODO'`.
+Reported as: `doc.md:1:1: warn: content.forbidden-word: forbidden word 'TODO'` — or the group's `message` verbatim when one is set.
 
 ### `content.cjk-latin-spacing` — built-in
 

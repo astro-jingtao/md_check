@@ -40,7 +40,14 @@ timeout_ms = 10000
 methods = ["head", "get"]    # tried in order; 404/405/501 to HEAD falls through
 
 [global.content]
-forbidden_words = ["TODO", "FIXME"]   # empty list runs no scan
+# A plain string bans a word everywhere with the default message; a table
+# groups words under an optional `title` scope (only sections under a
+# heading with that text) and an optional `message` (the finding text).
+forbidden_words = [
+  "TODO",                                                            # global
+  { words = ["FIXME", "HACK"], title = "Release notes" },            # scoped
+  { words = ["XXX"], message = "placeholder XXX must be resolved" }, # custom text
+]
 alt_min_length = 0                    # 0 disables the alt-length check
 cjk_latin_spacing = true              # one space between CJK and Latin text
 
