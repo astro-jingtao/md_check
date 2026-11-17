@@ -6,21 +6,21 @@ the rule being reported from that line on, ``md-check-disable-next-line``
 and ``md-check-disable-line`` scope the stop to one line, ``md-check-enable``
 lifts a disable, and ``md-check-restore`` returns to the state before the
 last disable. The rule names use the select/ignore pattern grammar; a
-directive without names means every rule. markdownlint-cli2 runs with its
+directive without names means every rule. markdownlint runs with its
 own inline comments switched off (``noInlineConfig``), so a
 ``markdownlint-disable`` comment is inert content — md-check's filter is the
-one suppression mechanism, and it is token-aware where markdownlint-cli2's
+one suppression mechanism, and it is token-aware where markdownlint's
 own scan is a raw line regex.
 
 A comment counts only where Markdown renders it, and it must fit on one
 line: comments inside fenced or indented code, math blocks, frontmatter, or
 an inline code span are content, not directives, and so is a directive
-comment split across lines (markdownlint-cli2 reads its own comments line
+comment split across lines (markdownlint reads its own comments line
 by line; one-line directives keep the check filter and the format-side
 translation below in exact agreement). Suppression also gates the format
 flow — a suppressed finding is exactly an unfixed one, preserving fix as a
-subset of check: own formatters skip covered lines, and markdownlint-cli2's
-fixer runs over sibling copies whose ``md-check-`` directives are translated
+subset of check: own formatters skip covered lines, and markdownlint's
+fixer runs over translated text whose ``md-check-`` directives are rewritten
 into its native comments (:func:`translate_for_engine`).
 """
 
@@ -42,11 +42,11 @@ DIRECTIVE_PREFIX = "md-check-"
 #: ``disable-next-line``.
 _VERBS = ("disable-next-line", "disable-line", "disable", "enable", "restore")
 
-#: Rule patterns that mean every markdownlint-cli2 rule — an unnamed
+#: Rule patterns that mean every markdownlint rule — an unnamed
 #: directive, or a pattern spelling the whole lint layer or all rules.
 _WHOLE_ENGINE = frozenset({"all", "lint", "lint."})
 
-#: markdownlint-cli2's own inline-comment opener, copied from its
+#: markdownlint's own inline-comment opener, copied from its
 #: ``inlineCommentStartRe`` (helpers.cjs, pinned version): case-insensitive,
 #: verb alternatives, and a whitespace-or-close boundary so
 #: ``markdownlint-disabled`` never matches. Recognition is a raw regex over
@@ -61,7 +61,7 @@ _ENGINE_COMMENT_RE = re.compile(
 
 #: The stand-in for the hyphen of a neutralized ``markdownlint-`` verb:
 #: same length (line numbers and columns survive), never recognized by
-#: markdownlint-cli2's comment regex, and not a character real documents
+#: markdownlint's comment regex, and not a character real documents
 #: carry.
 _NEUTRALIZED_HYPHEN = "\uf700"
 
@@ -245,7 +245,7 @@ def apply(findings: list[Finding], documents: list[Document]) -> list[Finding]:
     """Drop findings an inline directive suppresses.
 
     Every layer is governed — lint findings filter through the same
-    directive state as own-rule findings (markdownlint-cli2 runs with its
+    directive state as own-rule findings (markdownlint runs with its
     own inline comments off). Findings whose file has no document in the
     list pass through untouched.
     """
@@ -270,24 +270,24 @@ def apply(findings: list[Finding], documents: list[Document]) -> list[Finding]:
 def translate_for_engine(doc: Document) -> tuple[str, list[tuple[str, str]]]:
     """The fixer-side text for ``doc``: directives translated, literals inert.
 
-    markdownlint-cli2's fixer has no API but its own inline comments, so
-    the sibling copy a fix runs over carries the document with two
-    rewrites, both recorded as ``(sibling, original)`` pairs for
+    markdownlint's fixer has no API but its own inline comments, so
+    the text a fix runs over carries the document with two
+    rewrites, both recorded as ``(translated, original)`` pairs for
     :func:`restore_translations`:
 
-    - every ``markdownlint-`` comment markdownlint-cli2 would act on is
+    - every ``markdownlint-`` comment markdownlint would act on is
       neutralized (its verb's hyphen swapped for a same-length stand-in) —
       including ones inside code spans and fences, where its raw line scan
       would honor them;
     - every directive that names markdownlint rules is rewritten into
-      markdownlint-cli2's native spelling, so the fixer skips exactly the
+      markdownlint's native spelling, so the fixer skips exactly the
       lines the check filter stops reporting. A ``restore`` is replayed as
       the state it restores to (clear, then re-disable what stays off)
-      because markdownlint-cli2's own restore is a single capture slot,
+      because markdownlint's own restore is a single capture slot,
       not a stack.
 
     Rewrites are length- or span-recorded, never line-moving: findings and
-    directives keep their lines in the sibling copy.
+    directives keep their lines in the translated text.
     """
     text, pairs = _neutralize_engine_literals(doc.text)
     suppression = suppression_for(doc)
@@ -303,10 +303,10 @@ def translate_for_engine(doc: Document) -> tuple[str, list[tuple[str, str]]]:
 
 
 def restore_translations(text: str, pairs: list[tuple[str, str]]) -> str:
-    """Put the original comments back into a fixed sibling's text.
+    """Put the original comments back into a fixed text.
 
     Neutralization guarantees the only ``markdownlint-`` spellings in a
-    sibling copy are md-check's own translations, so each pair's native
+    translated text are md-check's own translations, so each pair's native
     text is restored occurrence by occurrence, leftmost first: the fixer
     never reorders or duplicates comment lines, so the i-th occurrence of
     a native comment is always the one translated from the i-th original.
@@ -318,7 +318,7 @@ def restore_translations(text: str, pairs: list[tuple[str, str]]) -> str:
 
 
 def _neutralize_engine_literals(text: str) -> tuple[str, list[tuple[str, str]]]:
-    """Swap every markdownlint-cli2 comment verb's hyphen for an inert stand-in.
+    """Swap every markdownlint comment verb's hyphen for an inert stand-in.
 
     The replacement is the same length, so every later offset stays valid.
     """
@@ -338,7 +338,7 @@ def _neutralize_engine_literals(text: str) -> tuple[str, list[tuple[str, str]]]:
 
 
 def _native_comment(event: _Event, suppression: Suppression) -> str | None:
-    """The markdownlint-cli2-native comment for one directive, or None when
+    """The markdownlint-native comment for one directive, or None when
     it names no markdownlint rule (own-rule directives never reach the
     fixer)."""
     if event.verb != "restore":
@@ -356,7 +356,7 @@ def _engine_targets(patterns: tuple[str, ...]) -> tuple[str, ...] | None:
     None means every markdownlint rule (an unnamed directive, or a pattern
     spelling the whole lint layer or ``all``); an empty tuple means the
     patterns name no markdownlint rule at all. Only exact ids translate —
-    markdownlint-cli2's comments know rule names, not patterns; own-layer
+    markdownlint's comments know rule names, not patterns; own-layer
     patterns match no markdownlint rule.
     """
     if not patterns or any(pattern in _WHOLE_ENGINE for pattern in patterns):
@@ -380,13 +380,13 @@ def _engine_ids(patterns: frozenset[str]) -> set[str]:
 
 
 def _state_replay(state: tuple[bool, frozenset[str], frozenset[str]]) -> str:
-    """The native comments that set markdownlint-cli2 to one suppression state.
+    """The native comments that set markdownlint to one suppression state.
 
     The state is :meth:`Suppression.state_at`'s (every rule disabled,
     disabled patterns, re-enabled exceptions), projected onto markdownlint
     rule names: a bare clear, then one disable for everything still off
     (bare when every rule is off), then the exceptions re-enabled on top.
-    Emitted as comments on one line — markdownlint-cli2 applies same-line
+    Emitted as comments on one line — markdownlint applies same-line
     comments in order before the line's state is read.
     """
     all_off, off, on = state

@@ -10,7 +10,7 @@ from md_check.providers.style_markdownlint import (
     _fixable,
     _lintable,
     discovered_configs,
-    drop_discovered,
+    warn_discovered,
 )
 from tests.conftest import make_context, write_doc
 
@@ -227,17 +227,16 @@ class TestDiscoveredConfigs:
         doc = write_doc(tmp_path, "a.md", "# A\n")
         assert discovered_configs([doc], tmp_path) == {}
 
-    def test_drop_discovered_filters_and_warns_once_per_file(self, tmp_path):
+    def test_warn_discovered_announces_once_per_file(self, tmp_path):
         config = tmp_path / "sub" / ".markdownlint.json"
         config.parent.mkdir(parents=True)
         config.write_text("{}", encoding="utf-8")
         inside = write_doc(tmp_path, "sub/a.md", "# A\n")
         outside = write_doc(tmp_path, "b.md", "# B\n")
         warnings: list[str] = []
-        kept = drop_discovered(
+        warn_discovered(
             [inside, outside], Config(source=tmp_path / ".md-check.toml"), warnings.append
         )
-        assert kept == [outside]
         assert len(warnings) == 1
         assert str(config) in warnings[0]
         assert "[per-file]" in warnings[0]

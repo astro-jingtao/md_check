@@ -2,26 +2,22 @@
 
 ``mdc format`` rewrites the discovered documents in two phases: the
 own formatters first — deterministic rewrites md-check itself owns,
-registered in :data:`OWN_FORMATTERS` — then markdownlint-cli2's fixers
-(``[format] markdownlint_fix``, default on: markdownlint-cli2's fixes
-preserve rendering by design). Neither phase writes the documents before
-the final write-back: markdownlint-cli2 fixes sibling copies next to them
-and returns text (``style_markdownlint.fix_documents``), so ``--check``
-and ``--diff`` preview the exact two phases over a pristine tree and
-differ from a write run only in not keeping the result.
+registered in :data:`OWN_FORMATTERS` — then markdownlint's fixers
+(``[format] markdownlint_fix``, default on: markdownlint's fixes preserve
+rendering by design). Neither phase writes the documents before the final
+write-back: markdownlint fixes in memory and returns text
+(``style_markdownlint.fix_documents``), so ``--check`` and ``--diff``
+preview the exact two phases over a pristine tree and differ from a write
+run only in not keeping the result.
 
-markdownlint-cli2 fixes only what the lint flow would report: rules the
+markdownlint fixes only what the lint flow would report: rules the
 effective ``ignore`` vetoes are disabled for the fix, and a ``select``
-narrower than the lint layer is translated for markdownlint-cli2 as
+narrower than the lint layer is translated for markdownlint as
 disable-all-then-enable, so exactly the selected rules fix.
 
-One wall stands around the flow: a document governed by a ``.markdownlint*``
-file markdownlint-cli2 discovers is not rewritten at all — not by the
-engine phase (whose translated guarantees the discovered file replaces)
-nor by the own formatters. md-check warns once per discovered file and
-leaves those documents alone; the discovered file's own directory tree
-belongs to its placer, not to ``mdc format``
-(:func:`md_check.providers.style_markdownlint.drop_discovered`).
+Leftover ``.markdownlint*`` files from earlier setups are not read by
+either flow; each distinct one earns a warning pointing at the migration
+path (:func:`md_check.providers.style_markdownlint.warn_discovered`).
 """
 
 from __future__ import annotations
@@ -121,9 +117,9 @@ def dead_would_format(config: Config) -> list[str]:
     """Warning lines for ``would_format`` entries whose fix cannot run.
 
     A ``would_format`` pattern only ever re-enables the fixes of
-    markdownlint-cli2's fix-off rules and the own formatters' rules — the
+    markdownlint's fix-off rules and the own formatters' rules — the
     rules whose fix state it can change. When such a rule's fix is off
-    anyway (the markdownlint-cli2 fixer is off, markdownlint-cli2 is off,
+    anyway (the markdownlint fixer is off, the lint layer is off,
     or the global check selection never reports the rule), the re-enable
     is dead weight and
     almost certainly a configuration mistake, so the format flow surfaces
@@ -140,9 +136,9 @@ def dead_would_format(config: Config) -> list[str]:
         if not rule_admitted(rule, config.format.would_format, []):
             continue
         if rule.startswith("lint.") and not config.format.markdownlint_fix:
-            reason = "the markdownlint-cli2 fixer is off ([format] markdownlint_fix = false)"
+            reason = "the markdownlint fixer is off ([format] markdownlint_fix = false)"
         elif rule.startswith("lint.") and not config.lint.enabled:
-            reason = "markdownlint-cli2 is off ([global.lint] enabled = false)"
+            reason = "the lint layer is off ([global.lint] enabled = false)"
         elif not rule_admitted(rule, config.lint.select, config.lint.ignore):
             reason = "the check selection never reports it (a fix is always a subset of check)"
         else:
@@ -190,7 +186,7 @@ def run_format(
     docs = documents
     engine_armed = config.format.markdownlint_fix and bool(runtimes)
     if engine_armed:
-        docs = style_markdownlint.drop_discovered(docs, config, notify)
+        style_markdownlint.warn_discovered(docs, config, notify)
     docs = _apply_own_formatters(docs, config)
     final = {doc.absolute_path: doc.text for doc in docs}
     if engine_armed:

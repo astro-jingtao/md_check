@@ -337,9 +337,8 @@ class TestFormatEngine:
 
 
 class TestDiscoveredConfigPolicy:
-    """A user-placed .markdownlint* governs its subtree: check keeps
-    reporting under the discovered file (warning announced), format leaves
-    the subtree untouched."""
+    """A leftover .markdownlint* is warned about, never read: the embedded
+    settings govern every document in both flows."""
 
     @pytest.fixture
     def project(self, monkeypatch, runtime_cache, tmp_path, capsys):
@@ -365,20 +364,22 @@ class TestDiscoveredConfigPolicy:
     DISCOVERED = {"sub/.markdownlint.json": '{"MD009": false}'}
     DOCS = {"sub/doc.md": "# Sub\n\ntrailing   \n", "root.md": "# Root\n\ntrailing   \n"}
 
-    def test_check_follows_discovered_config_and_warns(self, project):
+    def test_check_ignores_discovered_config_and_warns(self, project):
         code, out, err = project("", self.DISCOVERED, self.DOCS, ["check", "."])
         assert code == 0
         md009_lines = [line for line in out.splitlines() if "MD009" in line]
-        assert len(md009_lines) == 1  # the discovered file silences sub/doc.md
-        assert "root.md" in md009_lines[0]
-        assert len([line for line in err.splitlines() if "warning: discovered" in line]) == 1
+        assert len(md009_lines) == 2  # the embedded settings govern both files
+        assert {"root.md", "sub\\doc.md"} == {line.split(":")[0] for line in md009_lines}
+        warnings = [line for line in err.splitlines() if "warning: discovered" in line]
+        assert len(warnings) == 1
         assert ".markdownlint.json" in err
+        assert "[per-file]" in warnings[0]  # the warning points at the migration path
 
-    def test_format_leaves_the_discovered_subtree_alone(self, project):
+    def test_format_fixes_the_discovered_subtree(self, project, tmp_path):
         code, out, err = project("", self.DISCOVERED, self.DOCS, ["format", "--check", "."])
         assert code == 1
         would = [line for line in out.splitlines() if "would reformat" in line]
-        assert would == ["would reformat: root.md"]  # sub/doc.md is off limits
+        assert would == ["would reformat: root.md", "would reformat: sub\\doc.md"]
         assert "warning: discovered" in err
 
     def test_format_without_the_engine_still_formats_discovered_files(self, project, tmp_path):
@@ -389,7 +390,7 @@ class TestDiscoveredConfigPolicy:
             ["format", "."],
         )
         assert code == 0
-        # the markdownlint-cli2 fix phase is off, so the discovered file is inert: the own
+        # the markdownlint fix phase is off, so the discovered file is inert: the own
         # formatter still runs and no warning is due
         assert (tmp_path / "sub" / "cjk.md").read_text(encoding="utf-8") == "中文 a\n"
         assert "warning: discovered" not in err
@@ -486,7 +487,7 @@ class TestDirectiveUnification:
         assert "MD009" in out  # inert content since noInlineConfig
 
     def test_markdownlint_comment_in_code_no_longer_suppresses(self, run):
-        # markdownlint-cli2's own scan would honor these from inside a fence
+        # markdownlint's own scan would honor these from inside a fence
         # and a code span; under md-check they are plain content.
         text = "```\n<!-- markdownlint-disable MD047 -->\n```\nno final newline"
         _, out = run(text)
@@ -524,3 +525,30 @@ class TestDirectiveUnification:
         assert "\uf700" not in result  # no neutralized literal leaked
         assert "markdownlint-disable" in result  # literals byte-intact
         assert "<!-- md-check-disable-next-line MD009 -->\nkept   \ngone\n" in result
+
+    def test_nested_restore_through_format(self, run_format, tmp_path):
+        # A restore nested inside another disable must pop the stack, not a
+        # single capture slot: after the restore, MD009 stays off (it was
+        # off before the inner disable-all) while MD047 is active again \u2014
+        # so the fixer trims the first line, leaves both mid-document
+        # trailing-space lines alone, and adds the missing final newline.
+        text = (
+            "a   \n"
+            "<!-- md-check-disable MD009 -->\n"
+            "b   \n"
+            "<!-- md-check-disable -->\n"
+            "c   \n"
+            "<!-- md-check-restore -->\n"
+            "d   "
+        )
+        code, _, _ = run_format(text)
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == (
+            "a\n"
+            "<!-- md-check-disable MD009 -->\n"
+            "b   \n"
+            "<!-- md-check-disable -->\n"
+            "c   \n"
+            "<!-- md-check-restore -->\n"
+            "d   \n"
+        )

@@ -69,11 +69,16 @@ class ToolSpec:
 TOOLS: dict[str, ToolSpec] = {
     "markdownlint": ToolSpec(
         tool_id="markdownlint",
+        # markdownlint is driven as a library by the package shim; the two
+        # companions are what the library itself does not ship: the
+        # markdown-it instance custom rules and markdownItPlugins build on,
+        # and the JSONC parser config.extends targets are read with.
         packages=(
-            "markdownlint-cli2@0.24.0",
-            "markdownlint-cli2-formatter-json@0.0.10",
+            "markdownlint@0.42.0",
+            "markdown-it@15.0.3",
+            "jsonc-parser@3.3.1",
         ),
-        dir_name="markdownlint-cli2",
+        dir_name="markdownlint",
     ),
     "katex": ToolSpec(
         tool_id="katex",

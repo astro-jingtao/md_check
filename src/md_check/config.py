@@ -51,11 +51,11 @@ RUNTIME_KEYS = frozenset({"auto_download", "npm_registry", "proxy"})
 #: Keys of ``[format]``.
 FORMAT_KEYS = frozenset({"markdownlint_fix", "would_format", "not_format"})
 
-#: markdownlint-cli2 configuration keys md-check passes through to
-#: markdownlint-cli2: everything it reads for linting semantics. Keys
-#: that only steer its console output, file discovery, or fixing
-#: are reserved (below). Kept in sync with the pinned markdownlint-cli2
-#: version in runtime/npmpkg.py, whose schema defines the full key set.
+#: markdownlint settings keys md-check passes through to the library:
+#: everything the shim translates into library options. Keys that only
+#: steered the retired markdownlint-cli2 wrapper's console output or file
+#: discovery are gone with it — spellings nobody translates surface as
+#: unknown keys below.
 MARKDOWNLINT_ALLOWED_KEYS = frozenset(
     {
         "config",
@@ -66,21 +66,15 @@ MARKDOWNLINT_ALLOWED_KEYS = frozenset(
     }
 )
 
-#: Reserved markdownlint-cli2 keys and the reason md-check rejects them:
-#: md-check wires markdownlint-cli2's JSON output formatter (its console
-#: output is captured, never shown), owns which files get linted
-#: (``[global.files]``), keeps fixing under its own ``format`` command,
-#: keeps per-file rule patches in one place (``[per-file]``), and runs
-#: inline suppression through its own ``md-check-`` directives.
+#: Reserved markdownlint keys and the reason md-check rejects them:
+#: md-check owns which files get linted (``[global.files]``), keeps fixing
+#: under its own ``format`` command, keeps per-file rule patches in one
+#: place (``[per-file]``), and runs inline suppression through its own
+#: ``md-check-`` directives.
 _MARKDOWNLINT_RESERVED_REASONS = {
-    "outputFormatters": "md-check wires its own JSON output formatter",
-    "noBanner": "markdownlint-cli2's console output is captured, not shown",
-    "noProgress": "markdownlint-cli2's console output is captured, not shown",
-    "showFound": "markdownlint-cli2's console output is captured, not shown",
     "fix": "fixing belongs to mdc format ([format] markdownlint_fix)",
     "globs": "file selection belongs to md-check's [global.files] section",
     "ignores": "file selection belongs to md-check's [global.files] section",
-    "gitignore": "file selection belongs to md-check's [global.files] section",
     "overrides": 'per-glob rule settings belong in [per-file."<glob>".lint.markdownlint]',
     "noInlineConfig": "md-check always sets it — inline suppression is the "
     "md-check- directive family, and markdownlint's own comments are inert",
@@ -200,7 +194,7 @@ class FormatConfig:
     content-touching markdownlint fixers MD010 (tabs inside code blocks
     become spaces), MD014 (``$`` command prompts stripped), and MD044
     (proper names rewritten). Everything else md-check can fix — both own
-    formatters and markdownlint-cli2's rendering-preserving fixers — is
+    formatters and markdownlint's rendering-preserving fixers — is
     fixed by default.
     """
 
@@ -296,23 +290,23 @@ class ContentOverrides:
 
 @dataclass
 class MarkdownlintConfig:
-    """markdownlint-cli2 specifics.
+    """markdownlint specifics.
 
-    ``settings`` carries a project's markdownlint-cli2 configuration written
-    verbatim as TOML under ``[global.lint.markdownlint]`` — the
-    linting-semantics keys of a ``.markdownlint-cli2.jsonc`` file
-    (``config``, ``customRules``, ``frontMatter``, ``markdownItPlugins``,
-    ``modulePaths``). md-check feeds it to
-    markdownlint-cli2 as the base configuration; ``.markdownlint-cli2.*``
-    files discovered next to linted files still override it. Keys steering
-    output, file discovery, fixing, per-file patching, or inline comments
-    are reserved and rejected at load time (``noInlineConfig`` among them —
-    md-check always runs markdownlint-cli2's inline comments off and governs
-    suppression itself, through ``md-check-`` directives), values must be
-    JSON-representable, and relative
-    paths (``config.extends``, ``customRules``, ``modulePaths``,
+    ``settings`` carries a project's markdownlint settings written verbatim
+    as TOML under ``[global.lint.markdownlint]`` — the linting-semantics
+    keys (``config``, ``customRules``, ``frontMatter``,
+    ``markdownItPlugins``, ``modulePaths``) the shim translates into
+    library options. This table is the lint layer's one configuration
+    source: ``.markdownlint*`` files are not read, only warned about when
+    discovered. Keys steering file discovery, fixing, per-file patching, or
+    inline comments are reserved and rejected at load time
+    (``noInlineConfig`` among them — md-check always runs markdownlint's
+    inline comments off and governs suppression itself, through
+    ``md-check-`` directives), values must be JSON-representable, and
+    relative paths (``config.extends``, ``customRules``, ``modulePaths``,
     ``markdownItPlugins`` module references) resolve against the directory
-    of the .md-check.toml they came from.
+    of the .md-check.toml they came from — also the anchor module
+    references resolve from at lint time.
     """
 
     settings: dict = field(default_factory=dict)
@@ -320,9 +314,9 @@ class MarkdownlintConfig:
 
 @dataclass
 class LintConfig:
-    """Lint-layer markdownlint-cli2 switch and rule handling.
+    """Lint-layer markdownlint switch and rule handling.
 
-    ``enabled`` turns markdownlint-cli2 on or off. The rest is the
+    ``enabled`` turns markdownlint on or off. The rest is the
     ruff-shaped rule model: ``select`` and ``ignore`` are rule-pattern lists
     (exact ids, bare markdownlint names, layer prefixes); ``select`` admits
     (default every rule), ``ignore`` vetoes. ``severity`` re-levels a rule
@@ -402,8 +396,8 @@ class Config:
 
     ``source`` is the config file these settings came from (None when
     md-check fell back to built-in defaults). It anchors the paths and globs
-    a config file carries, and markdownlint-cli2's subprocess working
-    directory.
+    a config file carries, and the markdownlint shim's module-resolution
+    anchor directory.
     """
 
     source: Path | None = None
@@ -1039,15 +1033,15 @@ def _rule_patterns(
 
 
 def _markdownlint_settings(path: Path, table: dict, where: str) -> dict:
-    """Validate the embedded markdownlint-cli2 config and resolve its paths.
+    """Validate the embedded markdownlint settings and resolve its paths.
 
-    The table is a markdownlint-cli2 configuration in TOML form. Validation
-    enforces the allowed key set (markdownlint-cli2 ignores unknown keys
-    silently, so md-check is the typo net), rejects reserved keys, and
-    checks JSON representability; then every path- or glob-bearing entry is
-    made absolute against the config file's directory — the generated base
-    config md-check hands to markdownlint-cli2 lives in a scratch directory,
-    where relative paths would silently miss.
+    The table is markdownlint settings in TOML form. Validation enforces
+    the allowed key set (the shim would ignore unknown keys silently, so
+    md-check is the typo net), rejects reserved keys, and checks JSON
+    representability; then every path-bearing entry is made absolute
+    against the config file's directory — the same directory the shim
+    anchors module resolution at, so a relative spelling keeps one meaning
+    end to end.
     """
     for key in table:
         reason = _MARKDOWNLINT_RESERVED_REASONS.get(key)
@@ -1058,8 +1052,8 @@ def _markdownlint_settings(path: Path, table: dict, where: str) -> dict:
     if unknown:
         keys = ", ".join(sorted(unknown))
         msg = (
-            f"{path}: {where}: {keys}: not markdownlint-cli2 "
-            f"configuration keys (allowed: {', '.join(sorted(MARKDOWNLINT_ALLOWED_KEYS))})"
+            f"{path}: {where}: {keys}: not markdownlint "
+            f"settings keys (allowed: {', '.join(sorted(MARKDOWNLINT_ALLOWED_KEYS))})"
         )
         raise ConfigError(msg)
     if "config" in table and not isinstance(table["config"], dict):
@@ -1075,7 +1069,7 @@ def _markdownlint_settings(path: Path, table: dict, where: str) -> dict:
 
 
 def _validate_jsonish(path: Path, value: object, where: str) -> None:
-    """Reject TOML values a markdownlint-cli2 JSON config cannot carry.
+    """Reject TOML values markdownlint JSON settings cannot carry.
 
     TOML dates and times have no JSON spelling and non-finite floats would
     serialize into invalid JSON; both stop the run at config load.
@@ -1104,11 +1098,12 @@ def _validate_jsonish(path: Path, value: object, where: str) -> None:
 def _resolve_markdownlint_paths(settings: dict, base: Path) -> None:
     """Absolutize the documented path-bearing markdownlint keys.
 
-    Keys whose values markdownlint-cli2 resolves relative to the config file
-    it reads them from (``customRules``, ``modulePaths``,
-    ``markdownItPlugins`` module references, ``config.extends``) are
-    rewritten against ``base``, because the config md-check generates lives
-    in a scratch directory. Everything else passes through untouched.
+    Keys whose values resolve relative to the config file they came from
+    (``customRules``, ``modulePaths``, ``markdownItPlugins`` module
+    references, ``config.extends``) are rewritten against ``base`` — the
+    config file's directory, the same anchor the shim resolves module
+    references from, so relative spellings keep one meaning. Everything
+    else passes through untouched.
     """
     if isinstance(settings.get("customRules"), list):
         settings["customRules"] = [
@@ -1149,7 +1144,7 @@ def _resolve_module_ref(ref: str, base: Path) -> str:
     """Resolve a module reference; npm package names stay as written.
 
     Scoped packages (``@scope/name``) and bare package names contain no path
-    separators and go to markdownlint-cli2 untouched; references starting
+    separators and go to markdownlint untouched; references starting
     with ``./``/``../`` or containing a separator are paths and absolutize
     against the config directory.
     """

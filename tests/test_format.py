@@ -1,6 +1,6 @@
-"""Format-flow unit tests over temp documents, with markdownlint-cli2 off.
+"""Format-flow unit tests over temp documents, with markdownlint off.
 
-The markdownlint-cli2-backed fix paths (--fix over sibling copies)
+The markdownlint-backed fix paths (in-memory fixing through the shim)
 are integration tests; here the own-formatter plumbing is exercised with an
 injected formatter, so nothing needs the npm runtime.
 """
@@ -291,15 +291,13 @@ class TestDeadWouldFormat:
             lint=self.lint(enabled=False),
             format=self.fmt(would_format=["MD010"]),
         )
-        assert any("markdownlint-cli2 is off" in line for line in dead_would_format(config))
+        assert any("the lint layer is off" in line for line in dead_would_format(config))
 
     def test_engine_fixer_off_warns(self):
         config = self.config(
             format=self.fmt(markdownlint_fix=False, would_format=["MD010"]),
         )
-        assert any(
-            "the markdownlint-cli2 fixer is off" in line for line in dead_would_format(config)
-        )
+        assert any("the markdownlint fixer is off" in line for line in dead_would_format(config))
 
     def test_healthy_reenable_warns_nothing(self):
         config = self.config(format=self.fmt(would_format=["MD010"]))

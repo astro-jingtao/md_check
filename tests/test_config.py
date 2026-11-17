@@ -452,20 +452,31 @@ class TestMarkdownlintEmbed:
 
     def test_reserved_keys_rejected(self, tmp_path):
         for key in (
-            "outputFormatters",
             "fix",
             "globs",
             "ignores",
-            "gitignore",
-            "noBanner",
-            "noProgress",
-            "showFound",
+            "overrides",
+            "noInlineConfig",
         ):
             with pytest.raises(ConfigError, match="reserved"):
                 load(tmp_path, f"[global.lint.markdownlint]\n{key} = true\n")
 
+    def test_retired_wrapper_keys_rejected_as_unknown(self, tmp_path):
+        # Keys that only steered markdownlint-cli2's console output or file
+        # discovery are gone with the wrapper: they spell nothing the shim
+        # translates, so they surface as unknown keys.
+        for key in (
+            "outputFormatters",
+            "noBanner",
+            "noProgress",
+            "showFound",
+            "gitignore",
+        ):
+            with pytest.raises(ConfigError, match="settings keys"):
+                load(tmp_path, f"[global.lint.markdownlint]\n{key} = true\n")
+
     def test_unknown_key_rejected_as_typo_net(self, tmp_path):
-        with pytest.raises(ConfigError, match="configuration keys"):
+        with pytest.raises(ConfigError, match="settings keys"):
             load(tmp_path, '[global.lint.markdownlint]\nignore = ["x"]\n')
 
     def test_config_key_as_string_rejected(self, tmp_path):

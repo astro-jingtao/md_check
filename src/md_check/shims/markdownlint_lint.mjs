@@ -1,0 +1,146 @@
+// markdownlint library shim: JSON in (argv[2]), JSON out (<input>.out).
+// Drives the markdownlint npm package as a library — no config files, no
+// file discovery: documents arrive as strings keyed by caller-chosen names
+// and results come back under the same names.
+// input:  { "packageDir": "<npm prefix>", "anchor": "<config file's dir>",
+//           "settings": {"config"?, "customRules"?, "frontMatter"?,
+//                        "markdownItPlugins"?, "modulePaths"?},
+//           "overrides": {<rule table>}, "strings": {<name>: <text>},
+//           "noInlineConfig": bool, "fix": bool }
+// output: { "results": {<name>: [{lineNumber, ruleNames, ruleDescription,
+//                                     errorDetail, errorRange, severity}]},
+//           "fixed": {<name>: <text>} (fix runs only) }
+//
+// The option shapes mirror what markdownlint-cli2 built on top of this same
+// library (pinned versions): customRules entries and markdownItPlugins
+// heads are module references resolved against [anchor, ...modulePaths] the
+// way markdownlint-cli2's importModule did, the markdown-it instance is
+// created with html: true plus the configured plugins, frontMatter is a
+// RegExp built with the "u" flag, and rule exceptions become findings
+// (handleRuleFailures). extends references inside "settings.config" are
+// resolved with the library's extendConfig against the anchor directory and
+// parse as JSONC (a comment- and trailing-comma-tolerant JSON superset).
+import { createRequire } from "node:module";
+import fs from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const inputPath = process.argv[2];
+const input = JSON.parse(readFileSync(inputPath, "utf8"));
+const packageDir = input.packageDir;
+const libraryDir = path.join(packageDir, "node_modules", "markdownlint");
+const require = createRequire(import.meta.url);
+
+const { applyFixes, resolveModule } = await import(
+  pathToFileURL(path.join(libraryDir, "lib", "exports.mjs"))
+);
+const { lint, extendConfig } = await import(
+  pathToFileURL(path.join(libraryDir, "lib", "exports-promise.mjs"))
+);
+const { parse: jsoncParse, printParseErrorCode } = require(
+  path.join(packageDir, "node_modules", "jsonc-parser")
+);
+const { expandTildePath } = require(path.join(libraryDir, "helpers", "helpers.cjs"));
+
+const anchor = input.anchor;
+const settings = input.settings || {};
+const dirs = [
+  anchor,
+  ...(settings.modulePaths || []).map((entry) => path.resolve(anchor, expandTildePath(entry))),
+];
+
+// Import one module reference the way markdownlint-cli2's importModule did:
+// Node resolution over dirs, falling back to a path relative to the anchor.
+const importModule = async (id) => {
+  if (typeof id !== "string") {
+    return id;
+  }
+  const expandId = expandTildePath(id);
+  let moduleName;
+  try {
+    moduleName = pathToFileURL(resolveModule(expandId, dirs));
+  } catch {
+    moduleName =
+      !path.isAbsolute(expandId) && URL.canParse(expandId)
+        ? new URL(expandId)
+        : pathToFileURL(path.resolve(dirs[0], expandId));
+  }
+  const module = await import(moduleName);
+  return module.default;
+};
+
+// customRules: module references -> rule objects (a module may export many).
+const customRules = Array.isArray(settings.customRules)
+  ? (await Promise.all(settings.customRules.map(importModule))).flat()
+  : undefined;
+
+// markdownItPlugins: [reference, ...params] entries -> plugin applications.
+const plugins = Array.isArray(settings.markdownItPlugins)
+  ? await Promise.all(
+      settings.markdownItPlugins.map(async (entry) => [
+        await importModule(entry[0]),
+        ...entry.slice(1),
+      ])
+    )
+  : [];
+
+// The parser factory markdownlint-cli2 passed the library: markdown-it with
+// html enabled and the configured plugins applied. The library calls it only
+// when an enabled rule needs markdown-it tokens (a custom rule can).
+const markdownItUrl = pathToFileURL(resolveModule("markdown-it", [packageDir]));
+const markdownItFactory = async () => {
+  const markdownIt = (await import(markdownItUrl)).default({ html: true });
+  for (const plugin of plugins) {
+    markdownIt.use(...plugin);
+  }
+  return markdownIt;
+};
+
+// Rule configuration: the group's table layered over the embedded config,
+// then extends references resolved against the anchor (JSONC only).
+const config = { ...settings.config, ...input.overrides };
+const jsonc = (text) => {
+  const errors = [];
+  const result = jsoncParse(text, errors, { allowTrailingComma: true });
+  if (errors.length > 0) {
+    const aggregate = errors
+      .map((error) => `${printParseErrorCode(error.error)} (offset ${error.offset}, length ${error.length})`)
+      .join(", ");
+    throw new Error(`Unable to parse JSONC content, ${aggregate}`);
+  }
+  return result;
+};
+const resolvedConfig = config.extends
+  ? await extendConfig(config, path.join(anchor, ".md-check.toml"), [jsonc], fs)
+  : config;
+
+const results = await lint({
+  strings: input.strings,
+  config: resolvedConfig,
+  customRules,
+  frontMatter: settings.frontMatter ? new RegExp(settings.frontMatter, "u") : undefined,
+  handleRuleFailures: true,
+  markdownItFactory,
+  noInlineConfig: Boolean(input.noInlineConfig),
+});
+
+const out = { results: {} };
+for (const [name, errors] of Object.entries(results)) {
+  out.results[name] = errors.map((error) => ({
+    lineNumber: error.lineNumber,
+    ruleNames: error.ruleNames,
+    ruleDescription: error.ruleDescription,
+    errorDetail: error.errorDetail,
+    errorRange: error.errorRange,
+    severity: error.severity,
+  }));
+  if (input.fix) {
+    out.fixed = out.fixed || {};
+    out.fixed[name] = applyFixes(
+      input.strings[name],
+      errors.filter((error) => error.fixInfo)
+    );
+  }
+}
+writeFileSync(inputPath + ".out", JSON.stringify(out));

@@ -223,12 +223,12 @@ def _enabled_layers(args: argparse.Namespace) -> set[str]:
 
 
 def _lint_wanted(config: Config, layers: set[str]) -> bool:
-    """True when markdownlint-cli2 can report for any file.
+    """True when markdownlint can report for any file.
 
     A per-file section can enable or re-select lint for its files, so it
     counts too — conservative by construction, without knowing the file
-    list. When no selection can admit a lint rule, markdownlint-cli2 would
-    spawn and lint only for every finding to be filtered away, so it is
+    list. When no selection can admit a lint rule, markdownlint would
+    lint only for every finding to be filtered away, so it is
     not started at all.
     """
     if "lint" not in layers:
