@@ -3,17 +3,17 @@
 ``mdc format`` rewrites the discovered documents in two phases: the
 own formatters first — deterministic rewrites md-check itself owns,
 registered in :data:`OWN_FORMATTERS` — then markdownlint-cli2's fixers
-(``[format] markdownlint_fix``, default on: the engine's fixes preserve
-rendering by design). Neither phase writes the documents before the final
-write-back: the engine fixes sibling copies next to them and returns text
-(``style_markdownlint.fix_documents``), so ``--check`` and ``--diff``
-preview the exact two phases over a pristine tree and differ from a write
-run only in not keeping the result.
+(``[format] markdownlint_fix``, default on: markdownlint-cli2's fixes
+preserve rendering by design). Neither phase writes the documents before
+the final write-back: markdownlint-cli2 fixes sibling copies next to them
+and returns text (``style_markdownlint.fix_documents``), so ``--check``
+and ``--diff`` preview the exact two phases over a pristine tree and
+differ from a write run only in not keeping the result.
 
-The engine fixes only what the lint flow would report: rules the effective
-``ignore`` vetoes are disabled for the fix, and a ``select`` narrower than
-the lint layer is translated for the engine as disable-all-then-enable, so
-exactly the selected rules fix.
+markdownlint-cli2 fixes only what the lint flow would report: rules the
+effective ``ignore`` vetoes are disabled for the fix, and a ``select``
+narrower than the lint layer is translated for markdownlint-cli2 as
+disable-all-then-enable, so exactly the selected rules fix.
 """
 
 from __future__ import annotations
@@ -102,11 +102,12 @@ def _fix_admits(config: Config, doc: Document, rule: str) -> bool:
 def dead_would_format(config: Config) -> list[str]:
     """Warning lines for ``would_format`` entries whose fix cannot run.
 
-    A ``would_format`` pattern only ever re-enables the fixes of the
-    engine's fix-off rules and the own formatters' rules — the rules whose
-    fix state it can change. When such a rule's fix is off anyway (the
-    engine fixer is off, the lint engine is off, or the global check
-    selection never reports the rule), the re-enable is dead weight and
+    A ``would_format`` pattern only ever re-enables the fixes of
+    markdownlint-cli2's fix-off rules and the own formatters' rules — the
+    rules whose fix state it can change. When such a rule's fix is off
+    anyway (the markdownlint-cli2 fixer is off, markdownlint-cli2 is off,
+    or the global check selection never reports the rule), the re-enable
+    is dead weight and
     almost certainly a configuration mistake, so the format flow surfaces
     one warning per dead rule. Per-file selections are deliberately not
     consulted: a section that shapes some files' selection is legitimate
@@ -121,9 +122,9 @@ def dead_would_format(config: Config) -> list[str]:
         if not rule_admitted(rule, config.format.would_format, []):
             continue
         if rule.startswith("lint.") and not config.format.markdownlint_fix:
-            reason = "the engine fixer is off ([format] markdownlint_fix = false)"
+            reason = "the markdownlint-cli2 fixer is off ([format] markdownlint_fix = false)"
         elif rule.startswith("lint.") and not config.lint.enabled:
-            reason = "the lint engine is off ([global.lint] enabled = false)"
+            reason = "markdownlint-cli2 is off ([global.lint] enabled = false)"
         elif not rule_admitted(rule, config.lint.select, config.lint.ignore):
             reason = "the check selection never reports it (a fix is always a subset of check)"
         else:

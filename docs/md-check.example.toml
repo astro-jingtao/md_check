@@ -63,7 +63,7 @@ level = 2                   # optional: exact heading level (1-6)
 # parent = "Guide"          # optional: must nest under this heading text
 
 [global.lint]
-enabled = true              # false stops the markdownlint engine entirely
+enabled = true              # false stops markdownlint-cli2 entirely
 select = ["all"]            # rule patterns: ids, bare MD names, layer prefixes
 ignore = ["MD024"]          # disabling a rule is ignore, never a severity
 
@@ -97,7 +97,7 @@ enabled = false
 [per-file."CHANGELOG.md".reference]
 url_check = false
 
-# Engine-level rule settings for one glob only (merged onto the base):
+# markdownlint-cli2 rule settings for one glob only (merged onto the base):
 [per-file."docs/manual/*.md".lint.markdownlint]
 MD013 = { line_length = 120 }
 

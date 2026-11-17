@@ -23,7 +23,7 @@ ignore = ["MD013", "content."]
 
 The complete configuration reference — every section and key, the embedded markdownlint-cli2 surface, and per-file matching — is [config.md](config.md). Three coarser switches exist next to the lint section:
 
-- **Engines** — `[global.render] math_engine`, `[global.render] mermaid_engine`, `[global.reference] url_check` are booleans; `false` stops that engine's rules only, the built-in rules of the layer keep running. `[global.lint] enabled = false` stops the markdownlint engine entirely.
+- **Engines** — `[global.render] math_engine`, `[global.render] mermaid_engine`, `[global.reference] url_check` are booleans; `false` stops that engine's rules only, the built-in rules of the layer keep running. `[global.lint] enabled = false` stops markdownlint-cli2 entirely.
 - **Layers** — `--no-render` / `--no-reference` / `--no-lint` / `--no-content`, or `--layers render,reference`.
 - **Content data** — the content rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles.
 
@@ -32,11 +32,11 @@ The complete configuration reference — every section and key, the embedded mar
 Format is the write side of check: what `mdc format` fixes is a subset of what `mdc check` reports, never more. A rule the effective check selection filters out — `enabled`, `select`, `ignore`, per-file sections included — is never fixed. Two families of fixers run:
 
 - **Own formatters** — md-check's deterministic rewrites, each the write side of one content rule: `content.frontmatter-dialect` and `content.cjk-latin-spacing`.
-- **The engine's fixers** — markdownlint-cli2's `--fix`, covering 33 of its 53 rules. Fixes are partial by design: a rule's remaining violations stay the check flow's findings.
+- **markdownlint-cli2's fixers** — its `--fix` mode, covering 33 of its 53 rules. Fixes are partial by design: a rule's remaining violations stay the check flow's findings.
 
-What fixes by default: both own formatters and every engine fixer except MD010, MD014, and MD044 — three fixers that rewrite content by design, off until `[format] would_format` names them. `[format] not_format` vetoes any fix while the check keeps reporting; the `[format]` keys are documented in [config.md](config.md#format--format-flow). A `would_format` entry that cannot deliver — the named rule's fix is off anyway — prints a warning when format starts.
+What fixes by default: both own formatters and every markdownlint-cli2 fixer except MD010, MD014, and MD044 — three fixers that rewrite content by design, off until `[format] would_format` names them. `[format] not_format` vetoes any fix while the check keeps reporting; the `[format]` keys are documented in [config.md](config.md#format--format-flow). A `would_format` entry that cannot deliver — the named rule's fix is off anyway — prints a warning when format starts.
 
-Engine fixes follow the check selection exactly: rules the effective `ignore` vetoes are not fixed, and a `select` narrower than the whole lint layer is translated for markdownlint-cli2 as disable-all-then-enable — `default: false` plus one enable per selected rule — so exactly the selected rules fix. A selected rule's markdownlint settings ride its enable unchanged: the fix runs under the parameters the check sees.
+markdownlint-cli2's fixes follow the check selection exactly: rules the effective `ignore` vetoes are not fixed, and a `select` narrower than the whole lint layer is translated for markdownlint-cli2 as disable-all-then-enable — `default: false` plus one enable per selected rule — so exactly the selected rules fix. A selected rule's markdownlint settings ride its enable unchanged: the fix runs under the parameters the check sees.
 
 ## Render layer
 

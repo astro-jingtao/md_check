@@ -64,9 +64,9 @@ Every flag and exit code of all three commands:
 **[docs/cli.md](docs/cli.md)**.
 
 `mdc format` runs md-check's own safe formatters and, when
-`[format] markdownlint_fix` is on (the default — the engine's fixes
-preserve rendering by design), markdownlint-cli2's fixers under the same
-rule selection the check flow reports.
+`[format] markdownlint_fix` is on (the default — markdownlint-cli2's
+fixes preserve rendering by design), markdownlint-cli2's fixers under the
+same rule selection the check flow reports.
 
 ### Claude Code skill
 
@@ -129,7 +129,7 @@ ignore = ["MD013"]             # rule patterns: ids, MD names, layer prefixes
 ignore = ["MD013"]
 
 [per-file."CHANGELOG.md".lint.markdownlint]
-MD013 = { line_length = 120 }  # engine-level settings, only for these files
+MD013 = { line_length = 120 }  # markdownlint-cli2 settings, only for these files
 
 [per-file."docs/guides/*.md".content]
 required_titles = [{ title = "Usage", level = 2 }]

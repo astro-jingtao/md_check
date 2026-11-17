@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Docs and user-facing wording no longer call markdownlint-cli2 "the
+  engine": every reference to the lint tool names markdownlint-cli2
+  explicitly (the would_format warning strings included). "Engine" keeps
+  its two unambiguous uses — the `math_engine`/`mermaid_engine` render
+  toggles and the generic npm-tool runtime ("external engines").
+
 - `forbidden_words` table entries accept a `re` key alongside `words` —
   a list of Python regular-expression sources, case-sensitive unless a
   pattern opts out inline (`(?i)`), validated at config load. At least

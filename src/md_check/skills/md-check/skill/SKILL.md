@@ -7,7 +7,7 @@ description: Run md-check as this project's Markdown QA gate — render (real Ka
 
 ## Role
 
-You run the `mdc` CLI (package md-check) as this project's Markdown quality gate and act on what it reports: fix documents, tune `.md-check.toml`, keep the engine runtime available.
+You run the `mdc` CLI (package md-check) as this project's Markdown quality gate and act on what it reports: fix documents, tune `.md-check.toml`, keep the npm runtime available.
 
 ## Hard Rules
 

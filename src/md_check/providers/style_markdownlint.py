@@ -6,19 +6,19 @@ carries the project's embedded ``[global.lint.markdownlint]`` settings and
 attaches the official JSON output formatter. Project-level
 ``.markdownlint-cli2.*`` configs are still discovered by markdownlint-cli2
 itself relative to each file and override the embedded base. Documents
-whose effective per-file settings disable the lint engine (or whose
-selection admits no lint rule) are not handed to the engine at all. Lint
+whose effective per-file settings disable markdownlint-cli2 (or whose
+selection admits no lint rule) are not handed to it at all. Lint
 findings map to severity ``warn`` by default — lint is not a delivery
 defect until the project says so via ``[global.lint.severity]``.
 
 The same invocation machinery drives the fixer for ``mdc format``
-(:func:`fix_documents`): the engine's ``--fix`` rewrites the files passed
-to it, under the identical configuration the check flow uses plus the
-rules md-check's own handling vetoes, disabled for the fix — a ``select``
-narrower than the lint layer is translated, not skipped (see
+(:func:`fix_documents`): markdownlint-cli2's ``--fix`` rewrites the files
+passed to it, under the identical configuration the check flow uses plus
+the rules md-check's own handling vetoes, disabled for the fix — a
+``select`` narrower than the lint layer is translated, not skipped (see
 :func:`_narrow_select_translation`). The files it rewrites are sibling
-copies, never the documents themselves — the engine phase returns text,
-and the format flow alone writes documents.
+copies, never the documents themselves — the markdownlint-cli2 phase
+returns text, and the format flow alone writes documents.
 """
 
 from __future__ import annotations
@@ -43,8 +43,8 @@ from md_check.util import scratch_dir
 #: markdownlint rules whose fixes rewrite content by design — off for
 #: ``format`` unless ``[format] would_format`` names them: MD010 replaces
 #: hard tabs with spaces (inside code blocks too), MD014 strips ``$``
-#: command prompts, MD044 rewrites proper names. Every other engine fixer
-#: preserves rendering and fixes by default.
+#: command prompts, MD044 rewrites proper names. Every other
+#: markdownlint-cli2 fixer preserves rendering and fixes by default.
 FIX_OFF_RULES = frozenset({"MD010", "MD014", "MD044"})
 
 #: Files per markdownlint-cli2 invocation (keeps command lines bounded).
@@ -84,17 +84,18 @@ def fix_documents(docs: list[Document], context: CheckContext) -> dict[Path, str
     markdownlint-cli2 has no fixing dry-run and fixes the files it is given
     in place, so the fixer never runs against the documents themselves:
     every fixable document is staged as a sibling copy in its own directory
-    — the engine discovers ``.markdownlint*`` configuration files relative
-    to each file's directory chain, so a copy anywhere else would be fixed
-    under a different configuration — the engine fixes the copies, and the
+    — markdownlint-cli2 discovers ``.markdownlint*`` configuration files
+    relative to each file's directory chain, so a copy anywhere else would
+    be fixed under a different configuration — markdownlint-cli2 fixes the
+    copies, and the
     copies' text is returned with the originals untouched. Preview and
     write runs therefore differ only in what the caller does with the
     result. Copies are named ``<file>.mdc-fmt-<token>`` — no Markdown
     suffix, so a hard crash's leftovers are never discovered as documents —
     and removed in a ``finally``.
 
-    The engine fixes only what it is configured to report; md-check's own
-    rule handling joins in translated form, so the fixer never rewrites
+    markdownlint-cli2 fixes only what it is configured to report; md-check's
+    own rule handling joins in translated form, so the fixer never rewrites
     against the project's stated selection: every exact markdownlint id the
     effective ``ignore`` lists veto is disabled for the fix, and a select
     narrower than the whole lint layer is translated disable-all-then-enable
@@ -103,7 +104,7 @@ def fix_documents(docs: list[Document], context: CheckContext) -> dict[Path, str
     constraints translate just as exactly — :data:`FIX_OFF_RULES` the
     ``would_format`` list does not name are disabled, and so are the exact
     ids ``not_format`` vetoes; a layer-level veto (``lint``, ``all``) skips
-    the engine phase entirely — exact, because only exact ids, layer
+    markdownlint-cli2 entirely — exact, because only exact ids, layer
     prefixes, and ``all`` can match a lint rule. Files whose fixes remain
     after the run — every rule's fix is partial by design — are the check
     flow's findings, not a format failure.
@@ -144,16 +145,17 @@ def _read_fixed(path: Path) -> str:
 def lint_fix_vetoed(fmt: FormatConfig) -> bool:
     """True when ``not_format`` vetoes every lint-rule fix.
 
-    ``lint``, ``lint.``, and ``all`` veto the whole layer, and skipping the
-    engine phase is their exact translation: a rule pattern can only match
-    a lint rule as an exact id, a layer prefix, or ``all``, so a layer-wide
-    veto has no narrower spelling and an id-level veto never reaches here.
+    ``lint``, ``lint.``, and ``all`` veto the whole layer, and skipping
+    markdownlint-cli2 is their exact translation: a rule pattern can only
+    match a lint rule as an exact id, a layer prefix, or ``all``, so a
+    layer-wide veto has no narrower spelling and an id-level veto never
+    reaches here.
     """
     return any(pattern == "all" or pattern in ("lint", "lint.") for pattern in fmt.not_format)
 
 
 def _format_disables(fmt: FormatConfig) -> dict[str, bool]:
-    """Engine rules the format constraints turn off, shaped as disables."""
+    """markdownlint-cli2 rules the format constraints turn off, shaped as disables."""
     disables = _disabled_ids(fmt.not_format)
     for rule in FIX_OFF_RULES:
         if not rule_admitted(f"lint.{rule}", fmt.would_format, []):
@@ -167,7 +169,7 @@ def _fixable(docs: list[Document], config: Config) -> list[Document]:
     A select that admits the whole lint layer needs no translation; a
     narrower one must name at least one markdownlint id the selection still
     admits — the narrow translation enables ids, so a select whose every id
-    is ignore-vetoed leaves the engine nothing it may fix.
+    is ignore-vetoed leaves markdownlint-cli2 nothing it may fix.
     """
 
     def fixable(doc: Document) -> bool:
@@ -184,9 +186,10 @@ def _fixable(docs: list[Document], config: Config) -> list[Document]:
 def _selected_engine_ids(rules: EffectiveLint) -> set[str]:
     """The exact markdownlint ids a selection admits (bare or layer-prefixed).
 
-    Only exact ids translate to engine enables: layer prefixes and ``all``
-    are full spellings, and a partial id matches no rule at check level
-    either (:func:`rule_matches` matches at dot boundaries only).
+    Only exact ids translate to markdownlint-cli2 enables: layer prefixes
+    and ``all`` are full spellings, and a partial id matches no rule at
+    check level either (:func:`rule_matches` matches at dot boundaries
+    only).
     """
     ids: set[str] = set()
     for pattern in rules.select:
@@ -199,16 +202,17 @@ def _selected_engine_ids(rules: EffectiveLint) -> set[str]:
 
 
 def _narrow_select_translation(rules: EffectiveLint, user_table: dict) -> dict:
-    """The engine-side table of a select narrower than the whole lint layer.
+    """The markdownlint-cli2-side table of a select narrower than the whole
+    lint layer.
 
-    Every rule the engine enables by default is turned off, then exactly
-    the ids the selection admits are turned back on — a translation that
-    needs no list of the engine's rules. An enabled id keeps the user's
-    rule settings when there are any (``user_table`` = the global
-    ``[global.lint.markdownlint]`` ``config`` table overlaid by the
-    per-file table): the engine reads a settings object as an enabled rule
-    with options, so the fix runs under the parameters the check sees, and
-    a rule the user disabled stays disabled.
+    Every rule markdownlint-cli2 enables by default is turned off, then
+    exactly the ids the selection admits are turned back on — a translation
+    that needs no list of markdownlint-cli2's rules. An enabled id keeps
+    the user's rule settings when there are any (``user_table`` = the
+    global ``[global.lint.markdownlint]`` ``config`` table overlaid by the
+    per-file table): markdownlint-cli2 reads a settings object as an
+    enabled rule with options, so the fix runs under the parameters the
+    check sees, and a rule the user disabled stays disabled.
     """
     table: dict = {"default": False}
     for rule_id in _selected_engine_ids(rules):
@@ -226,17 +230,17 @@ def _select_admits_all(select: list[str]) -> bool:
 
 
 def _disabled_ids(ignore: list[str]) -> dict[str, bool]:
-    """Exact markdownlint ids in an ignore list, shaped as engine disables."""
+    """Exact markdownlint ids in an ignore list, shaped as disables."""
     return {pattern: False for pattern in ignore if _MD_RULE_ID_RE.fullmatch(pattern)}
 
 
 def _lintable(docs: list[Document], config: Config) -> list[Document]:
-    """Documents whose effective settings send them to the engine.
+    """Documents whose effective settings send them to markdownlint-cli2.
 
-    A matching ``[per-file]`` section can disable the engine for a file
-    (``lint.enabled = false``) or select rules so narrowly that no lint
-    rule survives — running the engine on such a file would only produce
-    findings that get filtered away.
+    A matching ``[per-file]`` section can disable markdownlint-cli2 for a
+    file (``lint.enabled = false``) or select rules so narrowly that no
+    lint rule survives — running markdownlint-cli2 on such a file would
+    only produce findings that get filtered away.
     """
     result: list[Document] = []
     for doc in docs:
@@ -365,8 +369,9 @@ def _engine_groups(batch: list[Document], context: CheckContext, fix: bool) -> l
     the table, and a select narrower than the lint layer is translated
     disable-all-then-enable (:func:`_narrow_select_translation`), so the
     fixer runs under the selection the check flow applies.
-    The table rides the invocation's base config, never the engine's
-    ``overrides``: override filters are globs the engine matches against
+    The table rides the invocation's base config, never
+    markdownlint-cli2's ``overrides``: override filters are globs
+    markdownlint-cli2 matches against
     each file's path relative to its directory group — a spelling md-check
     cannot know, since groups merge upward through directories that carry
     no configuration of their own and no relative spelling exists across

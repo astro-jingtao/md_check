@@ -51,9 +51,9 @@ RUNTIME_KEYS = frozenset({"auto_download", "npm_registry", "proxy"})
 #: Keys of ``[format]``.
 FORMAT_KEYS = frozenset({"markdownlint_fix", "would_format", "not_format"})
 
-#: markdownlint-cli2 configuration keys md-check passes through to the
-#: engine: everything markdownlint-cli2 reads for linting semantics. Keys
-#: that only steer the engine's console output, file discovery, or fixing
+#: markdownlint-cli2 configuration keys md-check passes through to
+#: markdownlint-cli2: everything it reads for linting semantics. Keys
+#: that only steer its console output, file discovery, or fixing
 #: are reserved (below). Kept in sync with the pinned markdownlint-cli2
 #: version in runtime/npmpkg.py, whose schema defines the full key set.
 MARKDOWNLINT_ALLOWED_KEYS = frozenset(
@@ -68,15 +68,15 @@ MARKDOWNLINT_ALLOWED_KEYS = frozenset(
 )
 
 #: Reserved markdownlint-cli2 keys and the reason md-check rejects them:
-#: md-check wires the engine's JSON output formatter (the engine's console
+#: md-check wires markdownlint-cli2's JSON output formatter (its console
 #: output is captured, never shown), owns which files get linted
 #: (``[global.files]``), keeps fixing under its own ``format`` command, and
 #: keeps per-file rule patches in one place (``[per-file]``).
 _MARKDOWNLINT_RESERVED_REASONS = {
     "outputFormatters": "md-check wires its own JSON output formatter",
-    "noBanner": "the engine's console output is captured, not shown",
-    "noProgress": "the engine's console output is captured, not shown",
-    "showFound": "the engine's console output is captured, not shown",
+    "noBanner": "markdownlint-cli2's console output is captured, not shown",
+    "noProgress": "markdownlint-cli2's console output is captured, not shown",
+    "showFound": "markdownlint-cli2's console output is captured, not shown",
     "fix": "fixing belongs to mdc format ([format] markdownlint_fix)",
     "globs": "file selection belongs to md-check's [global.files] section",
     "ignores": "file selection belongs to md-check's [global.files] section",
@@ -198,8 +198,8 @@ class FormatConfig:
     content-touching markdownlint fixers MD010 (tabs inside code blocks
     become spaces), MD014 (``$`` command prompts stripped), and MD044
     (proper names rewritten). Everything else md-check can fix — both own
-    formatters and the engine's rendering-preserving fixers — is fixed by
-    default.
+    formatters and markdownlint-cli2's rendering-preserving fixers — is
+    fixed by default.
     """
 
     markdownlint_fix: bool = True
@@ -294,7 +294,7 @@ class ContentOverrides:
 
 @dataclass
 class MarkdownlintConfig:
-    """Lint-engine specifics.
+    """markdownlint-cli2 specifics.
 
     ``settings`` carries a project's markdownlint-cli2 configuration written
     verbatim as TOML under ``[global.lint.markdownlint]`` — the
@@ -315,9 +315,9 @@ class MarkdownlintConfig:
 
 @dataclass
 class LintConfig:
-    """Lint-layer engine switch and rule handling.
+    """Lint-layer markdownlint-cli2 switch and rule handling.
 
-    ``enabled`` turns the markdownlint engine on or off. The rest is the
+    ``enabled`` turns markdownlint-cli2 on or off. The rest is the
     ruff-shaped rule model: ``select`` and ``ignore`` are rule-pattern lists
     (exact ids, bare markdownlint names, layer prefixes); ``select`` admits
     (default every rule), ``ignore`` vetoes. ``severity`` re-levels a rule
@@ -397,7 +397,7 @@ class Config:
 
     ``source`` is the config file these settings came from (None when
     md-check fell back to built-in defaults). It anchors the paths and globs
-    a config file carries, and the lint engine's subprocess working
+    a config file carries, and markdownlint-cli2's subprocess working
     directory.
     """
 
