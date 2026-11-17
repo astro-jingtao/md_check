@@ -63,7 +63,7 @@ level = 2                   # optional: exact heading level (1-6)
 # parent = "Guide"          # optional: must nest under this heading text
 
 [global.lint]
-enabled = true              # false stops markdownlint-cli2 entirely
+enabled = true              # false stops markdownlint entirely
 select = ["all"]            # rule patterns: ids, bare MD names, layer prefixes
 ignore = ["MD024"]          # disabling a rule is ignore, never a severity
 
@@ -74,7 +74,7 @@ ignore = ["MD024"]          # disabling a rule is ignore, never a severity
 # Rule settings, the `[global.lint.markdownlint.config]` shape: rule ids at
 # this level, a rule's options nested under its id. The sibling keys
 # `customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths` carry
-# markdownlint-cli2's own settings — see config.md.
+# markdownlint's own settings — see config.md.
 MD013 = { line_length = 100 }
 
 # ---- per-file examples -------------------------------------------------
@@ -97,7 +97,7 @@ enabled = false
 [per-file."CHANGELOG.md".reference]
 url_check = false
 
-# markdownlint-cli2 rule settings for one glob only (merged onto the base):
+# markdownlint rule settings for one glob only (merged onto the base):
 [per-file."docs/manual/*.md".lint.markdownlint]
 MD013 = { line_length = 120 }
 

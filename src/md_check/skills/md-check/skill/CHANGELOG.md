@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-18
+
+- Changed — the lint tool named throughout is markdownlint (the library, driven directly); markdownlint-cli2 is retired from md-check. `.markdownlint*` files are read by neither flow: the embedded `[global.lint.markdownlint]` settings are the lint layer's one configuration source, and a leftover file earns one warning pointing at that section and `[per-file]` as the migration path.
+
 ## 2026-11-17
 
 - Changed — the line-scoped suppression fact: one `md-check-` comment family governs every layer, `lint.` rules included (`<!-- md-check-disable-next-line lint.MD047 -->`); markdownlint's own `markdownlint-` comments are inert under md-check. The embedded markdownlint-cli2 surface no longer lists `noInlineConfig` (reserved — md-check always runs inline comments off).

@@ -31,9 +31,9 @@ mdc format [paths ...] [--check | --diff]
                 [--config FILE] [--no-runtime-download]
 ```
 
-Rewrites documents in place: md-check's own formatters first (frontmatter repair into the declared dialect, CJK-Latin spacing), then markdownlint-cli2's fixers when `[format] markdownlint_fix` is on (the default). markdownlint-cli2 fixes under the same rule selection the check flow reports — rules the effective `ignore` vetoes are not fixed, a `select` narrower than the lint layer is translated disable-all-then-enable so exactly its rules fix — shaped further by `[format] would_format` / `not_format` (the three content-rewriting fixers MD010, MD014, MD044 are fix-off until `would_format` names them; see [config.md](config.md), per-rule fix defaults in [rules.md](rules.md)). Document discovery matches the check command; line endings of each file are preserved.
+Rewrites documents in place: md-check's own formatters first (frontmatter repair into the declared dialect, CJK-Latin spacing), then markdownlint's fixers when `[format] markdownlint_fix` is on (the default). markdownlint fixes under the same rule selection the check flow reports — rules the effective `ignore` vetoes are not fixed, a `select` narrower than the lint layer is translated disable-all-then-enable so exactly its rules fix — shaped further by `[format] would_format` / `not_format` (the three content-rewriting fixers MD010, MD014, MD044 are fix-off until `would_format` names them; see [config.md](config.md), per-rule fix defaults in [rules.md](rules.md)). Document discovery matches the check command; line endings of each file are preserved.
 
-One wall: a document governed by a `.markdownlint*` file that markdownlint-cli2 discovers is never rewritten — md-check warns (`warning: discovered <file> …`) and skips it, own formatters included, because the discovered file replaces the embedded settings wholesale. `mdc check` warns the same way but still reports (markdownlint-cli2 applies the discovered file); move the settings into `[per-file]` sections to bring the subtree back under one configuration file.
+Leftover `.markdownlint*` files are read by neither flow: the embedded settings govern every document. Each distinct leftover earns one warning (`warning: discovered <file> … md-check does not read it; move its settings into [global.lint.markdownlint] or [per-file] sections`) so a migration gets a pointer instead of silence.
 
 | Flag | Meaning |
 | --- | --- |
@@ -43,7 +43,7 @@ One wall: a document governed by a `.markdownlint*` file that markdownlint-cli2 
 | `--config FILE` | read this `.md-check.toml` instead of searching |
 | `--no-runtime-download` | never install npm packages; a missing package stops the run |
 
-`--check` and `--diff` are mutually exclusive. Both preview the full two-phase flow without keeping any change — nothing but the final write-back ever touches the documents: markdownlint-cli2 fixes `<file>.mdc-fmt-*` sibling copies in each file's own directory (a copy anywhere else would be fixed under a different `.markdownlint*` configuration chain) and returns their text. A hard crash mid-preview can at worst leave an inert sibling copy behind — never discovered as a document, deletable at any time; the documents themselves stay byte-identical.
+`--check` and `--diff` are mutually exclusive. Both preview the full two-phase flow without keeping any change — nothing but the final write-back ever touches the documents: fixing happens in memory (the fixer returns text), so the documents stay byte-identical through even a hard crash.
 
 Exit codes: `0` success (write mode rewrote what it rewrote; preview modes found nothing to change), `1` preview modes found files that would change, `2` usage, configuration, or environment failure.
 

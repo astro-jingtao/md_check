@@ -21,9 +21,9 @@ ignore = ["MD013"]                  # ids, MD names, layer prefixes
 ignore = ["MD013", "content."]
 ```
 
-The complete configuration reference — every section and key, the embedded markdownlint-cli2 surface, and per-file matching — is [config.md](config.md). Three coarser switches exist next to the lint section:
+The complete configuration reference — every section and key, the embedded markdownlint settings surface, and per-file matching — is [config.md](config.md). Three coarser switches exist next to the lint section:
 
-- **Engines** — `[global.render] math_engine`, `[global.render] mermaid_engine`, `[global.reference] url_check` are booleans; `false` stops that engine's rules only, the built-in rules of the layer keep running. `[global.lint] enabled = false` stops markdownlint-cli2 entirely.
+- **Engines** — `[global.render] math_engine`, `[global.render] mermaid_engine`, `[global.reference] url_check` are booleans; `false` stops that engine's rules only, the built-in rules of the layer keep running. `[global.lint] enabled = false` stops markdownlint entirely.
 - **Layers** — `--no-render` / `--no-reference` / `--no-lint` / `--no-content`, or `--layers render,reference`.
 - **Content data** — the content rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles.
 
@@ -32,13 +32,13 @@ The complete configuration reference — every section and key, the embedded mar
 Format is the write side of check: what `mdc format` fixes is a subset of what `mdc check` reports, never more. A rule the effective check selection filters out — `enabled`, `select`, `ignore`, per-file sections included — is never fixed. Two families of fixers run:
 
 - **Own formatters** — md-check's deterministic rewrites, each the write side of one content rule: `content.frontmatter-dialect` and `content.cjk-latin-spacing`.
-- **markdownlint-cli2's fixers** — its `--fix` mode, covering 33 of its 53 rules. Fixes are partial by design: a rule's remaining violations stay the check flow's findings.
+- **markdownlint's fixers** — the library's `applyFixes` pass, covering 33 of its 53 rules. Fixes are partial by design: a rule's remaining violations stay the check flow's findings.
 
-What fixes by default: both own formatters and every markdownlint-cli2 fixer except MD010, MD014, and MD044 — three fixers that rewrite content by design, off until `[format] would_format` names them. `[format] not_format` vetoes any fix while the check keeps reporting; the `[format]` keys are documented in [config.md](config.md#format--format-flow). A `would_format` entry that cannot deliver — the named rule's fix is off anyway — prints a warning when format starts.
+What fixes by default: both own formatters and every markdownlint fixer except MD010, MD014, and MD044 — three fixers that rewrite content by design, off until `[format] would_format` names them. `[format] not_format` vetoes any fix while the check keeps reporting; the `[format]` keys are documented in [config.md](config.md#format--format-flow). A `would_format` entry that cannot deliver — the named rule's fix is off anyway — prints a warning when format starts.
 
-markdownlint-cli2's fixes follow the check selection exactly: rules the effective `ignore` vetoes are not fixed, and a `select` narrower than the whole lint layer is translated for markdownlint-cli2 as disable-all-then-enable — `default: false` plus one enable per selected rule — so exactly the selected rules fix. A selected rule's markdownlint settings ride its enable unchanged: the fix runs under the parameters the check sees.
+markdownlint's fixes follow the check selection exactly: rules the effective `ignore` vetoes are not fixed, and a `select` narrower than the whole lint layer is translated for markdownlint as disable-all-then-enable — `default: false` plus one enable per selected rule — so exactly the selected rules fix. A selected rule's markdownlint settings ride its enable unchanged: the fix runs under the parameters the check sees.
 
-One boundary around both flows: a document governed by a `.markdownlint*` file that markdownlint-cli2 discovers is never rewritten — `mdc format` warns and skips it, own formatters included, while `mdc check` warns and still reports (the discovered file replaces the embedded settings for that document; see [config.md](config.md#globallintmarkdownlint--embedded-markdownlint-cli2-configuration)).
+Leftover `.markdownlint*` files are read by neither flow: the embedded settings govern every document, and each distinct leftover earns a warning pointing at `[global.lint.markdownlint]` and `[per-file]` as the migration path (see [config.md](config.md#globallintmarkdownlint--embedded-markdownlint-settings)).
 
 ## Inline directives
 
@@ -54,9 +54,19 @@ HTML comments inside a document suppress findings per rule and per line — one 
 | `<!-- md-check-enable -->` | lift every disable |
 | `<!-- md-check-restore -->` | return to the state before the last `md-check-disable` |
 
-The rule names use the [global.lint] pattern grammar — exact ids (`content.forbidden-word`, `lint.MD013`), bare names (`MD013`), layer prefixes (`content`, `lint`); an unnamed directive means every rule. Disables nest: `md-check-restore` unwinds one `md-check-disable`, and a named `md-check-enable` re-enables its rules even under a layer-level or unnamed disable. A suppressed finding is exactly one `mdc format` leaves unfixed — own formatters skip covered lines, and markdownlint-cli2's fixer runs over a copy whose `md-check-` directives are translated into its native comments, so a covered line is never rewritten by either family of fixers.
+The rule names use the [global.lint] pattern grammar — exact ids (`content.forbidden-word`, `lint.MD013`), bare names (`MD013`), layer prefixes (`content`, `lint`); an unnamed directive means every rule. Disables nest: `md-check-restore` unwinds one `md-check-disable`, and a named `md-check-enable` re-enables its rules even under a layer-level or unnamed disable. A suppressed finding is exactly one `mdc format` leaves unfixed — own formatters skip covered lines, and markdownlint's fixer runs over text whose `md-check-` directives are translated into its native comments, so a covered line is never rewritten by either family of fixers.
 
-A directive comment is one line, and it counts only where Markdown renders it: inside fenced or indented code, math blocks, frontmatter, or an inline code span it is content, not a directive, and a comment split across lines is ordinary prose. markdownlint-cli2's own `markdownlint-disable` family is inert under md-check — the check flow runs it with inline comments off (`noInlineConfig`) and the format flow neutralizes them before fixing, so a `markdownlint-` comment can be written anywhere, code spans and fences included, without acting. Directives act from their own line onward, so findings anchored above every possible comment — the frontmatter block — are out of reach; shape those with `[per-file]` sections instead.
+A directive comment is one line, and it counts only where Markdown renders it: inside fenced or indented code, math blocks, frontmatter, or an inline code span it is content, not a directive, and a comment split across lines is ordinary prose. markdownlint's own `markdownlint-disable` family is inert under md-check — the check flow runs it with inline comments off (`noInlineConfig`) and the format flow neutralizes them before fixing, so a `markdownlint-` comment can be written anywhere, code spans and fences included, without acting.
+
+### What directives can suppress
+
+Every directive verb acts from its own line forward, and a comment inside frontmatter or a non-prose block is content — so a finding is suppressible exactly when a renderable comment can sit on its anchor line or earlier. That is everywhere except the top of the document's first non-prose block. Out of reach, on the check side and the format side alike:
+
+- **All three frontmatter rules** — `content.frontmatter-invalid`, `content.frontmatter-dialect`, `content.frontmatter-missing-key` anchor at line 1 (the opening delimiter) or inside the block, and every verb looks forward.
+- **`content.required-title`, the missing variant, in a document with frontmatter** — it anchors at line 1 as well. Without frontmatter, line 1 is prose and a same-line `md-check-disable-line` reaches it.
+- **A finding anchored at the opening line of a non-prose block that starts the document** — an unclosed code fence (`render.fence-unclosed`), an opening ` ```math ` fence or `$$` block (`render.math-katex`), an opening ` ```mermaid ` fence (`render.mermaid-syntax`). The same block mid-document is covered by a disable placed on an earlier prose line.
+
+Everything else is suppressible. The format side follows the same reach wherever it acts per line — markdownlint's fixer under translated comments, the CJK formatter under per-line filtering — so a suppressible finding is exactly one format leaves unfixed. One format-only gap remains: `content.frontmatter-dialect`'s fix rewrites the whole block, so there is no per-line fix to suppress (and the other two frontmatter rules and the missing-title variant carry no fixer at all). Shape out-of-reach findings with `[per-file]` sections instead.
 
 ## Render layer
 
@@ -223,7 +233,7 @@ Reported as: `doc.md:1: warn: reference.mailto-invalid: invalid mailto address: 
 
 ## Lint layer
 
-Lint asks whether the writing follows Markdown conventions. The layer is delegated entirely to [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2); md-check adds no lint rules of its own. All 53 rules (MD001 through MD060, gaps where markdownlint retired ids) report by default at `warn` — lint is not a delivery defect until the project says so, via `[global.lint.severity]`. 33 of the 53 rules carry a fixer; the table's last column says whether `mdc format` applies it.
+Lint asks whether the writing follows Markdown conventions. The layer is delegated entirely to [markdownlint](https://github.com/DavidAnson/markdownlint) — the library, driven directly; md-check adds no lint rules of its own. All 53 rules (MD001 through MD060, gaps where markdownlint retired ids) report by default at `warn` — lint is not a delivery defect until the project says so, via `[global.lint.severity]`. 33 of the 53 rules carry a fixer; the table's last column says whether `mdc format` applies it.
 
 | Rule | What it checks | `mdc format` fixes |
 | --- | --- | --- |
@@ -293,7 +303,7 @@ Reported as: `doc.md:3: warn: lint.MD025: Multiple top-level headings in the sam
 
 MD013 (line length, default 80) exempts what cannot wrap: the last run of non-whitespace may overrun the limit as long as it starts within it — a line with no spaces (one long token or URL) is therefore never flagged — and lines holding only a link or image are exempt too. `strict = true` removes every exemption; `stern` keeps them for spaceless lines. Per-context limits and scopes: `line_length`, `heading_line_length`, `code_block_line_length`, `code_blocks`, `headings`, `tables`.
 
-Rule settings live in `.md-check.toml` under `[global.lint.markdownlint]` — the markdownlint-cli2 configuration, embedded verbatim: rule settings under `[global.lint.markdownlint.config]` (rule ids at that level, a rule's options nested under its id) and the other linting-semantics keys (`customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`); per-file rule settings — parameters, per-file enable/disable — live under `[per-file."<glob>".lint.markdownlint]`. The full embedded surface is expanded in [config.md](config.md#globallintmarkdownlint--embedded-markdownlint-cli2-configuration).
+Rule settings live in `.md-check.toml` under `[global.lint.markdownlint]` — markdownlint settings, embedded verbatim: rule settings under `[global.lint.markdownlint.config]` (rule ids at that level, a rule's options nested under its id) and the other linting-semantics keys (`customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`); per-file rule settings — parameters, per-file enable/disable — live under `[per-file."<glob>".lint.markdownlint]`. The full embedded surface is expanded in [config.md](config.md#globallintmarkdownlint--embedded-markdownlint-settings).
 
 ## Content layer
 

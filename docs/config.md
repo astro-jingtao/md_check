@@ -43,7 +43,7 @@ level = 2
 parent = "Guide"
 
 [global.lint]
-enabled = true               # false stops markdownlint-cli2 entirely
+enabled = true               # false stops markdownlint entirely
 select = ["all"]
 ignore = ["MD024"]
 
@@ -65,19 +65,19 @@ required_titles = [{ title = "Usage", level = 2 }]
 
 ## `[runtime]` — npm tool cache
 
-`auto_download` (default `true`) installs missing npm packages (markdownlint-cli2, KaTeX, Mermaid) into the user cache on first use; `false` (or `--no-runtime-download`) makes a missing package stop the run. `npm_registry` and `proxy` pass through to npm for mirror and proxy setups. The `MD_CHECK_CACHE` environment variable moves the cache directory (`mdc runtime status` shows it); `mdc runtime ensure` pre-populates it.
+`auto_download` (default `true`) installs missing npm packages (markdownlint, KaTeX, Mermaid) into the user cache on first use; `false` (or `--no-runtime-download`) makes a missing package stop the run. `npm_registry` and `proxy` pass through to npm for mirror and proxy setups. The `MD_CHECK_CACHE` environment variable moves the cache directory (`mdc runtime status` shows it); `mdc runtime ensure` pre-populates it.
 
 ## `[format]` — format flow
 
 Format is the write side of check: what it fixes is a subset of what check reports, never more. A rule the effective check selection filters out — `enabled`, `select`, `ignore`, per-file sections included — is never fixed, whatever this section says. On top of that:
 
-- `markdownlint_fix` (default `true`) — run markdownlint-cli2's fixers alongside md-check's own formatters.
-- `not_format` (default `[]`) — rule patterns whose fixes are vetoed; the check keeps reporting them. `lint` vetoes markdownlint-cli2's whole fix phase, `content` both own formatters.
+- `markdownlint_fix` (default `true`) — run markdownlint's fixers alongside md-check's own formatters.
+- `not_format` (default `[]`) — rule patterns whose fixes are vetoed; the check keeps reporting them. `lint` vetoes markdownlint's whole fix phase, `content` both own formatters.
 - `would_format` (default `[]`) — rule patterns re-enabling fixes that are off by default.
 
-A `would_format` pattern that cannot deliver — the named rule's fix is off anyway because the markdownlint-cli2 fixer is off, markdownlint-cli2 is off, or the global check selection (`select`/`ignore`) never reports the rule — prints one warning per dead rule when `mdc format` starts, since the re-enable is then dead weight and almost certainly a configuration mistake. Per-file selections shape individual files legitimately and never trigger the warning.
+A `would_format` pattern that cannot deliver — the named rule's fix is off anyway because the markdownlint fixer is off, the lint layer is off, or the global check selection (`select`/`ignore`) never reports the rule — prints one warning per dead rule when `mdc format` starts, since the re-enable is then dead weight and almost certainly a configuration mistake. Per-file selections shape individual files legitimately and never trigger the warning.
 
-Which rules `mdc format` fixes and which fixes are on by default — the per-rule table for every layer — is [rules.md](rules.md#check-and-format); markdownlint-cli2's fixes follow the check selection exactly, including the narrow-select translation documented there.
+Which rules `mdc format` fixes and which fixes are on by default — the per-rule table for every layer — is [rules.md](rules.md#check-and-format); markdownlint's fixes follow the check selection exactly, including the narrow-select translation documented there.
 
 ## `[global.files]` — document discovery
 
@@ -104,25 +104,28 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
 - `frontmatter.required` — list of keys a frontmatter block must carry; checked only when the document has frontmatter.
 - `required_titles` — array of tables (`[[global.content.required_titles]]`): `title` (required, the heading text), `level` (optional, exact heading level 1-6), `parent` (optional, the text of a heading this one must nest under — transitively). A requirement is met when any one heading with the text satisfies every constraint; the empty list runs no check.
 
-## `[global.lint]` — markdownlint-cli2 and rule handling
+## `[global.lint]` — markdownlint and rule handling
 
-- **`enabled`** (boolean, default `true`) — `false` stops markdownlint-cli2 entirely (same as `--no-lint`); findings from it never appear.
+- **`enabled`** (boolean, default `true`) — `false` stops markdownlint entirely (same as `--no-lint`); findings from it never appear.
 - **`select`** — list of rule patterns admitting rules; default `["all"]`, alone and not combinable with other patterns. A rule runs only when a select pattern admits it.
 - **`ignore`** — list of rule patterns vetoing rules, subtracted from the selection. Disabling a rule is `ignore`, never a severity value.
 - **`[global.lint.severity]`** — any rule id mapped to `error`, `warn`, or `info` re-levels its findings; there is no `off` value. Lint findings default to `warn`, everything else to its provider default.
 
-A **rule pattern** is an exact id (`content.forbidden-word`), a bare markdownlint name (`MD013`, matching `lint.MD013`), or a layer prefix (`content` or `content.`, matching every content rule). When the selection cannot admit any rule of a layer, markdownlint-cli2 is not started at all — `select = ["content"]` never spawns it.
+A **rule pattern** is an exact id (`content.forbidden-word`), a bare markdownlint name (`MD013`, matching `lint.MD013`), or a layer prefix (`content` or `content.`, matching every content rule). When the selection cannot admit any rule of a layer, markdownlint is not run at all — `select = ["content"]` never starts it.
 
-### `[global.lint.markdownlint]` — embedded markdownlint-cli2 configuration
+### `[global.lint.markdownlint]` — embedded markdownlint settings
 
-The table is a markdownlint-cli2 configuration written as TOML, passed to markdownlint-cli2 verbatim as its base configuration. Allowed keys — everything markdownlint-cli2 reads for linting semantics:
+The table is markdownlint settings written as TOML, handed to the markdownlint library verbatim. Allowed keys — everything the lint run reads for semantics:
 
-- `config` — the rule settings: rule ids at this level, a rule's options nested under its id, `extends` referencing a rules file.
-- `customRules`, `modulePaths`, `markdownItPlugins`, `frontMatter` — markdownlint-cli2's own keys, same meanings as in a `.markdownlint-cli2.jsonc`.
+- `config` — the rule settings: rule ids at this level, a rule's options nested under its id, `extends` referencing a rules file (JSON or JSONC; its settings merge under these).
+- `customRules` — module references (paths or package names) to custom rule modules.
+- `modulePaths` — extra directories module references resolve from.
+- `markdownItPlugins` — markdown-it plugins applied to the parser instance custom rules receive.
+- `frontMatter` — a regular expression source string naming a custom frontmatter pattern.
 
-Keys steering markdownlint-cli2's output, file discovery, fixing, per-file patching, or inline comments are rejected with the md-check job that owns them: `outputFormatters`, `noBanner`, `noProgress`, `showFound` (md-check wires the JSON output formatter), `fix` (md-check never rewrites documents), `globs`, `ignores`, `gitignore` (file selection belongs to `[global.files]`), `overrides` (per-glob rule settings belong in `[per-file."<glob>".lint.markdownlint]`), `noInlineConfig` (md-check always runs inline comments off — suppression is the `md-check-` directive family, and markdownlint's own comments are inert). Unknown keys are a configuration error — markdownlint-cli2 itself ignores them silently, so md-check is the typo net. Values must be JSON-representable (TOML dates are not).
+Keys steering file discovery, fixing, per-file patching, or inline comments are rejected with the md-check job that owns them: `fix` (fixing belongs to `mdc format`), `globs` and `ignores` (file selection belongs to `[global.files]`), `overrides` (per-glob rule settings belong in `[per-file."<glob>".lint.markdownlint]`), `noInlineConfig` (md-check always runs inline comments off — suppression is the `md-check-` directive family, and markdownlint's own comments are inert). Unknown keys are a configuration error — markdownlint itself ignores them silently, so md-check is the typo net. Values must be JSON-representable (TOML dates are not).
 
-Relative paths (`config.extends`, `customRules`, `modulePaths`, `markdownItPlugins` module references) resolve against the directory of the .md-check.toml. A `.markdownlint*` file discovered next to a linted file overrides the embedded settings, exactly as it overrides a project-root config file in a plain markdownlint-cli2 run — and the override is replacement, not merge: for files in that directory, the discovered file's rule settings replace the embedded ones wholesale, so md-check's per-file `markdownlint` tables and its format-side disables (ignore vetoes, fix-off rules, the narrow-select translation) no longer reach those files. A discovered rule-config file (`.markdownlint.json` and kin) still leaves md-check's inline-comment policy in place — `markdownlint-` comments stay inert and `md-check-` directives keep governing — while a discovered options file (`.markdownlint-cli2.*`) replaces that too: under it, markdownlint-cli2's own comments work again for its files, next to the `md-check-` directives. md-check detects the discovery the same way markdownlint-cli2 performs it (each document's ancestor chain, no further than the working directory) and makes its single-entry stance explicit: `mdc check` prints one warning per discovered file and still reports — markdownlint-cli2 applies the discovered configuration — while `mdc format` leaves every document the file governs untouched, own formatters included, because the replacement voids the guarantees the fix phase is translated under. Remove the file and move its rule settings into `[per-file]` sections; a project run by md-check should carry no `.markdownlint*` at all.
+Relative paths (`config.extends`, `customRules`, `modulePaths`, `markdownItPlugins` module references) resolve against the directory of the .md-check.toml — also the anchor module references resolve from at lint time. This table is the lint layer's one configuration source: `.markdownlint*` files are not read. A leftover file from an earlier setup that did read them is still detected (each document's ancestor chain, no further than the configuration root) and announced — one warning per distinct file, naming the migration path: move its rule settings into `[global.lint.markdownlint]` or `[per-file]` sections. A project run by md-check should carry no `.markdownlint*` at all.
 
 ## `[per-file."<glob>".<area>]` — per-glob settings
 
@@ -132,7 +135,7 @@ Each section carries any of the four check areas — `render`, `reference`, `con
 [per-file."docs/legacy/*.md".lint]
 ignore = ["MD013", "content.forbidden-word"]     # silence these rules here
 
-[per-file."CHANGELOG.md".lint.markdownlint]      # markdownlint-cli2 rule settings here
+[per-file."CHANGELOG.md".lint.markdownlint]      # markdownlint rule settings here
 MD013 = { line_length = 120 }                    # only these files lint at 120
 
 [per-file."docs/guides/*.md".content]            # content rules for these files
@@ -150,6 +153,6 @@ Semantics, area by area:
 
 - **`render` / `reference`** — a key set here replaces the global value for the matching files, so an engine can be off everywhere except one subtree, or on everywhere except one. A per-file enabled engine still obeys the no-degradation contract: its npm packages are ensured before checking starts.
 - **`content`** — each key set here replaces the global value for the matching files, so `required_titles` can demand headings only these files need.
-- **`lint`** — `enabled`, `select`, and severity rule ids set here replace the global value for the matching files (`enabled = false` keeps the files out of the markdownlint-cli2 run entirely); `ignore` patterns add to the global list; `markdownlint` is a table of markdownlint rule settings — the same shape as `[global.lint.markdownlint.config]` — layered *onto* that base table for the matching files only: change a rule's parameters, enable a rule the base disabled, or disable one it enabled (set the id to `false`). There is no replace mode — the base table always applies, exactly as markdownlint-cli2's own per-file overrides always merge.
+- **`lint`** — `enabled`, `select`, and severity rule ids set here replace the global value for the matching files (`enabled = false` keeps the files out of the markdownlint run entirely); `ignore` patterns add to the global list; `markdownlint` is a table of markdownlint rule settings — the same shape as `[global.lint.markdownlint.config]` — layered *onto* that base table for the matching files only: change a rule's parameters, enable a rule the base disabled, or disable one it enabled (set the id to `false`). There is no replace mode — the base table always applies.
 
 Every section whose glob matches a file contributes — there is no first-match rule. For scalar keys and tables, a later section's setting replaces an earlier one's; `ignore` patterns accumulate; `markdownlint` rule-settings tables merge per rule id. A glob matches a finding's file when it fnmatches any spelling of the path: as md-check displays it (POSIX-normalized), absolute, or relative to the working directory. `*` crosses `/`, as in `[global.files] exclude` — `docs/*.md` also matches `docs/deep/a.md`.

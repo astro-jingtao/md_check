@@ -192,6 +192,73 @@ class TestApply:
         assert apply([finding], []) == [finding]
 
 
+class TestAnchorReach:
+    """Findings anchored where no renderable comment can precede them.
+
+    Every directive verb acts from its own line forward, and a comment
+    inside frontmatter or a non-prose block is content — so findings
+    anchored at the top of such a block are out of reach; the same
+    findings anchor later when the document starts with prose, and a
+    disable placed before the block covers them.
+    """
+
+    def finding(self, doc, rule: str, line: int) -> Finding:
+        return Finding(
+            file=str(doc.path), line=line, severity=Severity.WARN, rule=rule, message="x"
+        )
+
+    def test_frontmatter_anchored_finding_is_out_of_reach(self, tmp_path):
+        # The three frontmatter rules anchor at line 1 or inside the block;
+        # the first renderable comment can only sit after the block closes.
+        doc = write_doc(tmp_path, "a.md", "---\ntitle: x\n---\n\n<!-- md-check-disable -->\ntext\n")
+        for rule in (
+            "content.frontmatter-invalid",
+            "content.frontmatter-dialect",
+            "content.frontmatter-missing-key",
+        ):
+            assert apply([self.finding(doc, rule, 1)], [doc])
+
+    def test_required_title_missing_with_frontmatter_is_out_of_reach(self, tmp_path):
+        # The missing-title variant anchors at line 1: with frontmatter
+        # that line is the opening delimiter, itself excluded.
+        doc = write_doc(
+            tmp_path,
+            "a.md",
+            "---\ntitle: x\n---\n<!-- md-check-disable-line content.required-title -->\n# Guide\n",
+        )
+        assert apply([self.finding(doc, "content.required-title", 1)], [doc])
+
+    def test_required_title_missing_without_frontmatter_is_reachable(self, tmp_path):
+        doc = write_doc(
+            tmp_path, "a.md", "<!-- md-check-disable-line content.required-title -->\n# Guide\n"
+        )
+        assert apply([self.finding(doc, "content.required-title", 1)], [doc]) == []
+
+    def test_opening_unclosed_fence_finding_is_out_of_reach(self, tmp_path):
+        # The fence's opening line belongs to the excluded block, and the
+        # unclosed fence swallows every later comment as content.
+        doc = write_doc(tmp_path, "a.md", "```\nunclosed\n<!-- md-check-disable -->\n")
+        assert apply([self.finding(doc, "render.fence-unclosed", 1)], [doc])
+
+    def test_opening_math_block_finding_is_out_of_reach(self, tmp_path):
+        # The math-katex finding anchors at the block's opening line; a
+        # directive after the closed block acts forward only.
+        doc = write_doc(tmp_path, "a.md", "$$\nx\n$$\n<!-- md-check-disable -->\n")
+        assert apply([self.finding(doc, "render.math-katex", 1)], [doc])
+
+    def test_opening_mermaid_fence_finding_is_out_of_reach(self, tmp_path):
+        doc = write_doc(
+            tmp_path, "a.md", "```mermaid\nflowchart TD\n```\n<!-- md-check-disable -->\n"
+        )
+        assert apply([self.finding(doc, "render.mermaid-syntax", 1)], [doc])
+
+    def test_mid_document_block_finding_is_reachable(self, tmp_path):
+        doc = write_doc(
+            tmp_path, "a.md", "<!-- md-check-disable render.fence-unclosed -->\n```\nunclosed\n"
+        )
+        assert apply([self.finding(doc, "render.fence-unclosed", 2)], [doc]) == []
+
+
 class TestEngineTranslation:
     """The fixer-side sibling text: directives native, engine literals inert."""
 

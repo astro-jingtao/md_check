@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+- **BREAKING** — the lint layer drives the markdownlint npm package as a
+  library directly, through a package shim: documents pass as strings
+  keyed by absolute paths, rule settings as a plain object, and results
+  come back under the same keys; markdownlint-cli2 is retired from
+  md-check. What disappears with it: generated
+  `.markdownlint-cli2.jsonc` scratch configs, the JSON output-formatter
+  round-trip, `<file>.mdc-fmt-*` sibling-copy staging for fixes (fixing
+  is now one `applyFixes` pass in memory, byte-identical to the retired
+  path over a differential corpus), and reported-name resolution. The
+  pinned runtime packages for lint are now markdownlint, markdown-it,
+  and jsonc-parser; the cache reinstalls on first run (`mdc runtime
+  clean` drops the old directory).
+
+- **BREAKING** — `.markdownlint*` files are no longer read on check: the
+  embedded `[global.lint.markdownlint]` settings are the lint layer's
+  one configuration source. A leftover file is still detected and
+  announced — one warning per distinct file, pointing at
+  `[global.lint.markdownlint]` and `[per-file]` as the migration path —
+  and `mdc format` no longer skips a governed subtree. Wrapper-only
+  embedded keys (`outputFormatters`, `noBanner`, `noProgress`,
+  `showFound`, `gitignore`) are rejected as unknown keys;
+  `config.extends` targets parse as JSON or JSONC, and relative module
+  references (`customRules`, `modulePaths`, `markdownItPlugins`) resolve
+  against the `.md-check.toml` directory.
+
+- `docs/rules.md` now spells out what the `md-check-` directive family
+  can suppress: everything except findings anchored at the top of the
+  document's first non-prose block — the three frontmatter rules, the
+  missing-title variant of `content.required-title` in a document with
+  frontmatter, and an opening unclosed fence, math block, or mermaid
+  fence. The same reach governs format; `content.frontmatter-dialect`'s
+  whole-block rewrite is the one format-only gap.
+
 - Inline suppression is one mechanism now: `md-check-` HTML comments
   govern every layer, `lint.` rules included — `<!-- md-check-disable
   lint.MD013 -->` stops the rule the same way an own-rule id does.

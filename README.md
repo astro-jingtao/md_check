@@ -9,7 +9,8 @@ writing follow Markdown conventions (**lint**), and are project content
 rules satisfied (**content**) — not whether the prose reads well.
 
 Not another Markdown linter. Lint is delegated to
-[markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2), math is
+[markdownlint](https://github.com/DavidAnson/markdownlint) — the library,
+driven directly — math is
 compiled by [KaTeX](https://katex.org/) (the renderer GitHub uses), and
 Mermaid diagrams are parsed by real [Mermaid](https://mermaid.js.org/).
 Built-in checks exist only where external tools genuinely do not cover the
@@ -34,7 +35,7 @@ to PyPI, both shorten to `uv tool install md-check` / `uvx --from md-check mdc`.
 Node.js arrives with the Python package (via the
 [nodejs-wheel](https://pypi.org/project/nodejs-wheel-binaries/) wheel), so
 there is no Node, npm, or toolchain setup. The npm packages
-(markdownlint-cli2, KaTeX, Mermaid) install automatically into a user cache
+(markdownlint, KaTeX, Mermaid) install automatically into a user cache
 directory on first use — announced on stderr, before anything is fetched.
 Offline or locked-down environments use `--no-runtime-download` (or
 `[runtime] auto_download = false`): missing packages then stop the run with
@@ -64,8 +65,8 @@ Every flag and exit code of all three commands:
 **[docs/cli.md](docs/cli.md)**.
 
 `mdc format` runs md-check's own safe formatters and, when
-`[format] markdownlint_fix` is on (the default — markdownlint-cli2's
-fixes preserve rendering by design), markdownlint-cli2's fixers under the
+`[format] markdownlint_fix` is on (the default — markdownlint's
+fixes preserve rendering by design), markdownlint's fixers under the
 same rule selection the check flow reports.
 
 ### Claude Code skill
@@ -92,7 +93,7 @@ that guide. Code reaches the directory through `md_check.skills.skill_dir()`.
 | Reference | `reference.path-case-mismatch` | built-in | a link path segment differing from the real filesystem entry only by letter case |
 | Reference | `reference.url-unreachable` | httpx | http(s) links that answer >= 400 (or fail transport) under HEAD-then-GET with one retry |
 | Reference | `reference.mailto-invalid` | built-in | a `mailto:` address that is not `local@domain` |
-| Lint | `lint.MD###` | markdownlint-cli2 | markdownlint's full rule set (MD001–MD060); findings default to `warn` |
+| Lint | `lint.MD###` | markdownlint | markdownlint's full rule set (MD001–MD060); findings default to `warn` |
 | Content | `content.frontmatter-invalid` / `content.frontmatter-dialect` / `content.frontmatter-missing-key` | built-in | a leading frontmatter block that is unclosed, unparsable in the declared dialect (`yaml`/`toml`/`json`), written in another dialect, or missing a required key |
 | Content | `content.required-title` | built-in | a configured title no heading satisfies — absent, at the wrong level, or not nested under the required parent (MD043 covers only full-sequence templates) |
 | Content | `content.forbidden-word` | built-in | configured words in prose — code blocks, code spans, math (display and inline), and frontmatter are excluded |
@@ -116,7 +117,7 @@ md-check reads `.md-check.toml` from the working directory or any ancestor
 [global.files]
 exclude = ["inbox"]            # fnmatch patterns; * crosses directories
 
-[global.lint.markdownlint.config]   # markdownlint-cli2 settings, embedded here
+[global.lint.markdownlint.config]   # markdownlint settings, embedded here
 MD047 = false                  # rule ids at this level, options nested
 
 [global.content]
@@ -129,14 +130,14 @@ ignore = ["MD013"]             # rule patterns: ids, MD names, layer prefixes
 ignore = ["MD013"]
 
 [per-file."CHANGELOG.md".lint.markdownlint]
-MD013 = { line_length = 120 }  # markdownlint-cli2 settings, only for these files
+MD013 = { line_length = 120 }  # markdownlint settings, only for these files
 
 [per-file."docs/guides/*.md".content]
 required_titles = [{ title = "Usage", level = 2 }]
 ```
 
 The complete reference — every section and key, the per-file model, and
-the embedded markdownlint-cli2 surface — is **[docs/config.md](docs/config.md)**;
+the embedded markdownlint settings surface — is **[docs/config.md](docs/config.md)**;
 a fully commented **[docs/md-check.example.toml](docs/md-check.example.toml)**
 shows every allowed entry. Per-rule examples and every disabling switch:
 **[docs/rules.md](docs/rules.md)**.
