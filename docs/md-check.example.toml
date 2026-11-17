@@ -6,7 +6,7 @@
 # `mdc format`, `[global.<area>]` holds
 # the settings every document runs under, and `[per-file."<glob>".<area>]`
 # re-scopes any area except `files` to the documents a glob selects.
-# Full reference: docs/config.md; per-rule switches: docs/checks.md.
+# Full reference: docs/config.md; per-rule check and fix defaults: docs/rules.md.
 
 [runtime]
 auto_download = true         # install missing npm packages on first use

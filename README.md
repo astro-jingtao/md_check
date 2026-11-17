@@ -92,15 +92,16 @@ that guide. Code reaches the directory through `md_check.skills.skill_dir()`.
 | Reference | `reference.path-case-mismatch` | built-in | a link path segment differing from the real filesystem entry only by letter case |
 | Reference | `reference.url-unreachable` | httpx | http(s) links that answer >= 400 (or fail transport) under HEAD-then-GET with one retry |
 | Reference | `reference.mailto-invalid` | built-in | a `mailto:` address that is not `local@domain` |
-| Lint | `lint.MD###` | markdownlint-cli2 | markdownlint's full rule set (MD001–MD059); findings default to `warn` |
+| Lint | `lint.MD###` | markdownlint-cli2 | markdownlint's full rule set (MD001–MD060); findings default to `warn` |
 | Content | `content.frontmatter-invalid` / `content.frontmatter-dialect` / `content.frontmatter-missing-key` | built-in | a leading frontmatter block that is unclosed, unparsable in the declared dialect (`yaml`/`toml`/`json`), written in another dialect, or missing a required key |
 | Content | `content.required-title` | built-in | a configured title no heading satisfies — absent, at the wrong level, or not nested under the required parent (MD043 covers only full-sequence templates) |
 | Content | `content.forbidden-word` | built-in | configured words in prose — code blocks, code spans, math (display and inline), and frontmatter are excluded |
 | Content | `content.cjk-latin-spacing` | built-in | CJK text (Han, kana, Hangul) meeting Latin letters or digits without exactly one space between them; `mdc format` inserts or collapses the space |
 | Content | `content.image-alt-short` | built-in | image alt text shorter than `alt_min_length` (markdownlint's MD045 covers only an absent alt) |
 
-Every rule carries an example, its default severity, and its
-configuration switches in **[docs/checks.md](docs/checks.md)** — including
+Every rule carries an example, its default severity, its configuration
+switches, and its format story (whether `mdc format` fixes it, and whether
+that fix is on by default) in **[docs/rules.md](docs/rules.md)** — including
 the markdownlint MD051 / `reference.anchor-missing` overlap on same-file
 fragments. Required headings are markdownlint's MD043; lint runs at
 markdownlint's own defaults (for example MD013 line length 80) until tuned
@@ -138,7 +139,7 @@ The complete reference — every section and key, the per-file model, and
 the embedded markdownlint-cli2 surface — is **[docs/config.md](docs/config.md)**;
 a fully commented **[docs/md-check.example.toml](docs/md-check.example.toml)**
 shows every allowed entry. Per-rule examples and every disabling switch:
-**[docs/checks.md](docs/checks.md)**.
+**[docs/rules.md](docs/rules.md)**.
 
 The cache location defaults to the platform user cache
 (`%LOCALAPPDATA%\md-check` on Windows, `~/.cache/md-check` elsewhere) and

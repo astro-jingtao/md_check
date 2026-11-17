@@ -77,18 +77,7 @@ Format is the write side of check: what it fixes is a subset of what check repor
 
 A `would_format` pattern that cannot deliver — the named rule's fix is off anyway because the engine fixer is off, the lint engine is off, or the global check selection (`select`/`ignore`) never reports the rule — prints one warning per dead rule when `mdc format` starts, since the re-enable is then dead weight and almost certainly a configuration mistake. Per-file selections shape individual files legitimately and never trigger the warning.
 
-The default fix table:
-
-| Rule | Fixed by default | Note |
-| --- | --- | --- |
-| `content.frontmatter-dialect` | yes | own formatter: rewrites a misdialected frontmatter block in the project's dialect |
-| `content.cjk-latin-spacing` | yes | own formatter: inserts or collapses the space |
-| every engine fixer except the three below | yes | rendering-preserving fixes by design |
-| `lint.MD010` | no — `would_format` opts in | rewrites content: hard tabs become spaces, inside code blocks too |
-| `lint.MD014` | no — `would_format` opts in | rewrites content: strips `$` command prompts |
-| `lint.MD044` | no — `would_format` opts in | rewrites content: proper names re-spelled |
-
-The engine fixer runs under the same selection the check flow reports: rules the effective `ignore` vetoes are not fixed, and files whose effective `select` is narrower than the whole lint layer are not fixed at all (an id-level translation of a narrow select would need the engine's full rule universe to invert). Fixes are partial by design — a rule's remaining violations stay the check flow's findings.
+Which rules `mdc format` fixes and which fixes are on by default — the per-rule table for every layer — is [rules.md](rules.md#check-and-format); engine fixes follow the check selection exactly, including the narrow-select skip documented there.
 
 ## `[global.files]` — document discovery
 

@@ -36,7 +36,7 @@ You run the `mdc` CLI (package md-check) as this project's Markdown quality gate
 | `[global.content]` | `forbidden_words`; `alt_min_length` (0 disables); `[global.content.frontmatter] required` keys; `[[global.content.required_titles]]` (`title`, optional `level` 1-6, optional `parent`) |
 | `[per-file."<glob>".<area>]` | per-glob settings — `<area>` is any of `render`, `reference`, `content`, `lint`, carrying the same keys as its `[global.<area>]` counterpart (no `files`): engine switches, URL settings, content rules, and lint `enabled`/`select`/`ignore`/`severity`/`markdownlint` (rule settings merged onto the base for matching files) — every matching section contributes |
 
-Every rule also has a per-rule switch in the tool's check reference (`docs/checks.md` in the md-check source repository); `mdc --help` is the always-present command reference.
+Every rule also has a per-rule entry in the tool's rules reference (`docs/rules.md` in the md-check source repository) — what it flags, its check default, and whether `mdc format` fixes it by default; `mdc --help` is the always-present command reference.
 
 ## Facts that answer common findings
 

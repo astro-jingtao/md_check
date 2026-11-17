@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- docs/checks.md is now docs/rules.md, the single rules reference for
+  check and format together: every rule id md-check knows — 53
+  markdownlint rules (MD001–MD060; MD060 table-column-style is new in the
+  pinned engine), 6 render, 6 reference, 7 content — with what it flags,
+  whether check reports it by default, and whether `mdc format` fixes it
+  and whether that fix is on by default. The fix column is generated from
+  the pinned engine's own rule set (33 of its 53 rules carry a fixer;
+  MD010, MD014, MD044 fix off until `would_format` opts in). The default
+  fix table previously in config.md's [format] section lives here now;
+  config.md keeps the key semantics.
+
 - `forbidden_words` entries can now be tables as well as plain strings: a
   table `{ words = [...], title = "...", message = "..." }` groups words
   under an optional `title` scope — the words are banned only inside the

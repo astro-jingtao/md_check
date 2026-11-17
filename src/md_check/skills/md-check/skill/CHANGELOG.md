@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-17
+
+- Changed — the per-rule reference pointer now names `docs/rules.md` (was `docs/checks.md`): the merged check+format rules reference, covering what each rule flags, its check default, and whether `mdc format` fixes it by default.
+
 ## 2026-11-11
 
 - Changed — the CLI is invoked as `mdc` (package name stays md-check): the check flow is the `mdc check` subcommand (bare `mdc docs/` still checks), commands in this skill updated (`mdc check`, `mdc runtime ensure`, `mdc --help`).

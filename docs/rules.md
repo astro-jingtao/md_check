@@ -1,6 +1,6 @@
-# Check reference
+# Rules reference
 
-Every finding md-check reports carries a rule id of the form `<layer>.<name>` — for example `render.fence-unclosed` or `lint.MD013`. The layer is one of **render**, **reference**, **lint**, **content**; markdownlint rules keep their own ids under the `lint.` prefix. Findings carry a severity:
+Every rule md-check knows: its id, what it flags, whether `mdc check` reports it by default, and whether `mdc format` fixes it — and whether that fix is on by default. Rule ids have the form `<layer>.<name>` — for example `render.fence-unclosed` or `lint.MD013`. The layer is one of **render**, **reference**, **lint**, **content**; markdownlint rules keep their own ids under the `lint.` prefix. Findings carry a severity:
 
 - **error** — a delivery defect; any error finding makes the run exit `1`.
 - **warn** — worth a look; the run still exits `0` with warnings only.
@@ -27,9 +27,29 @@ The complete configuration reference — every section and key, the embedded mar
 - **Layers** — `--no-render` / `--no-reference` / `--no-lint` / `--no-content`, or `--layers render,reference`.
 - **Content data** — the content rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles.
 
+## Check and format
+
+Format is the write side of check: what `mdc format` fixes is a subset of what `mdc check` reports, never more. A rule the effective check selection filters out — `enabled`, `select`, `ignore`, per-file sections included — is never fixed. Two families of fixers run:
+
+- **Own formatters** — md-check's deterministic rewrites, each the write side of one content rule: `content.frontmatter-dialect` and `content.cjk-latin-spacing`.
+- **The engine's fixers** — markdownlint-cli2's `--fix`, covering 33 of its 53 rules. Fixes are partial by design: a rule's remaining violations stay the check flow's findings.
+
+What fixes by default: both own formatters and every engine fixer except MD010, MD014, and MD044 — three fixers that rewrite content by design, off until `[format] would_format` names them. `[format] not_format` vetoes any fix while the check keeps reporting; the `[format]` keys are documented in [config.md](config.md#format--format-flow). A `would_format` entry that cannot deliver — the named rule's fix is off anyway — prints a warning when format starts.
+
+Engine fixes follow the check selection exactly: rules the effective `ignore` vetoes are not fixed, and a file whose effective `select` is narrower than the whole lint layer is not engine-fixed at all (translating a narrow select into the engine's terms would need the engine's full rule universe to invert).
+
 ## Render layer
 
-The render layer asks whether a math- and diagram-aware renderer (GitHub is the reference target: KaTeX for math, Mermaid for diagrams) accepts the document.
+The render layer asks whether a math- and diagram-aware renderer (GitHub is the reference target: KaTeX for math, Mermaid for diagrams) accepts the document. No render rule has a fixer — `mdc format` never touches what they flag.
+
+| Rule | What it flags | Check | Fixed by `mdc format` |
+| --- | --- | --- | --- |
+| `render.fence-unclosed` | a fenced code block whose closing fence never appears | on | — |
+| `render.math-adjacency` | an inline `$…$` opening directly after a word character | on | — |
+| `render.math-delimiters` | an unpaired `$$` display-math delimiter | on | — |
+| `render.latex-delimiters` | `\(`/`\[` occurrences, per `latex_delimiters` | on | — |
+| `render.math-katex` | a formula KaTeX cannot compile | on (engine) | — |
+| `render.mermaid-syntax` | a ```mermaid``` fence Mermaid cannot parse | on (engine) | — |
 
 ### `render.fence-unclosed` — built-in
 
@@ -106,7 +126,16 @@ Reported as: `doc.md:2: error: render.mermaid-syntax: mermaid parse error: Parse
 
 ## Reference layer
 
-The reference layer asks whether link and image targets point at real things — files on disk, anchors in the target document, or reachable URLs.
+The reference layer asks whether link and image targets point at real things — files on disk, anchors in the target document, or reachable URLs. No reference rule has a fixer.
+
+| Rule | What it flags | Check | Fixed by `mdc format` |
+| --- | --- | --- | --- |
+| `reference.link-missing` | a project-relative link or image target that does not resolve | on | — |
+| `reference.anchor-missing` | a fragment that is not an anchor of its target document | on | — |
+| `reference.slug-collision` | headings whose GitHub slugs collide although the texts differ | on | — |
+| `reference.path-case-mismatch` | a link path segment differing from the real entry only by case | on | — |
+| `reference.url-unreachable` | http(s) links that answer >= 400 or fail transport | on | — |
+| `reference.mailto-invalid` | a `mailto:` address that is not `local@domain` | on | — |
 
 ### `reference.link-missing` — built-in
 
@@ -174,11 +203,65 @@ Reported as: `doc.md:1: warn: reference.mailto-invalid: invalid mailto address: 
 
 ## Lint layer
 
-Lint asks whether the writing follows Markdown conventions. The layer is delegated entirely to [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2); md-check adds no lint rules of its own.
+Lint asks whether the writing follows Markdown conventions. The layer is delegated entirely to [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2); md-check adds no lint rules of its own. All 53 rules (MD001 through MD060, gaps where markdownlint retired ids) report by default at `warn` — lint is not a delivery defect until the project says so, via `[global.lint.severity]`. 33 of the 53 rules carry a fixer; the table's last column says whether `mdc format` applies it.
 
-### `lint.MD###` — markdownlint-cli2
+| Rule | What it checks | `mdc format` fixes |
+| --- | --- | --- |
+| `lint.MD001` | Heading levels should only increment by one level at a time | — |
+| `lint.MD003` | Heading style | — |
+| `lint.MD004` | Unordered list style | yes |
+| `lint.MD005` | Inconsistent indentation for list items at the same level | yes |
+| `lint.MD007` | Unordered list indentation | yes |
+| `lint.MD009` | Trailing spaces | yes |
+| `lint.MD010` | Hard tabs | off by default — `would_format` opts in |
+| `lint.MD011` | Reversed link syntax | yes |
+| `lint.MD012` | Multiple consecutive blank lines | yes |
+| `lint.MD013` | Line length | — |
+| `lint.MD014` | Dollar signs used before commands without showing output | off by default — `would_format` opts in |
+| `lint.MD018` | No space after hash on atx style heading | yes |
+| `lint.MD019` | Multiple spaces after hash on atx style heading | yes |
+| `lint.MD020` | No space inside hashes on closed atx style heading | yes |
+| `lint.MD021` | Multiple spaces inside hashes on closed atx style heading | yes |
+| `lint.MD022` | Headings should be surrounded by blank lines | yes |
+| `lint.MD023` | Headings must start at the beginning of the line | yes |
+| `lint.MD024` | Multiple headings with the same content | — |
+| `lint.MD025` | Multiple top-level headings in the same document | — |
+| `lint.MD026` | Trailing punctuation in heading | yes |
+| `lint.MD027` | Multiple spaces after blockquote symbol | yes |
+| `lint.MD028` | Blank line inside blockquote | — |
+| `lint.MD029` | Ordered list item prefix | yes |
+| `lint.MD030` | Spaces after list markers | yes |
+| `lint.MD031` | Fenced code blocks should be surrounded by blank lines | yes |
+| `lint.MD032` | Lists should be surrounded by blank lines | yes |
+| `lint.MD033` | Inline HTML | — |
+| `lint.MD034` | Bare URL used | yes |
+| `lint.MD035` | Horizontal rule style | — |
+| `lint.MD036` | Emphasis used instead of a heading | — |
+| `lint.MD037` | Spaces inside emphasis markers | yes |
+| `lint.MD038` | Spaces inside code span elements | yes |
+| `lint.MD039` | Spaces inside link text | yes |
+| `lint.MD040` | Fenced code blocks should have a language specified | — |
+| `lint.MD041` | First line in a file should be a top-level heading | — |
+| `lint.MD042` | No empty links | — |
+| `lint.MD043` | Required heading structure | — |
+| `lint.MD044` | Proper names should have the correct capitalization | off by default — `would_format` opts in |
+| `lint.MD045` | Images should have alternate text (alt text) | — |
+| `lint.MD046` | Code block style | — |
+| `lint.MD047` | Files should end with a single newline character | yes |
+| `lint.MD048` | Code fence style | — |
+| `lint.MD049` | Emphasis style | yes |
+| `lint.MD050` | Strong style | yes |
+| `lint.MD051` | Link fragments should be valid | yes |
+| `lint.MD052` | Reference links and images should use a label that is defined | — |
+| `lint.MD053` | Link and image reference definitions should be needed | yes |
+| `lint.MD054` | Link and image style | yes |
+| `lint.MD055` | Table pipe style | — |
+| `lint.MD056` | Table column count | — |
+| `lint.MD058` | Tables should be surrounded by blank lines | yes |
+| `lint.MD059` | Link text should be descriptive | — |
+| `lint.MD060` | Table column style | yes |
 
-Reports markdownlint's full rule set (MD001 through MD059), rule documentation at [markdownlint Rules](https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md). Findings default to `warn` — lint is not a delivery defect until the project says so, via `[global.lint.severity]`.
+The three opt-in fixers rewrite content by design: MD010 replaces each hard tab with a space (a single space per tab, inside code blocks too), MD014 strips `$` command prompts, MD044 re-spells proper names. Every other fixer preserves rendering.
 
 ````markdown
 # Title
@@ -186,7 +269,7 @@ Reports markdownlint's full rule set (MD001 through MD059), rule documentation a
 # Another top-level heading
 ````
 
-Reported as: `doc.md:3: warn: lint.MD025: Multiple top-level headings in the same document` (rule description as markdownlint words it).
+Reported as: `doc.md:3: warn: lint.MD025: Multiple top-level headings in the same document` (rule description as markdownlint words it). Rule documentation for every entry: [markdownlint Rules](https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md).
 
 MD013 (line length, default 80) exempts what cannot wrap: the last run of non-whitespace may overrun the limit as long as it starts within it — a line with no spaces (one long token or URL) is therefore never flagged — and lines holding only a link or image are exempt too. `strict = true` removes every exemption; `stern` keeps them for spaceless lines. Per-context limits and scopes: `line_length`, `heading_line_length`, `code_block_line_length`, `code_blocks`, `headings`, `tables`.
 
@@ -195,6 +278,16 @@ Rule settings live in `.md-check.toml` under `[global.lint.markdownlint]` — th
 ## Content layer
 
 Content asks whether project rules on the document's content are satisfied. Each content rule runs only when its configuration asks for it.
+
+| Rule | What it flags | Check | Fixed by `mdc format` |
+| --- | --- | --- | --- |
+| `content.frontmatter-invalid` | a frontmatter block that never closes, does not parse in the declared dialect, or is not a mapping | on | — |
+| `content.frontmatter-dialect` | a frontmatter block written in another dialect | on | yes — own formatter rewrites it in the declared dialect |
+| `content.frontmatter-missing-key` | a valid frontmatter block lacking a required key | on when `frontmatter.required` is non-empty | — |
+| `content.required-title` | a configured title no heading satisfies | on when `required_titles` is non-empty | — |
+| `content.forbidden-word` | configured words in prose | on when `forbidden_words` is non-empty | — |
+| `content.cjk-latin-spacing` | CJK and Latin text meeting without exactly one space between | on | yes — own formatter inserts or collapses the space |
+| `content.image-alt-short` | image alt text shorter than `alt_min_length` | on when `alt_min_length > 0` | — |
 
 ### `content.frontmatter-invalid` — built-in
 
