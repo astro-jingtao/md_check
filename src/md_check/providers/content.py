@@ -1,7 +1,8 @@
 """Content layer: project rules markdownlint does not cover.
 
-Frontmatter content, forbidden words in prose, image alt length, and
-required titles are content rules; markdownlint stops at conventions.
+Frontmatter content, forbidden words and patterns in prose, image alt
+length, and required titles are content rules; markdownlint stops at
+conventions.
 required_titles covers what markdownlint's MD043 cannot express: MD043
 matches a document's whole heading sequence against a template, never an
 order-free "must contain this title" with level and nesting constraints.
@@ -289,62 +290,74 @@ def _title_satisfies(heading: Heading, chain: list[Heading], req: RequiredTitle)
 
 
 def _check_forbidden_words(doc: Document, content: ContentConfig) -> list[Finding]:
-    """Flag forbidden words in prose (code blocks, code spans, math excluded).
+    """Flag forbidden words and patterns in prose (code, math excluded).
 
     The scan runs over the masked prose lines (code spans and inline math
-    blanked); each occurrence is reported with its position. Matching is
-    case-sensitive — word lists are project rules, spelled exactly as
-    intended. A group scoped to a ``title`` runs only on the lines under a
-    heading with that text; a group's ``message``, when set, replaces the
-    default finding text for every word in it.
+    blanked); each match is reported with its position. Words and ``re``
+    patterns run through one compiled-regex path — a word is its escaped
+    literal — and matching is case-sensitive unless a pattern says
+    otherwise inline (``(?i)``). A group scoped to a ``title`` runs only
+    on the lines under a heading with that text, every heading sharing the
+    text included; a group's ``message``, when set, replaces the default
+    finding text for every match in it.
     """
     if not content.forbidden_words:
         return []
     scopes = _title_scopes(doc)
     findings: list[Finding] = []
     for group in content.forbidden_words:
+        matchers = [
+            *[(word, re.compile(re.escape(word)), True) for word in group.words],
+            *[(source, re.compile(source), False) for source in group.patterns],
+        ]
         for line_idx, text in prose_line_spans(doc):
             if group.title is not None and group.title not in scopes[line_idx]:
                 continue
-            for word in group.words:
-                cursor = 0
-                while True:
-                    pos = text.find(word, cursor)
-                    if pos < 0:
-                        break
+            for source, regex, literal in matchers:
+                for match in regex.finditer(text):
+                    if not match.group(0):
+                        continue  # a zero-width match has no text to point at
+                    message = group.message or (
+                        f"forbidden word '{source}'"
+                        if literal
+                        else f"forbidden pattern '{source}' matched '{match.group(0)}'"
+                    )
                     findings.append(
                         Finding(
                             file=str(doc.path),
                             line=line_idx + 1,
                             severity=Severity.WARN,
                             rule=RULE_FORBIDDEN_WORD,
-                            message=group.message or f"forbidden word '{word}'",
-                            col=pos + 1,
+                            message=message,
+                            col=match.start() + 1,
                         )
                     )
-                    cursor = pos + len(word)
     return findings
 
 
 def _title_scopes(doc: Document) -> list[frozenset[str]]:
     """For every document line, the texts of the headings it nests under.
 
-    A line nests under its nearest preceding heading of smaller level,
-    transitively — the same nesting ``required_titles``' ``parent`` rule
-    uses. Lines before the first heading nest under nothing.
+    Sections come from the parser's own heading records (:meth:`Document.headings`
+    walks the ``heading_open`` tokens): one heading's section starts at the
+    heading's line and runs to the next heading of the same or smaller
+    level, and a line nests under every heading whose section contains it
+    — transitive, the same nesting ``required_titles``' ``parent`` rule
+    uses. Headings sharing one text carry separate sections: a line under
+    either is scoped by that text. Lines before the first heading nest
+    under nothing.
     """
     headings = doc.headings()
-    scopes: list[frozenset[str]] = []
-    stack: list[Heading] = []
-    index = 0
-    for line_idx in range(len(doc.lines)):
-        while index < len(headings) and headings[index].line <= line_idx:
-            while stack and stack[-1].level >= headings[index].level:
-                stack.pop()
-            stack.append(headings[index])
-            index += 1
-        scopes.append(frozenset(heading.text for heading in stack))
-    return scopes
+    scopes: list[set[str]] = [set() for _ in doc.lines]
+    for index, heading in enumerate(headings):
+        end = len(doc.lines)
+        for later in headings[index + 1 :]:
+            if later.level <= heading.level:
+                end = later.line - 1  # 0-based line of that heading
+                break
+        for line_idx in range(heading.line - 1, min(end, len(doc.lines))):
+            scopes[line_idx].add(heading.text)
+    return [frozenset(texts) for texts in scopes]
 
 
 def _check_alt_length(doc: Document, content: ContentConfig) -> list[Finding]:

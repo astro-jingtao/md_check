@@ -285,7 +285,7 @@ Content asks whether project rules on the document's content are satisfied. Each
 | `content.frontmatter-dialect` | a frontmatter block written in another dialect | on | yes — own formatter rewrites it in the declared dialect |
 | `content.frontmatter-missing-key` | a valid frontmatter block lacking a required key | on when `frontmatter.required` is non-empty | — |
 | `content.required-title` | a configured title no heading satisfies | on when `required_titles` is non-empty | — |
-| `content.forbidden-word` | configured words in prose | on when `forbidden_words` is non-empty | — |
+| `content.forbidden-word` | configured words and patterns in prose | on when `forbidden_words` is non-empty | — |
 | `content.cjk-latin-spacing` | CJK and Latin text meeting without exactly one space between | on | yes — own formatter inserts or collapses the space |
 | `content.image-alt-short` | image alt text shorter than `alt_min_length` | on when `alt_min_length > 0` | — |
 
@@ -344,14 +344,15 @@ With `title = "Installation"` configured, reported as: `doc.md:1: warn: content.
 
 ### `content.forbidden-word` — built-in
 
-Flags each configured word found in prose. Matching is case-sensitive and substring-based (`TODO` also matches `TODOS`). Scanned: prose lines. Excluded: fenced and indented code, HTML blocks, a closed frontmatter block, inline code spans, and math — display-math blocks and inline `$…$` spans alike.
+Flags each configured word or regular expression found in prose. Words match case-sensitively and unanchored (`TODO` also matches `TODOS`); patterns are Python `re` sources and carry their own flags inline (`['(?i)todo']`). Words and patterns run through one compiled-regex path — a word is its escaped literal. Scanned: prose lines. Excluded: fenced and indented code, HTML blocks, a closed frontmatter block, inline code spans, and math — display-math blocks and inline `$…$` spans alike.
 
-An entry is a plain string (banned everywhere, default message) or a table grouping words under two optional keys: `title` bans the group's words only inside the sections under a heading with that text (nested deeper sections included, exact text match); `message` replaces the default finding text for every word in the group.
+An entry is a plain string (one word, banned everywhere, default message) or a table: at least one of `words` (literal words) and `re` (patterns) must be present; `title` bans the group only inside the sections under headings with that text — every heading sharing the text, nested deeper sections included; `message` replaces the default finding text for every match in the group.
 
 ```toml
 [global.content]
 forbidden_words = [
   "TODO",                                                    # global, default message
+  { re = ['FIXME-\d+'] },                                    # pattern, banned everywhere
   { words = ["FIXME"], title = "Release notes" },            # only under that heading
   { words = ["XXX"], message = "placeholder XXX must be resolved" },
 ]
@@ -361,7 +362,7 @@ forbidden_words = [
 TODO: rewrite this paragraph.
 ````
 
-Reported as: `doc.md:1:1: warn: content.forbidden-word: forbidden word 'TODO'` — or the group's `message` verbatim when one is set.
+Reported as: `doc.md:1:1: warn: content.forbidden-word: forbidden word 'TODO'`; a pattern reports `forbidden pattern 'FIXME-\d+' matched 'FIXME-42'` — or the group's `message` verbatim when one is set.
 
 ### `content.cjk-latin-spacing` — built-in
 

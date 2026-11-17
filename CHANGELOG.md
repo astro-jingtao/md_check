@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `forbidden_words` table entries accept a `re` key alongside `words` —
+  a list of Python regular-expression sources, case-sensitive unless a
+  pattern opts out inline (`(?i)`), validated at config load. At least
+  one of `words`/`re` must be present; words and patterns run through one
+  compiled-regex path (a word is its escaped literal). A pattern's default
+  finding text names the match: `forbidden pattern 'WIP-\d+' matched
+  'WIP-7'`. Title scopes now cover every heading sharing the title text
+  (two `# Notes` headings each scope their own section) and include the
+  heading lines themselves; sections are computed from the parser's
+  heading tokens.
+
 - A `select` narrower than the lint layer is now translated for
   markdownlint-cli2's fix phase instead of skipping the file: disable-all-
   then-enable (`default: false` plus one enable per selected markdownlint

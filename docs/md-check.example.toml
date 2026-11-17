@@ -41,10 +41,12 @@ methods = ["head", "get"]    # tried in order; 404/405/501 to HEAD falls through
 
 [global.content]
 # A plain string bans a word everywhere with the default message; a table
-# groups words under an optional `title` scope (only sections under a
+# groups words and patterns (`re`, Python regex sources — literal strings
+# recommended) under an optional `title` scope (only sections under a
 # heading with that text) and an optional `message` (the finding text).
 forbidden_words = [
   "TODO",                                                            # global
+  { re = ['WIP-\d+'] },                                              # regex, global
   { words = ["FIXME", "HACK"], title = "Release notes" },            # scoped
   { words = ["XXX"], message = "placeholder XXX must be resolved" }, # custom text
 ]

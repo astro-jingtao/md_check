@@ -237,15 +237,20 @@ class RequiredTitle:
 
 @dataclass(frozen=True)
 class ForbiddenWordGroup:
-    """One ``forbidden_words`` entry: words sharing a scope and a message.
+    """One ``forbidden_words`` entry: words and patterns sharing a scope
+    and a message.
 
-    ``title`` bans the group's words only inside the sections under a
-    heading with that text (nested deeper sections included; None bans
-    everywhere); ``message`` replaces the default finding text for every
-    word in the group (None keeps ``forbidden word '<word>'``).
+    ``title`` bans the group only inside the sections under a heading with
+    that text (nested deeper sections included, every heading sharing the
+    text; None bans everywhere); ``message`` replaces the default finding
+    text for every match in the group (None keeps ``forbidden word
+    '<word>'`` for words and ``forbidden pattern '<re>' matched '<text>'``
+    for patterns). At least one of ``words``/``patterns`` is non-empty;
+    patterns are Python ``re`` sources, validated (compiled) at load.
     """
 
     words: tuple[str, ...]
+    patterns: tuple[str, ...] = ()
     title: str | None = None
     message: str | None = None
 
@@ -849,10 +854,10 @@ def _forbidden_word_groups(path: Path, raw: object, where: str) -> list[Forbidde
     """Parse a ``forbidden_words`` list of plain words and group tables.
 
     A plain string is one globally banned word with the default message; a
-    table is a group of words sharing an optional ``title`` scope and an
-    optional ``message`` (see :func:`_forbidden_word_group`). Empty words
-    are rejected — a word that matches at every position would report every
-    line of prose.
+    table is a group of words and patterns sharing an optional ``title``
+    scope and an optional ``message`` (see :func:`_forbidden_word_group`).
+    Empty words and patterns are rejected — a matcher that matches at
+    every position would report every line of prose.
     """
     if not isinstance(raw, list):
         msg = f"{path}: {where} must be a list of words or word-group tables"
@@ -873,23 +878,34 @@ def _forbidden_word_groups(path: Path, raw: object, where: str) -> list[Forbidde
 def _forbidden_word_group(path: Path, entry: dict, at: str) -> ForbiddenWordGroup:
     """Parse one ``forbidden_words`` table entry.
 
-    ``words`` is the required non-empty word list; ``title`` scopes the ban
-    to the sections under a heading with that text (None bans everywhere);
-    ``message`` replaces the default finding text (None keeps it).
+    ``words`` and ``re`` are optional non-empty lists (words literal,
+    ``re`` Python regular-expression sources) — at least one must be
+    present; ``title`` scopes the ban to the sections under a heading with
+    that text (None bans everywhere); ``message`` replaces the default
+    finding text (None keeps it).
     """
-    unknown = set(entry) - {"words", "title", "message"}
+    unknown = set(entry) - {"words", "re", "title", "message"}
     if unknown:
-        msg = f"{path}: {at}: unknown keys {sorted(unknown)} (allowed: message, title, words)"
+        msg = f"{path}: {at}: unknown keys {sorted(unknown)} (allowed: message, re, title, words)"
         raise ConfigError(msg)
-    if "words" not in entry:
-        msg = f"{path}: {at} must carry a words list"
-        raise ConfigError(msg)
-    words_raw = entry["words"]
+    words_raw = entry.get("words", [])
     if not isinstance(words_raw, list) or not all(isinstance(word, str) for word in words_raw):
         msg = f"{path}: {at}.words must be a list of strings"
         raise ConfigError(msg)
-    if not words_raw:
+    if not words_raw and "words" in entry:
         msg = f"{path}: {at}.words must not be empty"
+        raise ConfigError(msg)
+    patterns_raw = entry.get("re", [])
+    if not isinstance(patterns_raw, list) or not all(
+        isinstance(pattern, str) for pattern in patterns_raw
+    ):
+        msg = f"{path}: {at}.re must be a list of strings"
+        raise ConfigError(msg)
+    if not patterns_raw and "re" in entry:
+        msg = f"{path}: {at}.re must not be empty"
+        raise ConfigError(msg)
+    if not words_raw and not patterns_raw:
+        msg = f"{path}: {at} must carry at least one of words or re"
         raise ConfigError(msg)
     title = entry.get("title")
     if title is not None and (not isinstance(title, str) or not title):
@@ -900,7 +916,8 @@ def _forbidden_word_group(path: Path, entry: dict, at: str) -> ForbiddenWordGrou
         msg = f"{path}: {at}.message must be a non-empty string"
         raise ConfigError(msg)
     words = tuple(_word(path, word, f"{at}.words") for word in words_raw)
-    return ForbiddenWordGroup(words=words, title=title, message=message)
+    patterns = tuple(_regex(path, pattern, f"{at}.re") for pattern in patterns_raw)
+    return ForbiddenWordGroup(words=words, patterns=patterns, title=title, message=message)
 
 
 def _word(path: Path, word: str, where: str) -> str:
@@ -909,6 +926,19 @@ def _word(path: Path, word: str, where: str) -> str:
         msg = f"{path}: {where} must not be empty"
         raise ConfigError(msg)
     return word
+
+
+def _regex(path: Path, pattern: str, where: str) -> str:
+    """Validate one regular-expression source: non-empty and compilable."""
+    if not pattern:
+        msg = f"{path}: {where} must not be empty"
+        raise ConfigError(msg)
+    try:
+        re.compile(pattern)
+    except re.error as err:
+        msg = f"{path}: {where}: invalid regular expression {pattern!r}: {err}"
+        raise ConfigError(msg) from err
+    return pattern
 
 
 def _alt_min_length(path: Path, table: dict, where: str) -> int:

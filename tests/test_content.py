@@ -21,6 +21,13 @@ def ban(*words, title: str | None = None, message: str | None = None) -> list[Fo
     return [ForbiddenWordGroup(words=words, title=title, message=message)]
 
 
+def ban_re(
+    *patterns: str, title: str | None = None, message: str | None = None
+) -> list[ForbiddenWordGroup]:
+    """One forbidden-pattern group of the given regex sources, scope, message."""
+    return [ForbiddenWordGroup(words=(), patterns=patterns, title=title, message=message)]
+
+
 def check(tmp_path, text: str, content_cfg: ContentConfig | None = None) -> list[tuple[str, str]]:
     """Run the content provider over one document; return (rule, message)."""
     return [(f.rule, f.message) for f in check_findings(tmp_path, text, content_cfg)]
@@ -192,6 +199,48 @@ class TestForbiddenWords:
         cfg = ContentConfig(forbidden_words=[*ban("TODO"), *ban("WIP", title="Notes")])
         result = check(tmp_path, "# Notes\n\nTODO WIP\n", cfg)
         assert len(result) == 2
+
+    def test_duplicate_titles_scope_both_sections(self, tmp_path):
+        cfg = ContentConfig(forbidden_words=ban("TODO", title="Notes"))
+        findings = check_findings(
+            tmp_path,
+            "intro\n\n# Notes\n\nTODO a\n\n# Other\n\nmid\n\n# Notes\n\nTODO b\n",
+            cfg,
+        )
+        assert [f.line for f in findings] == [5, 13]  # each Notes section scans
+
+    def test_scope_includes_nested_heading_lines(self, tmp_path):
+        cfg = ContentConfig(forbidden_words=ban("tracker", title="Notes"))
+        findings = check_findings(tmp_path, "# Notes\n\n## Sub tracker\n", cfg)
+        assert [f.line for f in findings] == [3]  # a heading line is in its ancestors' sections
+
+    def test_pattern_matches_and_names_the_match(self, tmp_path):
+        cfg = ContentConfig(forbidden_words=ban_re(r"TODO-\d+"))
+        result = check(tmp_path, "track TODO-42 now\n", cfg)
+        assert [m for _, m in result] == ["forbidden pattern 'TODO-\\d+' matched 'TODO-42'"]
+
+    def test_pattern_inline_flags_apply(self, tmp_path):
+        cfg = ContentConfig(forbidden_words=ban_re("(?i)todo"))
+        assert len(check(tmp_path, "a todo b\n", cfg)) == 1
+
+    def test_pattern_in_inline_code_ignored(self, tmp_path):
+        cfg = ContentConfig(forbidden_words=ban_re(r"TODO-\d+"))
+        assert check(tmp_path, "use `TODO-1` macro\n", cfg) == []
+
+    def test_zero_width_match_not_reported(self, tmp_path):
+        cfg = ContentConfig(forbidden_words=ban_re("x*"))
+        assert check(tmp_path, "abc def\n", cfg) == []
+
+    def test_words_and_patterns_share_scope_and_message(self, tmp_path):
+        cfg = ContentConfig(
+            forbidden_words=[
+                ForbiddenWordGroup(
+                    words=("WIP",), patterns=(r"TODO-\d+",), title="Notes", message="tracker"
+                )
+            ]
+        )
+        result = check(tmp_path, "# Notes\n\nWIP and TODO-7\n", cfg)
+        assert [m for _, m in result] == ["tracker", "tracker"]
 
 
 class TestAltLength:

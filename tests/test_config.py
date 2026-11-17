@@ -232,6 +232,7 @@ class TestExampleFile:
         assert config.reference.url.methods == ["head", "get"]
         assert config.content.forbidden_words == [
             ForbiddenWordGroup(words=("TODO",)),
+            ForbiddenWordGroup(words=(), patterns=("WIP-\\d+",)),
             ForbiddenWordGroup(words=("FIXME", "HACK"), title="Release notes"),
             ForbiddenWordGroup(words=("XXX",), message="placeholder XXX must be resolved"),
         ]
@@ -267,8 +268,23 @@ class TestInvalidValues:
             ('[global.content]\nforbidden_words = [""]\n', "must not be empty"),
             ("[global.content]\nforbidden_words = 3\n", "list of words"),
             ("[global.content]\nforbidden_words = [3]\n", "must be a word or a table"),
-            ('[global.content]\nforbidden_words = [{ title = "Notes" }]\n', "words list"),
+            (
+                '[global.content]\nforbidden_words = [{ title = "Notes" }]\n',
+                "at least one of words or re",
+            ),
             ("[global.content]\nforbidden_words = [{ words = [] }]\n", "must not be empty"),
+            ("[global.content]\nforbidden_words = [{ re = [] }]\n", "must not be empty"),
+            ("[global.content]\nforbidden_words = [{ re = 3 }]\n", "list of strings"),
+            ("[global.content]\nforbidden_words = [{ re = [3] }]\n", "list of strings"),
+            ('[global.content]\nforbidden_words = [{ re = [""] }]\n', "must not be empty"),
+            (
+                '[global.content]\nforbidden_words = [{ re = ["a("] }]\n',
+                "invalid regular expression",
+            ),
+            (
+                '[global.content]\nforbidden_words = [{ words = ["a"], re = ["b"] }, { title = "T" }]\n',
+                "at least one of words or re",
+            ),
             ('[global.content]\nforbidden_words = [{ words = "a" }]\n', "list of strings"),
             ('[global.content]\nforbidden_words = [{ words = [""] }]\n', "must not be empty"),
             (
@@ -326,6 +342,18 @@ class TestForbiddenWordGroups:
             ForbiddenWordGroup(words=("plain",)),
             ForbiddenWordGroup(words=("TODO", "FIXME"), title="Notes", message="tracker words"),
             ForbiddenWordGroup(words=("WIP",)),
+        ]
+
+    def test_pattern_groups_parse(self, tmp_path):
+        config = load(
+            tmp_path,
+            "[global.content]\nforbidden_words = [\n"
+            "  { re = ['TODO-\\d+'] },\n"
+            "  { words = ['WIP'], re = ['x+'], title = 'Notes', message = 'tracker' },\n]\n",
+        )
+        assert config.content.forbidden_words == [
+            ForbiddenWordGroup(words=(), patterns=("TODO-\\d+",)),
+            ForbiddenWordGroup(words=("WIP",), patterns=("x+",), title="Notes", message="tracker"),
         ]
 
     def test_per_file_section_replaces_global_groups(self, tmp_path):
