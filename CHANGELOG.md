@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `mdc format` now warns when a `would_format` entry cannot deliver: the
+  named rule's fix is off anyway — the engine fixer is off, the lint
+  engine is off, or the global check selection never reports the rule
+  (`would_format` cannot override a check-side ignore) — so the
+  re-enable is dead weight and almost certainly a configuration
+  mistake. One warning per dead rule, on stderr, before any formatting;
+  per-file selections never trigger it.
+
 - The command is now `mdc` (package and project name stay md-check): the
   check flow becomes the `mdc check` subcommand — bare `mdc docs/` still
   checks — alongside `mdc format` and `mdc runtime`, so no command reads

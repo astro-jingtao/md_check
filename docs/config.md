@@ -75,6 +75,8 @@ Format is the write side of check: what it fixes is a subset of what check repor
 - `not_format` (default `[]`) — rule patterns whose fixes are vetoed; the check keeps reporting them. `lint` vetoes the whole engine phase, `content` both own formatters.
 - `would_format` (default `[]`) — rule patterns re-enabling fixes that are off by default.
 
+A `would_format` pattern that cannot deliver — the named rule's fix is off anyway because the engine fixer is off, the lint engine is off, or the global check selection (`select`/`ignore`) never reports the rule — prints one warning per dead rule when `mdc format` starts, since the re-enable is then dead weight and almost certainly a configuration mistake. Per-file selections shape individual files legitimately and never trigger the warning.
+
 The default fix table:
 
 | Rule | Fixed by default | Note |

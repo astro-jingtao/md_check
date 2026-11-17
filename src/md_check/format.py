@@ -98,6 +98,39 @@ def _fix_admits(config: Config, doc: Document, rule: str) -> bool:
     )
 
 
+def dead_would_format(config: Config) -> list[str]:
+    """Warning lines for ``would_format`` entries whose fix cannot run.
+
+    A ``would_format`` pattern only ever re-enables the fixes of the
+    engine's fix-off rules and the own formatters' rules — the rules whose
+    fix state it can change. When such a rule's fix is off anyway (the
+    engine fixer is off, the lint engine is off, or the global check
+    selection never reports the rule), the re-enable is dead weight and
+    almost certainly a configuration mistake, so the format flow surfaces
+    one warning per dead rule. Per-file selections are deliberately not
+    consulted: a section that shapes some files' selection is legitimate
+    shaping, while a global contradiction is a mistake.
+    """
+    rules = [
+        *(f"lint.{rule}" for rule in sorted(style_markdownlint.FIX_OFF_RULES)),
+        *(rule for rule, _ in OWN_FORMATTERS),
+    ]
+    lines: list[str] = []
+    for rule in dict.fromkeys(rules):
+        if not rule_admitted(rule, config.format.would_format, []):
+            continue
+        if rule.startswith("lint.") and not config.format.markdownlint_fix:
+            reason = "the engine fixer is off ([format] markdownlint_fix = false)"
+        elif rule.startswith("lint.") and not config.lint.enabled:
+            reason = "the lint engine is off ([global.lint] enabled = false)"
+        elif not rule_admitted(rule, config.lint.select, config.lint.ignore):
+            reason = "the check selection never reports it (a fix is always a subset of check)"
+        else:
+            continue
+        lines.append(f"warning: would_format names {rule}, but {reason} — the fix stays off")
+    return lines
+
+
 def run_format(
     paths: list[Path],
     config: Config,
@@ -114,6 +147,8 @@ def run_format(
     kept, and the return is 1 when any document would change, 0 otherwise.
     The write mode returns 0 and reports how many files it rewrote.
     """
+    for warning in dead_would_format(config):
+        notify(warning)
     documents = [Document(path) for path in discover(paths, config.files.exclude)]
     if not documents:
         return 0

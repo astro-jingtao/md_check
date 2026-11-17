@@ -10,7 +10,9 @@ from __future__ import annotations
 import pytest
 
 from md_check.cli import main
+from md_check.config import Config, FormatConfig, LintConfig, LintOverrides, PerFileRules
 import md_check.format
+from md_check.format import dead_would_format
 
 ENGINES_OFF = """
 [global.render]
@@ -249,6 +251,101 @@ url_check = false
 [global.lint]
 enabled = false
 """
+
+
+class TestDeadWouldFormat:
+    """would_format entries whose fix cannot run surface as warnings."""
+
+    def config(self, **fields):
+        config = Config()
+        for name, value in fields.items():
+            setattr(config, name, value)
+        return config
+
+    def lint(self, **fields):
+        return LintConfig(**fields)
+
+    def fmt(self, **fields):
+        return FormatConfig(**fields)
+
+    def test_ignored_rule_warns(self):
+        config = self.config(
+            lint=self.lint(ignore=["MD010"]),
+            format=self.fmt(would_format=["MD010"]),
+        )
+        lines = dead_would_format(config)
+        assert lines == [
+            "warning: would_format names lint.MD010, but the check selection never "
+            "reports it (a fix is always a subset of check) — the fix stays off"
+        ]
+
+    def test_narrow_select_never_reporting_warns(self):
+        config = self.config(
+            lint=self.lint(select=["content"]),
+            format=self.fmt(would_format=["MD010"]),
+        )
+        assert any("lint.MD010" in line for line in dead_would_format(config))
+
+    def test_lint_engine_off_warns(self):
+        config = self.config(
+            lint=self.lint(enabled=False),
+            format=self.fmt(would_format=["MD010"]),
+        )
+        assert any("the lint engine is off" in line for line in dead_would_format(config))
+
+    def test_engine_fixer_off_warns(self):
+        config = self.config(
+            format=self.fmt(markdownlint_fix=False, would_format=["MD010"]),
+        )
+        assert any("the engine fixer is off" in line for line in dead_would_format(config))
+
+    def test_healthy_reenable_warns_nothing(self):
+        config = self.config(format=self.fmt(would_format=["MD010"]))
+        assert dead_would_format(config) == []
+
+    def test_broad_pattern_warns_only_the_ignored_rule(self):
+        config = self.config(
+            lint=self.lint(ignore=["MD014"]),
+            format=self.fmt(would_format=["all"]),
+        )
+        lines = dead_would_format(config)
+        assert [line.split("names ", 1)[1].split(",", 1)[0] for line in lines] == ["lint.MD014"]
+
+    def test_own_formatter_rule_ignored_warns(self):
+        config = self.config(
+            lint=self.lint(ignore=["content.cjk-latin-spacing"]),
+            format=self.fmt(would_format=["content.cjk-latin-spacing"]),
+        )
+        assert any("names content.cjk-latin-spacing" in line for line in dead_would_format(config))
+
+    def test_per_file_ignore_alone_does_not_warn(self):
+        config = self.config(format=self.fmt(would_format=["MD010"]))
+        config.per_file["docs/*.md"] = PerFileRules(
+            lint=LintOverrides(ignore=["MD010"]),
+        )
+        assert dead_would_format(config) == []
+
+    def test_rule_not_in_would_format_never_warns(self):
+        config = self.config(lint=self.lint(ignore=["MD010"]))
+        assert dead_would_format(config) == []
+
+
+class TestWouldFormatWarning:
+    def test_warning_is_printed_to_stderr(self, tmp_path, capsys, monkeypatch):
+        with_formatter(monkeypatch)
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            '[format]\nmarkdownlint_fix = false\nwould_format = ["content.test-marker"]\n'
+            '[global.lint]\nignore = ["content.test-marker"]\n',
+            encoding="utf-8",
+        )
+        code = main(["format", "--config", str(config), str(doc)])
+        err = capsys.readouterr().err
+        assert code == 0
+        assert "warning: would_format names content.test-marker" in err
+        assert "the fix stays off" in err
 
 
 class TestFixSelection:
