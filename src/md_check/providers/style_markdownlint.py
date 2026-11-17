@@ -4,8 +4,11 @@ markdownlint-cli2 is invoked as a CLI (its bin script, run through the
 bundled node) once per batch of files, with a generated base config that
 carries the project's embedded ``[global.lint.markdownlint]`` settings and
 attaches the official JSON output formatter. Project-level
-``.markdownlint-cli2.*`` configs are still discovered by markdownlint-cli2
-itself relative to each file and override the embedded base. Documents
+``.markdownlint*`` configs are still discovered by markdownlint-cli2
+itself relative to each file and override the embedded base — by
+replacement, not merge: per-file tables and fix-side disables riding the
+embedded settings are equally superseded for files in that directory
+group. Documents
 whose effective per-file settings disable markdownlint-cli2 (or whose
 selection admits no lint rule) are not handed to it at all. Lint
 findings map to severity ``warn`` by default — lint is not a delivery

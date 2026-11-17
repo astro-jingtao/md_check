@@ -122,7 +122,7 @@ The table is a markdownlint-cli2 configuration written as TOML, passed to markdo
 
 Keys steering markdownlint-cli2's output, file discovery, fixing, or per-file patching are rejected with the md-check job that owns them: `outputFormatters`, `noBanner`, `noProgress`, `showFound` (md-check wires the JSON output formatter), `fix` (md-check never rewrites documents), `globs`, `ignores`, `gitignore` (file selection belongs to `[global.files]`), `overrides` (per-glob rule settings belong in `[per-file."<glob>".lint.markdownlint]`). Unknown keys are a configuration error — markdownlint-cli2 itself ignores them silently, so md-check is the typo net. Values must be JSON-representable (TOML dates are not).
 
-Relative paths (`config.extends`, `customRules`, `modulePaths`, `markdownItPlugins` module references) resolve against the directory of the .md-check.toml. A `.markdownlint-cli2.*` file discovered next to a linted file overrides the embedded settings, exactly as it overrides a project-root config file in a plain markdownlint-cli2 run.
+Relative paths (`config.extends`, `customRules`, `modulePaths`, `markdownItPlugins` module references) resolve against the directory of the .md-check.toml. A `.markdownlint*` file discovered next to a linted file overrides the embedded settings, exactly as it overrides a project-root config file in a plain markdownlint-cli2 run — and the override is replacement, not merge: for files in that directory, the discovered file's rule settings replace the embedded ones wholesale, so md-check's per-file `markdownlint` tables and its format-side disables (ignore vetoes, fix-off rules, the narrow-select translation) no longer reach those files.
 
 ## `[per-file."<glob>".<area>]` — per-glob settings
 
