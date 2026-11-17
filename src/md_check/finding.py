@@ -9,9 +9,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+import re
 
 #: Layer names of rule ids (``<layer>.<name>``); also the CLI's layer set.
 LAYER_NAMES = ("render", "reference", "lint", "content")
+
+#: A markdownlint rule name: ``MD`` plus digits. markdownlint-cli2's rules
+#: — and every place a rule pattern names one, bare or under ``lint.``.
+MD_RULE_ID_RE = re.compile(r"MD\d+")
 
 
 class Severity(StrEnum):

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Inline suppression is one mechanism now: `md-check-` HTML comments
+  govern every layer, `lint.` rules included — `<!-- md-check-disable
+  lint.MD013 -->` stops the rule the same way an own-rule id does.
+  markdownlint-cli2 runs with its inline comments off (`noInlineConfig`,
+  now a reserved embedded key), so `markdownlint-disable` comments are
+  inert content — on the check flow because the engine never reads them,
+  on the format flow because the sibling copy the fixer rewrites carries
+  them neutralized. The fixer copy also carries `md-check-` directives
+  translated into markdownlint-cli2's native comments (a `restore` is
+  replayed as the state it restores to — the engine's own restore is a
+  single capture slot, not a stack), so a suppressed finding is an
+  unfixed one for the engine fixers exactly as it already was for the
+  own formatters. A directive comment must fit on one line now — a
+  comment split across lines is ordinary prose, matching how
+  markdownlint-cli2 reads its own comments and keeping the check filter
+  and the fix translation in exact agreement.
+
 - md-check now detects `.markdownlint*` files markdownlint-cli2 would
   discover in a document's ancestor chain (its own directory-group walk,
   up to the working directory) and acts on the single-entry policy:
@@ -16,8 +33,7 @@
   is printed.
 
 - md-check's own rules now read HTML-comment suppression directives, the
-  markdownlint-style mechanism for the render, reference, and content
-  layers: `<!-- md-check-disable content.forbidden-word -->` stops the
+  markdownlint-style mechanism: `<!-- md-check-disable content.forbidden-word -->` stops the
   rule from its line on (no names = every own rule; rule names use the
   select/ignore pattern grammar), `md-check-disable-next-line` and
   `md-check-disable-line` scope the stop to one line, `md-check-enable`
@@ -25,9 +41,9 @@
   A suppressed finding is also an unfixed one — `mdc format` leaves the
   covered lines as written, keeping fix a subset of check per line. A
   comment counts only where Markdown renders it (inside code, math
-  blocks, frontmatter, or an inline code span it is content); `lint.`
-  rules keep reading markdownlint's own `markdownlint-disable` comments
-  inside markdownlint-cli2.
+  blocks, frontmatter, or an inline code span it is content), and every
+  layer reads the same family — see the unification entry above for how
+  `lint.` rules and markdownlint's own comments are handled.
 
 - Docs and user-facing wording no longer call markdownlint-cli2 "the
   engine": every reference to the lint tool names markdownlint-cli2

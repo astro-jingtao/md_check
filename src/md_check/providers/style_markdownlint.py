@@ -18,14 +18,23 @@ selection admits no lint rule) are not handed to it at all. Lint
 findings map to severity ``warn`` by default — lint is not a delivery
 defect until the project says so via ``[global.lint.severity]``.
 
+Inline comments: the check flow runs markdownlint-cli2 with
+``noInlineConfig`` — its own ``markdownlint-disable`` family is inert
+there, and ``md-check-`` directives filter lint findings after the run
+(:mod:`md_check.directives`), the one mechanism every layer reads.
+
 The same invocation machinery drives the fixer for ``mdc format``
 (:func:`fix_documents`): markdownlint-cli2's ``--fix`` rewrites the files
 passed to it, under the identical configuration the check flow uses plus
 the rules md-check's own handling vetoes, disabled for the fix — a
 ``select`` narrower than the lint layer is translated, not skipped (see
 :func:`_narrow_select_translation`). The files it rewrites are sibling
-copies, never the documents themselves — the markdownlint-cli2 phase
-returns text, and the format flow alone writes documents.
+copies, never the documents themselves — copies whose ``md-check-``
+directives are translated into markdownlint-cli2's native comments and
+whose literal ``markdownlint-`` comments are neutralized
+(:func:`md_check.directives.translate_for_engine`), so the fixer skips
+exactly the lines the check flow stops reporting. The markdownlint-cli2
+phase returns text, and the format flow alone writes documents.
 """
 
 from __future__ import annotations
@@ -41,8 +50,15 @@ import subprocess
 import nodejs_wheel
 
 from md_check.config import Config, EffectiveLint, FormatConfig, effective_lint
+from md_check.directives import restore_translations, translate_for_engine
 from md_check.document import Document
-from md_check.finding import Finding, Severity, rule_admitted, selection_admits_layer
+from md_check.finding import (
+    MD_RULE_ID_RE,
+    Finding,
+    Severity,
+    rule_admitted,
+    selection_admits_layer,
+)
 from md_check.providers.base import CheckContext
 from md_check.runtime import ToolFailureError
 from md_check.util import scratch_dir
@@ -76,9 +92,6 @@ DISCOVERED_CONFIG_NAMES = (
     ".markdownlint.cjs",
     ".markdownlint.mjs",
 )
-
-#: An md-check rule pattern that names one markdownlint rule exactly.
-_MD_RULE_ID_RE = re.compile(r"MD\d+")
 
 
 def discovered_configs(docs: list[Document], root: Path) -> dict[Path, Path]:
@@ -197,6 +210,14 @@ def fix_documents(docs: list[Document], context: CheckContext) -> dict[Path, str
     suffix, so a hard crash's leftovers are never discovered as documents —
     and removed in a ``finally``.
 
+    The staged text is a translation, not a copy: ``md-check-`` directives
+    that name markdownlint rules are rewritten into markdownlint-cli2's
+    native comments — the fixer has no other line-scoped mechanism — and
+    literal ``markdownlint-`` comments are neutralized, so the fixer skips
+    exactly the lines the check flow's directive filter stops reporting
+    (:func:`md_check.directives.translate_for_engine`; the original
+    comments are restored into the returned text).
+
     markdownlint-cli2 fixes only what it is configured to report; md-check's
     own rule handling joins in translated form, so the fixer never rewrites
     against the project's stated selection: every exact markdownlint id the
@@ -225,16 +246,22 @@ def fix_documents(docs: list[Document], context: CheckContext) -> dict[Path, str
     package_dir = context.runtimes["markdownlint"]
     cli = package_dir / "node_modules" / "markdownlint-cli2" / "markdownlint-cli2-bin.mjs"
     token = secrets.token_hex(4)
+    staged = {doc.absolute_path: translate_for_engine(doc) for doc in docs}
     siblings: dict[Path, Path] = {}
     try:
         for doc in docs:
             sibling = doc.absolute_path.with_name(f"{doc.absolute_path.name}.mdc-fmt-{token}")
-            sibling.write_bytes(doc.text.encode("utf-8"))
+            sibling.write_bytes(staged[doc.absolute_path][0].encode("utf-8"))
             siblings[doc.absolute_path] = sibling
         for start in range(0, len(docs), BATCH_SIZE):
             batch = docs[start : start + BATCH_SIZE]
             _run_batch(cli, batch, {}, context, fix=True, fix_names=siblings.get)
-        return {doc.absolute_path: _read_fixed(siblings[doc.absolute_path]) for doc in docs}
+        return {
+            doc.absolute_path: restore_translations(
+                _read_fixed(siblings[doc.absolute_path]), staged[doc.absolute_path][1]
+            )
+            for doc in docs
+        }
     finally:
         for sibling in siblings.values():
             sibling.unlink(missing_ok=True)
@@ -297,7 +324,7 @@ def _selected_engine_ids(rules: EffectiveLint) -> set[str]:
     ids: set[str] = set()
     for pattern in rules.select:
         bare = pattern.removeprefix("lint.")
-        if _MD_RULE_ID_RE.fullmatch(bare) and rule_admitted(
+        if MD_RULE_ID_RE.fullmatch(bare) and rule_admitted(
             f"lint.{bare}", rules.select, rules.ignore
         ):
             ids.add(bare)
@@ -334,7 +361,7 @@ def _select_admits_all(select: list[str]) -> bool:
 
 def _disabled_ids(ignore: list[str]) -> dict[str, bool]:
     """Exact markdownlint ids in an ignore list, shaped as disables."""
-    return {pattern: False for pattern in ignore if _MD_RULE_ID_RE.fullmatch(pattern)}
+    return {pattern: False for pattern in ignore if MD_RULE_ID_RE.fullmatch(pattern)}
 
 
 def _lintable(docs: list[Document], config: Config) -> list[Document]:
@@ -397,6 +424,11 @@ def _run_group(
     formatter, which stays the last key so it can never be overridden from
     the TOML side (the loader already rejects the reserved key), with the
     group's rule-settings table layered onto the embedded ``config`` table.
+    Check invocations run with ``noInlineConfig`` — markdownlint-cli2's own
+    ``markdownlint-disable`` comments are inert and md-check's directive
+    filter is the one suppression. Fix invocations must NOT set it: the
+    sibling copies carry md-check's directives translated into native
+    comments, and ``noInlineConfig`` would silence those too.
     The process runs with the config file's directory as working directory,
     so project-relative spellings stay project-relative, exactly as in a
     project-run markdownlint-cli2. With ``fix``, the same invocation carries
@@ -412,6 +444,8 @@ def _run_group(
             "config": {**settings.pop("config", {}), **group.table},
             "outputFormatters": [["markdownlint-cli2-formatter-json", {"name": str(results_path)}]],
         }
+        if not fix:
+            base_config["noInlineConfig"] = True
         config_path = scratch / "md-check-base.markdownlint-cli2.jsonc"
         config_path.write_text(json.dumps(base_config, ensure_ascii=False), encoding="utf-8")
         args = [

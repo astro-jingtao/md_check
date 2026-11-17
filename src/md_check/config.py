@@ -63,15 +63,15 @@ MARKDOWNLINT_ALLOWED_KEYS = frozenset(
         "frontMatter",
         "markdownItPlugins",
         "modulePaths",
-        "noInlineConfig",
     }
 )
 
 #: Reserved markdownlint-cli2 keys and the reason md-check rejects them:
 #: md-check wires markdownlint-cli2's JSON output formatter (its console
 #: output is captured, never shown), owns which files get linted
-#: (``[global.files]``), keeps fixing under its own ``format`` command, and
-#: keeps per-file rule patches in one place (``[per-file]``).
+#: (``[global.files]``), keeps fixing under its own ``format`` command,
+#: keeps per-file rule patches in one place (``[per-file]``), and runs
+#: inline suppression through its own ``md-check-`` directives.
 _MARKDOWNLINT_RESERVED_REASONS = {
     "outputFormatters": "md-check wires its own JSON output formatter",
     "noBanner": "markdownlint-cli2's console output is captured, not shown",
@@ -82,6 +82,8 @@ _MARKDOWNLINT_RESERVED_REASONS = {
     "ignores": "file selection belongs to md-check's [global.files] section",
     "gitignore": "file selection belongs to md-check's [global.files] section",
     "overrides": 'per-glob rule settings belong in [per-file."<glob>".lint.markdownlint]',
+    "noInlineConfig": "md-check always sets it — inline suppression is the "
+    "md-check- directive family, and markdownlint's own comments are inert",
 }
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -300,11 +302,14 @@ class MarkdownlintConfig:
     verbatim as TOML under ``[global.lint.markdownlint]`` — the
     linting-semantics keys of a ``.markdownlint-cli2.jsonc`` file
     (``config``, ``customRules``, ``frontMatter``, ``markdownItPlugins``,
-    ``modulePaths``, ``noInlineConfig``). md-check feeds it to
+    ``modulePaths``). md-check feeds it to
     markdownlint-cli2 as the base configuration; ``.markdownlint-cli2.*``
     files discovered next to linted files still override it. Keys steering
-    output, file discovery, fixing, or per-file patching are reserved and
-    rejected at load time, values must be JSON-representable, and relative
+    output, file discovery, fixing, per-file patching, or inline comments
+    are reserved and rejected at load time (``noInlineConfig`` among them —
+    md-check always runs the engine's inline comments off and governs
+    suppression itself, through ``md-check-`` directives), values must be
+    JSON-representable, and relative
     paths (``config.extends``, ``customRules``, ``modulePaths``,
     ``markdownItPlugins`` module references) resolve against the directory
     of the .md-check.toml they came from.

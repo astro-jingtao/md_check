@@ -2,6 +2,7 @@
 
 ## 2026-11-17
 
+- Changed — the line-scoped suppression fact: one `md-check-` comment family governs every layer, `lint.` rules included (`<!-- md-check-disable-next-line lint.MD047 -->`); markdownlint's own `markdownlint-` comments are inert under md-check. The embedded markdownlint-cli2 surface no longer lists `noInlineConfig` (reserved — md-check always runs inline comments off).
 - Added — common-findings fact: a line-scoped suppression comment (`<!-- md-check-disable-next-line content.forbidden-word -->` for own rules, markdownlint's own `markdownlint-disable` comments for `lint.` rules), with the R3 boundary — configure a rule off project-wide with a reason, comment for the one-off line.
 - Changed — the per-rule reference pointer now names `docs/rules.md` (was `docs/checks.md`): the merged check+format rules reference, covering what each rule flags, its check default, and whether `mdc format` fixes it by default.
 

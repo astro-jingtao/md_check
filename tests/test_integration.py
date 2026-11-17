@@ -469,3 +469,59 @@ class TestDiscoveredConfigPolicy:
         code, _, _ = run_format("# Title\n\nsome text   \n", extra_args=["--config", str(config)])
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text   \n"
+
+
+class TestDirectiveUnification:
+    """md-check- comments govern the lint layer; markdownlint- comments are inert."""
+
+    def test_md_check_directive_suppresses_a_lint_finding(self, run):
+        code, out = run(
+            "# T\n\nkept   \n<!-- md-check-disable-next-line MD009 -->\ngone   \n"
+        )
+        assert code == 0
+        md009 = [line for line in out.splitlines() if "MD009" in line]
+        assert len(md009) == 1 and ":3:" in md009[0]  # only the uncovered line
+
+    def test_markdownlint_comment_no_longer_suppresses(self, run):
+        code, out = run("# T\n\n<!-- markdownlint-disable MD009 -->\ngone   \n")
+        assert "MD009" in out  # inert content since noInlineConfig
+
+    def test_markdownlint_comment_in_code_no_longer_suppresses(self, run):
+        # The engine's own scan would honor these from inside a fence and a
+        # code span; under md-check they are plain content.
+        text = "```\n<!-- markdownlint-disable MD047 -->\n```\nno final newline"
+        code, out = run(text)
+        assert "MD047" in out
+
+    def test_md_check_directive_gates_the_engine_fixer(self, run_format, tmp_path):
+        code, _, _ = run_format(
+            "# T\n\n<!-- md-check-disable-next-line MD009 -->\nkept   \ngone   \n"
+        )
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == (
+            "# T\n\n<!-- md-check-disable-next-line MD009 -->\nkept   \ngone\n"
+        )
+
+    def test_markdownlint_comment_no_longer_protects_from_fixing(self, run_format, tmp_path):
+        code, _, _ = run_format("# T\n\n<!-- markdownlint-disable MD009 -->\ngone   \n")
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == (
+            "# T\n\n<!-- markdownlint-disable MD009 -->\ngone\n"
+        )
+
+    def test_format_leaves_no_translation_residue(self, run_format, tmp_path):
+        # A document carrying both comment families: literals sit in prose,
+        # a code span, and a fence; the md-check directive gates one line.
+        text = (
+            "# T\n\n"
+            "<!-- markdownlint-disable MD047 -->\n"
+            "see `<!-- markdownlint-disable MD013 -->` inline\n\n"
+            "```\n<!-- markdownlint-disable MD009 -->\n```\n\n"
+            "<!-- md-check-disable-next-line MD009 -->\nkept   \ngone   \n"
+        )
+        code, _, _ = run_format(text)
+        assert code == 0
+        result = (tmp_path / "doc.md").read_text(encoding="utf-8")
+        assert "\uf700" not in result  # no neutralized literal leaked
+        assert "markdownlint-disable" in result  # literals byte-intact
+        assert "<!-- md-check-disable-next-line MD009 -->\nkept   \ngone\n" in result

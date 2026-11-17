@@ -42,25 +42,21 @@ One boundary around both flows: a document governed by a `.markdownlint*` file t
 
 ## Inline directives
 
-HTML comments inside a document suppress findings per rule and per line — a suppressed finding is exactly one `mdc format` leaves unfixed. The two rule families read their own comments:
+HTML comments inside a document suppress findings per rule and per line — one comment family for every layer, render and reference and lint and content alike:
 
-- **Own rules** (the render, reference, and content layers) read `md-check-` comments:
+| Comment | Effect |
+| --- | --- |
+| `<!-- md-check-disable lint.MD013 -->` | stop reporting the rule from this line on |
+| `<!-- md-check-disable -->` | stop reporting every rule from this line on |
+| `<!-- md-check-disable-next-line content.forbidden-word -->` | stop the rule on the next line only |
+| `<!-- md-check-disable-line content.cjk-latin-spacing -->` | stop the rule on this line only (inline at the end of the line) |
+| `<!-- md-check-enable lint.MD013 -->` | lift the disable for the rule |
+| `<!-- md-check-enable -->` | lift every disable |
+| `<!-- md-check-restore -->` | return to the state before the last `md-check-disable` |
 
-  | Comment | Effect |
-  | --- | --- |
-  | `<!-- md-check-disable content.forbidden-word -->` | stop reporting the rule from this line on |
-  | `<!-- md-check-disable -->` | stop reporting every own rule from this line on |
-  | `<!-- md-check-disable-next-line content.forbidden-word -->` | stop the rule on the next line only |
-  | `<!-- md-check-disable-line content.forbidden-word -->` | stop the rule on this line only (inline at the end of the line) |
-  | `<!-- md-check-enable content.forbidden-word -->` | lift the disable for the rule |
-  | `<!-- md-check-enable -->` | lift every disable |
-  | `<!-- md-check-restore -->` | return to the state before the last `md-check-disable` |
+The rule names use the [global.lint] pattern grammar — exact ids (`content.forbidden-word`, `lint.MD013`), bare names (`MD013`), layer prefixes (`content`, `lint`); an unnamed directive means every rule. Disables nest: `md-check-restore` unwinds one `md-check-disable`, and a named `md-check-enable` re-enables its rules even under a layer-level or unnamed disable. A suppressed finding is exactly one `mdc format` leaves unfixed — own formatters skip covered lines, and markdownlint-cli2's fixer runs over a copy whose `md-check-` directives are translated into its native comments, so a covered line is never rewritten by either family of fixers.
 
-  The rule names use the [global.lint] pattern grammar — exact ids (`content.forbidden-word`), bare names, layer prefixes (`content`); an unnamed directive means every own rule. Disables nest: `md-check-restore` unwinds one `md-check-disable`, and a named `md-check-enable` re-enables its rules even under a layer-level or unnamed disable.
-
-- **markdownlint rules** (`lint.MD…`) read markdownlint's own comment family unchanged inside markdownlint-cli2 — an HTML comment reading `markdownlint-disable MD047`, or `markdownlint-disable-next-line`, `markdownlint-disable-line`, `markdownlint-enable`, `markdownlint-restore` (markdownlint rule names, no `lint.` prefix); `[global.lint.markdownlint] noInlineConfig = true` turns that mechanism off.
-
-A `md-check-` comment is a directive only where Markdown renders it — inside fenced or indented code, math blocks, frontmatter, or an inline code span it is content, not a directive. markdownlint's comments are broader: the engine scans the raw lines, so its directives act even inside code spans and fenced blocks. Either family acts from its own line onward, so findings anchored above every possible comment — the frontmatter block, a missing required title — are out of reach; shape those with `[per-file]` sections instead.
+A directive comment is one line, and it counts only where Markdown renders it: inside fenced or indented code, math blocks, frontmatter, or an inline code span it is content, not a directive, and a comment split across lines is ordinary prose. markdownlint-cli2's own `markdownlint-disable` family is inert under md-check — the check flow runs it with inline comments off (`noInlineConfig`) and the format flow neutralizes them before fixing, so a `markdownlint-` comment can be written anywhere, code spans and fences included, without acting. Directives act from their own line onward, so findings anchored above every possible comment — the frontmatter block — are out of reach; shape those with `[per-file]` sections instead.
 
 ## Render layer
 
@@ -297,7 +293,7 @@ Reported as: `doc.md:3: warn: lint.MD025: Multiple top-level headings in the sam
 
 MD013 (line length, default 80) exempts what cannot wrap: the last run of non-whitespace may overrun the limit as long as it starts within it — a line with no spaces (one long token or URL) is therefore never flagged — and lines holding only a link or image are exempt too. `strict = true` removes every exemption; `stern` keeps them for spaceless lines. Per-context limits and scopes: `line_length`, `heading_line_length`, `code_block_line_length`, `code_blocks`, `headings`, `tables`.
 
-Rule settings live in `.md-check.toml` under `[global.lint.markdownlint]` — the markdownlint-cli2 configuration, embedded verbatim: rule settings under `[global.lint.markdownlint.config]` (rule ids at that level, a rule's options nested under its id) and the other linting-semantics keys (`customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`, `noInlineConfig`); per-file rule settings — parameters, per-file enable/disable — live under `[per-file."<glob>".lint.markdownlint]`. The full embedded surface is expanded in [config.md](config.md#globallintmarkdownlint--embedded-markdownlint-cli2-configuration).
+Rule settings live in `.md-check.toml` under `[global.lint.markdownlint]` — the markdownlint-cli2 configuration, embedded verbatim: rule settings under `[global.lint.markdownlint.config]` (rule ids at that level, a rule's options nested under its id) and the other linting-semantics keys (`customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`); per-file rule settings — parameters, per-file enable/disable — live under `[per-file."<glob>".lint.markdownlint]`. The full embedded surface is expanded in [config.md](config.md#globallintmarkdownlint--embedded-markdownlint-cli2-configuration).
 
 ## Content layer
 

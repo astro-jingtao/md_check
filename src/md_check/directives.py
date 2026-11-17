@@ -1,29 +1,37 @@
-"""Inline suppression directives: HTML comments that shape own-rule findings.
+"""Inline suppression directives: HTML comments that shape findings.
 
-md-check's own rules (every layer but ``lint``) read markdownlint-style HTML
-comments: ``<!-- md-check-disable content.forbidden-word -->`` stops the rule
-being reported from that line on, ``md-check-disable-next-line`` and
-``md-check-disable-line`` scope the stop to one line, ``md-check-enable``
+Every layer — render, reference, lint, content — reads the same
+``md-check-`` comment family: ``<!-- md-check-disable lint.MD047 -->`` stops
+the rule being reported from that line on, ``md-check-disable-next-line``
+and ``md-check-disable-line`` scope the stop to one line, ``md-check-enable``
 lifts a disable, and ``md-check-restore`` returns to the state before the
 last disable. The rule names use the select/ignore pattern grammar; a
-directive without names means every own rule. The ``lint.`` layer is not
-governed here — markdownlint's own ``<!-- markdownlint-disable MD047 -->``
-comments already cover it inside the engine.
+directive without names means every rule. markdownlint-cli2 runs with its
+own inline comments switched off (``noInlineConfig``), so a
+``markdownlint-disable`` comment is inert content — md-check's filter is the
+one suppression mechanism, and it is token-aware where markdownlint-cli2's
+own scan is a raw line regex.
 
-A comment counts only where Markdown renders it: comments inside fenced or
-indented code, math blocks, frontmatter, or an inline code span are content,
-not directives. Suppression also gates the format flow's own formatters per
-line — a suppressed finding is exactly an unfixed one, preserving fix as a
-subset of check.
+A comment counts only where Markdown renders it, and it must fit on one
+line: comments inside fenced or indented code, math blocks, frontmatter, or
+an inline code span are content, not directives, and so is a directive
+comment split across lines (markdownlint-cli2 reads its own comments line
+by line; one-line directives keep the check filter and the format-side
+translation below in exact agreement). Suppression also gates the format
+flow — a suppressed finding is exactly an unfixed one, preserving fix as a
+subset of check: own formatters skip covered lines, and the engine fixer
+runs over sibling copies whose ``md-check-`` directives are translated into
+markdownlint-cli2's native comments (:func:`translate_for_engine`).
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 import re
 
 from md_check.document import NON_PROSE_BLOCKS, Document, prose_lines
-from md_check.finding import Finding, rule_matches
+from md_check.finding import MD_RULE_ID_RE, Finding, rule_matches
 
 #: Directive prefix, spelled inside an HTML comment:
 #: ``<!-- md-check-disable content.forbidden-word -->``. The full tool name,
@@ -33,6 +41,28 @@ DIRECTIVE_PREFIX = "md-check-"
 #: The directive verbs, longest-first so ``disable`` never eats the front of
 #: ``disable-next-line``.
 _VERBS = ("disable-next-line", "disable-line", "disable", "enable", "restore")
+
+#: Rule patterns that mean every markdownlint-cli2 rule — an unnamed
+#: directive, or a pattern spelling the whole lint layer or all rules.
+_WHOLE_ENGINE = frozenset({"all", "lint", "lint."})
+
+#: markdownlint-cli2's own inline-comment opener, copied from its
+#: ``inlineCommentStartRe`` (helpers.cjs, pinned version): case-insensitive,
+#: verb alternatives, and a whitespace-or-close boundary so
+#: ``markdownlint-disabled`` never matches. Recognition is a raw regex over
+#: every line — code spans and fences included — which is exactly the
+#: behavior md-check switches off on the check flow and neutralizes on the
+#: format flow.
+_ENGINE_COMMENT_RE = re.compile(
+    r"<!--\s*markdownlint-(disable-next-line|disable-line|disable-file"
+    r"|enable-file|disable|enable|capture|restore|configure-file)(?:\s|-->)",
+    re.IGNORECASE,
+)
+
+#: The stand-in for the hyphen of a neutralized ``markdownlint-`` verb:
+#: same length (line numbers and columns survive), never recognized by the
+#: engine's regex, and not a character real documents carry.
+_NEUTRALIZED_HYPHEN = "\uf700"
 
 #: Block token types whose lines make an HTML comment content, not markup —
 #: every non-prose block except ``html_block``, which is exactly where
@@ -87,11 +117,11 @@ class Suppression:
         for patterns in self._on_line.get(line, ()):  # disable-line
             if self._covers(patterns, rule):
                 return True
-        all_off, off, on = self._state_at(line)
+        all_off, off, on = self.state_at(line)
         disabled = all_off or any(rule_matches(pattern, rule) for pattern in off)
         return disabled and not any(rule_matches(pattern, rule) for pattern in on)
 
-    def _state_at(self, line: int) -> tuple[bool, frozenset[str], frozenset[str]]:
+    def state_at(self, line: int) -> tuple[bool, frozenset[str], frozenset[str]]:
         """The disable state in effect at ``line``, memoized per line.
 
         The state is (every rule disabled, disabled patterns, re-enabled
@@ -137,10 +167,21 @@ class Suppression:
 
 def suppression_for(doc: Document) -> Suppression:
     """Parse one document's HTML comments into a :class:`Suppression`."""
+    return Suppression([event for _, event in _directive_comments(doc)])
+
+
+def _directive_comments(doc: Document) -> Iterator[tuple[re.Match, _Event]]:
+    """Yield each directive comment of ``doc`` with its parsed event.
+
+    A comment counts only where Markdown renders it — not inside fenced or
+    indented code, math blocks, or frontmatter, and not inside an inline
+    code or math span — and only when it fits on one line.
+    """
     excluded = _code_line_set(doc)
     spans = _prose_span_map(doc)
-    events: list[_Event] = []
     for match in _COMMENT_RE.finditer(doc.text):
+        if "\n" in match.group(0):
+            continue  # a directive comment is one line; a split one is prose
         line, col = _line_col_of(doc.lines, match.start())
         if line is None or line in excluded:
             continue
@@ -148,8 +189,7 @@ def suppression_for(doc: Document) -> Suppression:
             continue  # the comment sits inside an inline code or math span
         event = _parse(match.group(1), line)
         if event is not None:
-            events.append(event)
-    return Suppression(events)
+            yield match, event
 
 
 def _parse(inner: str, line: int) -> _Event | None:
@@ -203,17 +243,15 @@ def _prose_span_map(doc: Document) -> dict[int, list[tuple[int, int]]]:
 def apply(findings: list[Finding], documents: list[Document]) -> list[Finding]:
     """Drop findings an inline directive suppresses.
 
-    Only own rules (every layer but ``lint``) are governed — markdownlint
-    rules read markdownlint's own comment mechanism inside the engine.
-    Findings whose file has no document in the list pass through untouched.
+    Every layer is governed — lint findings filter through the same
+    directive state as own-rule findings (markdownlint-cli2 runs with its
+    own inline comments off). Findings whose file has no document in the
+    list pass through untouched.
     """
     by_file = {str(doc.path): doc for doc in documents}
     suppressions: dict[str, Suppression] = {}
     kept: list[Finding] = []
     for finding in findings:
-        if finding.rule.startswith("lint."):
-            kept.append(finding)
-            continue
         doc = by_file.get(finding.file)
         if doc is None:
             kept.append(finding)
@@ -226,3 +264,138 @@ def apply(findings: list[Finding], documents: list[Document]) -> list[Finding]:
             continue
         kept.append(finding)
     return kept
+
+
+def translate_for_engine(doc: Document) -> tuple[str, list[tuple[str, str]]]:
+    """The fixer-side text for ``doc``: directives translated, literals inert.
+
+    markdownlint-cli2's fixer has no API but its own inline comments, so
+    the sibling copy a fix runs over carries the document with two
+    rewrites, both recorded as ``(sibling, original)`` pairs for
+    :func:`restore_translations`:
+
+    - every ``markdownlint-`` comment the engine would act on is
+      neutralized (its verb's hyphen swapped for a same-length stand-in) —
+      including ones inside code spans and fences, where the engine's raw
+      line scan would honor them;
+    - every directive that names markdownlint rules is rewritten into the
+      engine's native spelling, so the fixer skips exactly the lines the
+      check filter stops reporting. A ``restore`` is replayed as the state
+      it restores to (clear, then re-disable what stays off) because the
+      engine's own restore is a single capture slot, not a stack.
+
+    Rewrites are length- or span-recorded, never line-moving: findings and
+    directives keep their lines in the sibling copy.
+    """
+    text, pairs = _neutralize_engine_literals(doc.text)
+    suppression = suppression_for(doc)
+    splices: list[tuple[int, int, str]] = []
+    for match, event in _directive_comments(doc):
+        native = _native_comment(event, suppression)
+        if native is not None:
+            splices.append((match.start(), match.end(), native))
+            pairs.append((native, match.group(0)))
+    for start, end, native in reversed(splices):
+        text = text[:start] + native + text[end:]
+    return text, pairs
+
+
+def restore_translations(text: str, pairs: list[tuple[str, str]]) -> str:
+    """Put the original comments back into a fixed sibling's text.
+
+    Neutralization guarantees the only ``markdownlint-`` spellings in a
+    sibling copy are md-check's own translations, so each pair's native
+    text is restored occurrence by occurrence, leftmost first: the fixer
+    never reorders or duplicates comment lines, so the i-th occurrence of
+    a native comment is always the one translated from the i-th original.
+    """
+    for native in dict.fromkeys(paired for paired, _ in pairs):
+        for original in [original for paired, original in pairs if paired == native]:
+            text = text.replace(native, original, 1)
+    return text
+
+
+def _neutralize_engine_literals(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """Swap every engine comment verb's hyphen for an inert stand-in.
+
+    The replacement is the same length, so every later offset stays valid.
+    """
+    pairs: list[tuple[str, str]] = []
+    pieces: list[str] = []
+    last = 0
+    for match in _ENGINE_COMMENT_RE.finditer(text):
+        hyphen = match.start(1) - 1  # the '-' of 'markdownlint-'
+        head = hyphen - match.start(0)
+        neutralized = match.group(0)[:head] + _NEUTRALIZED_HYPHEN + match.group(0)[head + 1 :]
+        pairs.append((neutralized, match.group(0)))
+        pieces.append(text[last : match.start(0)])
+        pieces.append(neutralized)
+        last = match.end(0)
+    pieces.append(text[last:])
+    return "".join(pieces), pairs
+
+
+def _native_comment(event: _Event, suppression: Suppression) -> str | None:
+    """The engine-native comment for one directive, or None when it names
+    no markdownlint rule (own-rule directives never reach the engine)."""
+    if event.verb != "restore":
+        targets = _engine_targets(event.patterns)
+        if not targets and targets is not None:
+            return None
+        names = "" if targets is None else " " + " ".join(targets)
+        return f"<!-- markdownlint-{event.verb}{names} -->"
+    return _state_replay(suppression.state_at(event.line))
+
+
+def _engine_targets(patterns: tuple[str, ...]) -> tuple[str, ...] | None:
+    """The engine rule names a directive's patterns narrow to.
+
+    None means every engine rule (an unnamed directive, or a pattern
+    spelling the whole lint layer or ``all``); an empty tuple means the
+    patterns name no engine rule at all. Only exact ids translate — the
+    engine's comments know rule names, not patterns; own-layer patterns
+    match no markdownlint rule.
+    """
+    if not patterns or any(pattern in _WHOLE_ENGINE for pattern in patterns):
+        return None
+    return tuple(
+        dict.fromkeys(
+            bare
+            for bare in (pattern.removeprefix("lint.") for pattern in patterns)
+            if MD_RULE_ID_RE.fullmatch(bare)
+        )
+    )
+
+
+def _engine_ids(patterns: frozenset[str]) -> set[str]:
+    """The exact engine ids inside a pattern set."""
+    return {
+        bare
+        for bare in (pattern.removeprefix("lint.") for pattern in patterns)
+        if MD_RULE_ID_RE.fullmatch(bare)
+    }
+
+
+def _state_replay(state: tuple[bool, frozenset[str], frozenset[str]]) -> str:
+    """The native comments that set the engine to one suppression state.
+
+    The state is :meth:`Suppression.state_at`'s (every rule disabled,
+    disabled patterns, re-enabled exceptions), projected onto engine rule
+    names: a bare clear, then one disable for everything still off (bare
+    when every rule is off), then the exceptions re-enabled on top. Emitted
+    as comments on one line — the engine applies same-line comments in
+    order before the line's state is read.
+    """
+    all_off, off, on = state
+    whole = all_off or any(pattern in _WHOLE_ENGINE for pattern in off)
+    comments = ["<!-- markdownlint-enable -->"]
+    if whole:
+        comments.append("<!-- markdownlint-disable -->")
+        exceptions = sorted(_engine_ids(on))
+        if exceptions:
+            comments.append(f"<!-- markdownlint-enable {' '.join(exceptions)} -->")
+    else:
+        disabled = sorted(_engine_ids(off) - _engine_ids(on))
+        if disabled:
+            comments.append(f"<!-- markdownlint-disable {' '.join(disabled)} -->")
+    return "".join(comments)
