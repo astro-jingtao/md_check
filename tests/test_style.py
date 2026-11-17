@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from md_check.config import Config, LintOverrides, PerFileRules
 from md_check.document import Document
-from md_check.providers.style_markdownlint import _engine_groups, _fixable, _lintable
+from md_check.providers.style_markdownlint import (
+    DISCOVERED_CONFIG_NAMES,
+    _engine_groups,
+    _fixable,
+    _lintable,
+    discovered_configs,
+    drop_discovered,
+)
 from tests.conftest import make_context, write_doc
 
 
@@ -159,3 +166,78 @@ class TestLintable:
         config = Config()
         config.per_file = {"*b.md": PerFileRules(lint=LintOverrides(ignore=["MD013"]))}
         assert _lintable(docs, config) == docs
+
+
+class TestDiscoveredConfigs:
+    def test_subdirectory_config_governs_files_under_it(self, tmp_path):
+        config = tmp_path / "sub" / ".markdownlint.json"
+        config.parent.mkdir(parents=True)
+        config.write_text("{}", encoding="utf-8")
+        inside = write_doc(tmp_path, "sub/a.md", "# A\n")
+        outside = write_doc(tmp_path, "b.md", "# B\n")
+        found = discovered_configs([inside, outside], tmp_path)
+        assert found == {inside.absolute_path: config}
+
+    def test_nearest_config_wins(self, tmp_path):
+        project = tmp_path / ".markdownlint-cli2.yaml"
+        project.write_text("{}", encoding="utf-8")
+        nested = tmp_path / "sub" / ".markdownlint.json"
+        nested.parent.mkdir()
+        nested.write_text("{}", encoding="utf-8")
+        root_doc = write_doc(tmp_path, "a.md", "# A\n")
+        sub_doc = write_doc(tmp_path, "sub/b.md", "# B\n")
+        found = discovered_configs([root_doc, sub_doc], tmp_path)
+        assert found == {
+            root_doc.absolute_path: project,
+            sub_doc.absolute_path: nested,
+        }
+
+    def test_walk_stops_at_the_root_boundary(self, tmp_path):
+        # The engine's parent walk stops at the invocation root (or its
+        # ancestors): a config at that level is seen for out-of-tree files
+        # but never for files under the root.
+        config = tmp_path / ".markdownlint.yml"
+        config.write_text("{}", encoding="utf-8")
+        root = tmp_path / "proj"
+        root.mkdir()
+        under = write_doc(tmp_path, "proj/a.md", "# A\n")
+        outside = write_doc(tmp_path, "elsewhere/b.md", "# B\n")
+        found = discovered_configs([under, outside], root)
+        assert found == {outside.absolute_path: config}
+
+    def test_discovery_names_exact(self, tmp_path):
+        for name in DISCOVERED_CONFIG_NAMES:
+            directory = tmp_path / name.replace(".", "_")
+            directory.mkdir()
+            (directory / name).write_text("{}", encoding="utf-8")
+            doc = write_doc(tmp_path, f"{name.replace('.', '_')}/a.md", "# A\n")
+            assert discovered_configs([doc], tmp_path) == {doc.absolute_path: directory / name}, (
+                name
+            )
+
+    def test_lookalike_names_are_not_discovered(self, tmp_path):
+        for name in (
+            ".markdownlintignore",
+            ".markdownlint-cli2.json",
+            "example.markdownlint-cli2.jsonc",
+            "markdownlint.json",
+        ):
+            path = tmp_path / name
+            path.write_text("{}", encoding="utf-8")
+        doc = write_doc(tmp_path, "a.md", "# A\n")
+        assert discovered_configs([doc], tmp_path) == {}
+
+    def test_drop_discovered_filters_and_warns_once_per_file(self, tmp_path):
+        config = tmp_path / "sub" / ".markdownlint.json"
+        config.parent.mkdir(parents=True)
+        config.write_text("{}", encoding="utf-8")
+        inside = write_doc(tmp_path, "sub/a.md", "# A\n")
+        outside = write_doc(tmp_path, "b.md", "# B\n")
+        warnings: list[str] = []
+        kept = drop_discovered(
+            [inside, outside], Config(source=tmp_path / ".md-check.toml"), warnings.append
+        )
+        assert kept == [outside]
+        assert len(warnings) == 1
+        assert str(config) in warnings[0]
+        assert "[per-file]" in warnings[0]

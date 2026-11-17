@@ -335,6 +335,76 @@ class TestFormatEngine:
         )
         assert code == 0
 
+
+class TestDiscoveredConfigPolicy:
+    """A user-placed .markdownlint* governs its subtree: check keeps
+    reporting under the discovered file (warning announced), format leaves
+    the subtree untouched."""
+
+    @pytest.fixture
+    def project(self, monkeypatch, runtime_cache, tmp_path, capsys):
+        def _run(
+            config_text: str,
+            discovered: dict[str, str],
+            docs: dict[str, str],
+            args: list[str],
+        ) -> tuple[int, str, str]:
+            (tmp_path / ".md-check.toml").write_text(config_text, encoding="utf-8")
+            for rel, text in {**discovered, **docs}.items():
+                path = tmp_path / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+            monkeypatch.chdir(tmp_path)
+            code = main(args)
+            captured = capsys.readouterr()
+            return code, captured.out, captured.err
+
+        return _run
+
+    DISCOVERED = {"sub/.markdownlint.json": '{"MD009": false}'}
+    DOCS = {"sub/doc.md": "# Sub\n\ntrailing   \n", "root.md": "# Root\n\ntrailing   \n"}
+
+    def test_check_follows_discovered_config_and_warns(self, project):
+        code, out, err = project("", self.DISCOVERED, self.DOCS, ["check", "."])
+        assert code == 0
+        md009_lines = [line for line in out.splitlines() if "MD009" in line]
+        assert len(md009_lines) == 1  # the discovered file silences sub/doc.md
+        assert "root.md" in md009_lines[0]
+        assert len([line for line in err.splitlines() if "warning: discovered" in line]) == 1
+        assert ".markdownlint.json" in err
+
+    def test_format_leaves_the_discovered_subtree_alone(self, project):
+        code, out, err = project("", self.DISCOVERED, self.DOCS, ["format", "--check", "."])
+        assert code == 1
+        would = [line for line in out.splitlines() if "would reformat" in line]
+        assert would == ["would reformat: root.md"]  # sub/doc.md is off limits
+        assert "warning: discovered" in err
+
+    def test_format_without_the_engine_still_formats_discovered_files(self, project, tmp_path):
+        code, _, err = project(
+            "[format]\nmarkdownlint_fix = false\n",
+            {"sub/.markdownlint.json": "{}"},
+            {"sub/cjk.md": "中文a\n"},
+            ["format", "."],
+        )
+        assert code == 0
+        # the engine phase is off, so the discovered file is inert: the own
+        # formatter still runs and no warning is due
+        assert (tmp_path / "sub" / "cjk.md").read_text(encoding="utf-8") == "中文 a\n"
+        assert "warning: discovered" not in err
+
+    def test_check_with_lint_off_does_not_warn(self, project):
+        code, out, err = project(
+            "[global.lint]\nenabled = false\n",
+            self.DISCOVERED,
+            self.DOCS,
+            ["check", "."],
+        )
+        assert code == 0
+        assert "MD009" not in out
+        assert "warning: discovered" not in err
+
     def test_narrow_select_fixes_only_the_selected_rule(self, run_format, tmp_path):
         config = tmp_path / "narrow.toml"
         config.write_text('[global.lint]\nselect = ["MD047"]\n', encoding="utf-8")

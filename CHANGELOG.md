@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- md-check now detects `.markdownlint*` files markdownlint-cli2 would
+  discover in a document's ancestor chain (its own directory-group walk,
+  up to the working directory) and acts on the single-entry policy:
+  `mdc check` prints one warning per discovered file and still reports —
+  the engine applies the discovered configuration — while `mdc format`
+  leaves every document the file governs untouched, own formatters
+  included, because the wholesale replacement voids the guarantees the
+  fix phase is translated under (per-file rule tables, ignore vetoes,
+  the narrow-select and fix-off translations). The warning names the
+  file and suggests moving its settings into [per-file] sections; with
+  the engine off on a flow, the discovered file is inert and no warning
+  is printed.
+
 - md-check's own rules now read HTML-comment suppression directives, the
   markdownlint-style mechanism for the render, reference, and content
   layers: `<!-- md-check-disable content.forbidden-word -->` stops the

@@ -38,6 +38,8 @@ What fixes by default: both own formatters and every markdownlint-cli2 fixer exc
 
 markdownlint-cli2's fixes follow the check selection exactly: rules the effective `ignore` vetoes are not fixed, and a `select` narrower than the whole lint layer is translated for markdownlint-cli2 as disable-all-then-enable — `default: false` plus one enable per selected rule — so exactly the selected rules fix. A selected rule's markdownlint settings ride its enable unchanged: the fix runs under the parameters the check sees.
 
+One boundary around both flows: a document governed by a `.markdownlint*` file that markdownlint-cli2 discovers is never rewritten — `mdc format` warns and skips it, own formatters included, while `mdc check` warns and still reports (the discovered file replaces the embedded settings for that document; see [config.md](config.md#globallintmarkdownlint--embedded-markdownlint-cli2-configuration)).
+
 ## Inline directives
 
 HTML comments inside a document suppress findings per rule and per line — a suppressed finding is exactly one `mdc format` leaves unfixed. The two rule families read their own comments:

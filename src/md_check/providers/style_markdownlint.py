@@ -8,7 +8,11 @@ attaches the official JSON output formatter. Project-level
 itself relative to each file and override the embedded base — by
 replacement, not merge: per-file tables and fix-side disables riding the
 embedded settings are equally superseded for files in that directory
-group. Documents
+group. md-check mirrors the discovery (:func:`discovered_configs`) and
+warns; the check flow still reports (the engine applies the discovered
+file), while the format flow leaves the affected documents untouched —
+md-check does not rewrite files under a configuration it does not
+control. Documents
 whose effective per-file settings disable markdownlint-cli2 (or whose
 selection admits no lint rule) are not handed to it at all. Lint
 findings map to severity ``warn`` by default — lint is not a delivery
@@ -56,12 +60,105 @@ BATCH_SIZE = 50
 #: CLI timeout per batch (seconds).
 TIMEOUT_S = 60
 
+#: Configuration file names markdownlint-cli2 discovers in each directory
+#: of a file's ancestor chain, in its own within-directory precedence
+#: order (options files before rule-config files). Kept in sync with the
+#: pinned version's optionsFiles/configurationFiles lists.
+DISCOVERED_CONFIG_NAMES = (
+    ".markdownlint-cli2.jsonc",
+    ".markdownlint-cli2.yaml",
+    ".markdownlint-cli2.cjs",
+    ".markdownlint-cli2.mjs",
+    ".markdownlint.jsonc",
+    ".markdownlint.json",
+    ".markdownlint.yaml",
+    ".markdownlint.yml",
+    ".markdownlint.cjs",
+    ".markdownlint.mjs",
+)
+
 #: An md-check rule pattern that names one markdownlint rule exactly.
 _MD_RULE_ID_RE = re.compile(r"MD\d+")
 
 
+def discovered_configs(docs: list[Document], root: Path) -> dict[Path, Path]:
+    """Map each document governed by a discovered ``.markdownlint*`` file to it.
+
+    markdownlint-cli2 gives every linted file its own directory group: the
+    nearest ancestor directory (the file's own included) carrying one of
+    :data:`DISCOVERED_CONFIG_NAMES`, searched no further than the
+    invocation's working directory or its ancestors — the boundary
+    markdownlint-cli2's own parent walk stops at, mirrored here. A mapped
+    file's discovered config replaces the embedded base for it (not a
+    merge), which is why the check flow warns and the format flow drops
+    the document.
+    """
+    found: dict[Path, Path] = {}
+    cache: dict[Path, Path | None] = {}
+    for doc in docs:
+        parent = doc.absolute_path.parent
+        for directory in (parent, *parent.parents):
+            if directory not in cache:
+                cache[directory] = _first_discovered_in(directory)
+            config = cache[directory]
+            if config is not None:
+                found[doc.absolute_path] = config
+                break
+            if directory == root or root.is_relative_to(directory):
+                break  # the engine's walk stops at the cwd (or its ancestors)
+    return found
+
+
+def _first_discovered_in(directory: Path) -> Path | None:
+    """The first discovery-name file present in one directory, engine order."""
+    for name in DISCOVERED_CONFIG_NAMES:
+        candidate = directory / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _discovered_config_warning(config: Path) -> str:
+    """The one-line warning both flows print for a discovered config file."""
+    return (
+        f"warning: discovered {config} — for documents under it, check follows "
+        "this file instead of the embedded [global.lint.markdownlint] settings, "
+        "and mdc format does not rewrite them; remove it and use [per-file] "
+        "sections instead"
+    )
+
+
+def _run_root(config: Config) -> Path:
+    """The directory markdownlint-cli2 runs from: the config file's, or cwd."""
+    return (config.source.parent if config.source is not None else Path.cwd()).resolve()
+
+
+def drop_discovered(
+    docs: list[Document], config: Config, notify: Callable[[str], None]
+) -> list[Document]:
+    """The documents the format flow may rewrite, discovered configs warned away.
+
+    A discovered ``.markdownlint*`` file replaces the embedded base
+    wholesale, voiding the guarantees the engine fix phase is translated
+    under — per-file rule tables, ignore vetoes, the narrow-select and
+    fix-off translations. md-check does not rewrite files under a
+    configuration it does not control: governed documents are dropped
+    here (the format flow skips them entirely), and each distinct
+    discovered file earns one warning line.
+    """
+    discovered = discovered_configs(docs, _run_root(config))
+    for config_file in dict.fromkeys(discovered.values()):
+        notify(_discovered_config_warning(config_file))
+    halted = set(discovered)
+    return [doc for doc in docs if doc.absolute_path not in halted]
+
+
 def check_documents(docs: list[Document], context: CheckContext) -> list[Finding]:
     """Lint all documents with markdownlint-cli2 and map findings.
+
+    Documents governed by a discovered ``.markdownlint*`` file are still
+    linted — the engine applies the discovered config, replacement and all
+    — and each distinct discovered file earns one warning line.
 
     Raises
     ------
@@ -71,6 +168,9 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     docs = _lintable(docs, context.config)
     if not docs:
         return []
+    discovered = discovered_configs(docs, _run_root(context.config))
+    for config in dict.fromkeys(discovered.values()):
+        context.notify(_discovered_config_warning(config))
     package_dir = context.runtimes["markdownlint"]
     cli = package_dir / "node_modules" / "markdownlint-cli2" / "markdownlint-cli2-bin.mjs"
     by_path = {doc.absolute_path: doc for doc in docs}
@@ -271,9 +371,7 @@ def _run_batch(
     copies; identity when None) — findings are not collected (remaining
     violations are the check flow's to report).
     """
-    run_cwd = (
-        context.config.source.parent if context.config.source is not None else Path.cwd()
-    ).resolve()
+    run_cwd = _run_root(context.config)
     names = fix_names or (lambda path: path)
     findings: list[Finding] = []
     for group in _engine_groups(batch, context, fix):

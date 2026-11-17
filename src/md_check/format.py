@@ -14,6 +14,14 @@ markdownlint-cli2 fixes only what the lint flow would report: rules the
 effective ``ignore`` vetoes are disabled for the fix, and a ``select``
 narrower than the lint layer is translated for markdownlint-cli2 as
 disable-all-then-enable, so exactly the selected rules fix.
+
+One wall stands around the flow: a document governed by a ``.markdownlint*``
+file markdownlint-cli2 discovers is not rewritten at all — not by the
+engine phase (whose translated guarantees the discovered file replaces)
+nor by the own formatters. md-check warns once per discovered file and
+leaves those documents alone; the discovered file's own directory tree
+belongs to its placer, not to ``mdc format``
+(:func:`md_check.providers.style_markdownlint.drop_discovered`).
 """
 
 from __future__ import annotations
@@ -143,6 +151,18 @@ def dead_would_format(config: Config) -> list[str]:
     return lines
 
 
+def _apply_own_formatters(docs: list[Document], config: Config) -> list[Document]:
+    """Run every own formatter whose rule the check flow reports for the file."""
+    for rule, formatter in OWN_FORMATTERS:
+        docs = [
+            _reparse_if_changed(doc, formatter(doc, config))
+            if _fix_admits(config, doc, rule)
+            else doc
+            for doc in docs
+        ]
+    return docs
+
+
 def run_format(
     paths: list[Path],
     config: Config,
@@ -168,15 +188,12 @@ def run_format(
     originals = {doc.absolute_path: doc.path.read_bytes() for doc in documents}
     original_texts = {doc.absolute_path: doc.text for doc in documents}
     docs = documents
-    for rule, formatter in OWN_FORMATTERS:
-        docs = [
-            _reparse_if_changed(doc, formatter(doc, config))
-            if _fix_admits(config, doc, rule)
-            else doc
-            for doc in docs
-        ]
+    engine_armed = config.format.markdownlint_fix and bool(runtimes)
+    if engine_armed:
+        docs = style_markdownlint.drop_discovered(docs, config, notify)
+    docs = _apply_own_formatters(docs, config)
     final = {doc.absolute_path: doc.text for doc in docs}
-    if config.format.markdownlint_fix and runtimes:
+    if engine_armed:
         context = CheckContext(
             config=config,
             documents=docs,
