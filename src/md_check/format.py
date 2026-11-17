@@ -11,8 +11,9 @@ preview the exact two phases over a pristine tree and differ from a write
 run only in not keeping the result.
 
 The engine fixes only what the lint flow would report: rules the effective
-``ignore`` vetoes are disabled for the fix, and files under a narrow
-``select`` are not fixed at all.
+``ignore`` vetoes are disabled for the fix, and a ``select`` narrower than
+the lint layer is translated for the engine as disable-all-then-enable, so
+exactly the selected rules fix.
 """
 
 from __future__ import annotations

@@ -335,13 +335,32 @@ class TestFormatEngine:
         )
         assert code == 0
 
-    def test_narrow_select_skips_engine_fixing(self, run_format, tmp_path):
+    def test_narrow_select_fixes_only_the_selected_rule(self, run_format, tmp_path):
         config = tmp_path / "narrow.toml"
         config.write_text('[global.lint]\nselect = ["MD047"]\n', encoding="utf-8")
-        code, _, _ = run_format(
-            "# Title\n\nsome text   \n", extra_args=["--check", "--config", str(config)]
-        )
+        code, _, _ = run_format("# Title\n\nsome text   ", extra_args=["--config", str(config)])
         assert code == 0
+        # MD047 (selected) fixed: final newline added; MD009 (not selected)
+        # untouched: the trailing spaces stay.
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text   \n"
+
+    def test_narrow_select_carries_rule_settings(self, run_format, tmp_path):
+        config = tmp_path / "params.toml"
+        config.write_text(
+            '[global.lint]\nselect = ["MD009"]\n'
+            "[global.lint.markdownlint.config]\nMD009 = { br_spaces = 3 }\n",
+            encoding="utf-8",
+        )
+        code, _, _ = run_format("keep   \n", extra_args=["--config", str(config)])
+        assert code == 0
+        # The enable keeps the user's settings: three trailing spaces are
+        # allowed under br_spaces = 3, so nothing is fixed.
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "keep   \n"
+        # Control: selected without settings, MD009's default br_spaces = 2
+        # flags three trailing spaces and the fixer trims them.
+        code, _, _ = run_format("keep   \n")
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "keep\n"
 
     def test_content_rewriting_rule_not_fixed_by_default(self, run_format, tmp_path):
         code, _, _ = run_format("# Title\n\nsome text   \n\n```\n\ttabbed code\n```\n")

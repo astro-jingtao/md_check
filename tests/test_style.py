@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from md_check.config import Config, LintOverrides, PerFileRules
 from md_check.document import Document
-from md_check.providers.style_markdownlint import _engine_groups, _lintable
+from md_check.providers.style_markdownlint import _engine_groups, _fixable, _lintable
 from tests.conftest import make_context, write_doc
 
 
@@ -75,6 +75,70 @@ class TestEngineGroups:
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=False)
         assert group.table == {}
         assert _engine_groups([], make_context(tmp_path, Config()), fix=False) == []
+
+    def test_narrow_select_translates_disable_all_and_enable(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "x\n")
+        config = Config()
+        config.lint.select = ["lint.MD047"]
+        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
+        assert group.table == {
+            "default": False,
+            "MD047": True,
+            "MD010": False,
+            "MD014": False,
+            "MD044": False,
+        }
+
+    def test_narrow_select_enable_keeps_rule_settings(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "x\n")
+        config = Config()
+        config.lint.select = ["MD013"]
+        config.lint.markdownlint.settings = {"config": {"MD013": {"line_length": 44}}}
+        config.per_file = {
+            "*a.md": PerFileRules(lint=LintOverrides(markdownlint={"MD013": {"line_length": 33}}))
+        }
+        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
+        assert group.table == {
+            "default": False,
+            "MD013": {"line_length": 33},  # the per-file table wins over the global one
+            "MD010": False,
+            "MD014": False,
+            "MD044": False,
+        }
+
+    def test_narrow_select_ignore_veto_drops_the_enable(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "x\n")
+        config = Config()
+        config.lint.select = ["MD013", "MD047"]
+        config.lint.ignore = ["MD013"]
+        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
+        assert group.table == {
+            "default": False,
+            "MD047": True,
+            "MD013": False,  # the ignore veto lands after the enable
+            "MD010": False,
+            "MD014": False,
+            "MD044": False,
+        }
+
+
+class TestFixable:
+    def test_narrow_select_with_an_admitted_id_is_fixable(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "x\n")
+        config = Config()
+        config.lint.select = ["MD047"]
+        assert _fixable([doc], config) == [doc]
+
+    def test_narrow_select_with_every_id_vetoed_is_not_fixable(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "x\n")
+        config = Config()
+        config.lint.select = ["MD047"]
+        config.lint.ignore = ["MD047"]
+        assert _fixable([doc], config) == []
+
+    def test_full_select_is_fixable(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "x\n")
+        assert _fixable([doc], Config()) == [doc]
 
 
 class TestLintable:

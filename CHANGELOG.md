@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- A `select` narrower than the lint layer is now translated for
+  markdownlint-cli2's fix phase instead of skipping the file: disable-all-
+  then-enable (`default: false` plus one enable per selected markdownlint
+  id), so under `select = ["MD047"]` the selected rule's fix runs — MD047's
+  final-newline repair — while unselected rules stay untouched. A selected
+  rule's markdownlint settings (`[global.lint.markdownlint.config]` or a
+  per-file table) ride its enable unchanged, so the fix runs under the
+  parameters the check sees. Previously such files were not engine-fixed
+  at all; check behavior is unchanged (findings were always filtered after
+  the engine run).
+
 - docs/checks.md is now docs/rules.md, the single rules reference for
   check and format together: every rule id md-check knows — 53
   markdownlint rules (MD001–MD060; MD060 table-column-style was always in

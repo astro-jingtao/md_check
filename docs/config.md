@@ -77,7 +77,7 @@ Format is the write side of check: what it fixes is a subset of what check repor
 
 A `would_format` pattern that cannot deliver — the named rule's fix is off anyway because the engine fixer is off, the lint engine is off, or the global check selection (`select`/`ignore`) never reports the rule — prints one warning per dead rule when `mdc format` starts, since the re-enable is then dead weight and almost certainly a configuration mistake. Per-file selections shape individual files legitimately and never trigger the warning.
 
-Which rules `mdc format` fixes and which fixes are on by default — the per-rule table for every layer — is [rules.md](rules.md#check-and-format); engine fixes follow the check selection exactly, including the narrow-select skip documented there.
+Which rules `mdc format` fixes and which fixes are on by default — the per-rule table for every layer — is [rules.md](rules.md#check-and-format); engine fixes follow the check selection exactly, including the narrow-select translation documented there.
 
 ## `[global.files]` — document discovery
 

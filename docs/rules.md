@@ -36,7 +36,7 @@ Format is the write side of check: what `mdc format` fixes is a subset of what `
 
 What fixes by default: both own formatters and every engine fixer except MD010, MD014, and MD044 — three fixers that rewrite content by design, off until `[format] would_format` names them. `[format] not_format` vetoes any fix while the check keeps reporting; the `[format]` keys are documented in [config.md](config.md#format--format-flow). A `would_format` entry that cannot deliver — the named rule's fix is off anyway — prints a warning when format starts.
 
-Engine fixes follow the check selection exactly: rules the effective `ignore` vetoes are not fixed, and a file whose effective `select` is narrower than the whole lint layer is not engine-fixed at all (translating a narrow select into the engine's terms would need the engine's full rule universe to invert).
+Engine fixes follow the check selection exactly: rules the effective `ignore` vetoes are not fixed, and a `select` narrower than the whole lint layer is translated for markdownlint-cli2 as disable-all-then-enable — `default: false` plus one enable per selected rule — so exactly the selected rules fix. A selected rule's markdownlint settings ride its enable unchanged: the fix runs under the parameters the check sees.
 
 ## Render layer
 

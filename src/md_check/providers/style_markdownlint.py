@@ -14,9 +14,11 @@ defect until the project says so via ``[global.lint.severity]``.
 The same invocation machinery drives the fixer for ``mdc format``
 (:func:`fix_documents`): the engine's ``--fix`` rewrites the files passed
 to it, under the identical configuration the check flow uses plus the
-rules md-check's own handling vetoes, disabled for the fix. The files it
-rewrites are sibling copies, never the documents themselves — the engine
-phase returns text, and the format flow alone writes documents.
+rules md-check's own handling vetoes, disabled for the fix — a ``select``
+narrower than the lint layer is translated, not skipped (see
+:func:`_narrow_select_translation`). The files it rewrites are sibling
+copies, never the documents themselves — the engine phase returns text,
+and the format flow alone writes documents.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ import subprocess
 
 import nodejs_wheel
 
-from md_check.config import Config, FormatConfig, effective_lint
+from md_check.config import Config, EffectiveLint, FormatConfig, effective_lint
 from md_check.document import Document
 from md_check.finding import Finding, Severity, rule_admitted, selection_admits_layer
 from md_check.providers.base import CheckContext
@@ -94,10 +96,10 @@ def fix_documents(docs: list[Document], context: CheckContext) -> dict[Path, str
     The engine fixes only what it is configured to report; md-check's own
     rule handling joins in translated form, so the fixer never rewrites
     against the project's stated selection: every exact markdownlint id the
-    effective ``ignore`` lists veto is disabled for the fix, and a file
-    whose effective ``select`` is narrower than the whole lint layer is not
-    fixed at all (an id-level translation of a narrow select would need the
-    engine's full rule universe to invert). The format flow's own
+    effective ``ignore`` lists veto is disabled for the fix, and a select
+    narrower than the whole lint layer is translated disable-all-then-enable
+    (:func:`_narrow_select_translation`), so exactly its rules fix. The
+    format flow's own
     constraints translate just as exactly — :data:`FIX_OFF_RULES` the
     ``would_format`` list does not name are disabled, and so are the exact
     ids ``not_format`` vetoes; a layer-level veto (``lint``, ``all``) skips
@@ -160,17 +162,58 @@ def _format_disables(fmt: FormatConfig) -> dict[str, bool]:
 
 
 def _fixable(docs: list[Document], config: Config) -> list[Document]:
-    """Documents the fixer may rewrite: lintable, under a full-admission select."""
+    """Documents the fixer may rewrite: lintable, with a fixable selection.
+
+    A select that admits the whole lint layer needs no translation; a
+    narrower one must name at least one markdownlint id the selection still
+    admits — the narrow translation enables ids, so a select whose every id
+    is ignore-vetoed leaves the engine nothing it may fix.
+    """
 
     def fixable(doc: Document) -> bool:
         rules = effective_lint(config, str(doc.path))
         return (
             rules.enabled
             and selection_admits_layer(rules.select, rules.ignore, "lint")
-            and _select_admits_all(rules.select)
+            and (_select_admits_all(rules.select) or bool(_selected_engine_ids(rules)))
         )
 
     return [doc for doc in docs if fixable(doc)]
+
+
+def _selected_engine_ids(rules: EffectiveLint) -> set[str]:
+    """The exact markdownlint ids a selection admits (bare or layer-prefixed).
+
+    Only exact ids translate to engine enables: layer prefixes and ``all``
+    are full spellings, and a partial id matches no rule at check level
+    either (:func:`rule_matches` matches at dot boundaries only).
+    """
+    ids: set[str] = set()
+    for pattern in rules.select:
+        bare = pattern.removeprefix("lint.")
+        if _MD_RULE_ID_RE.fullmatch(bare) and rule_admitted(
+            f"lint.{bare}", rules.select, rules.ignore
+        ):
+            ids.add(bare)
+    return ids
+
+
+def _narrow_select_translation(rules: EffectiveLint, user_table: dict) -> dict:
+    """The engine-side table of a select narrower than the whole lint layer.
+
+    Every rule the engine enables by default is turned off, then exactly
+    the ids the selection admits are turned back on — a translation that
+    needs no list of the engine's rules. An enabled id keeps the user's
+    rule settings when there are any (``user_table`` = the global
+    ``[global.lint.markdownlint]`` ``config`` table overlaid by the
+    per-file table): the engine reads a settings object as an enabled rule
+    with options, so the fix runs under the parameters the check sees, and
+    a rule the user disabled stays disabled.
+    """
+    table: dict = {"default": False}
+    for rule_id in _selected_engine_ids(rules):
+        table[rule_id] = user_table.get(rule_id, True)
+    return table
 
 
 def _select_admits_all(select: list[str]) -> bool:
@@ -214,21 +257,12 @@ def _run_batch(
 ) -> list[Finding]:
     """Run one markdownlint-cli2 invocation over a batch of documents.
 
-    The generated base config must carry the ``.markdownlint-cli2.jsonc``
-    suffix (markdownlint-cli2 parses by file name); it embeds the project's
-    ``[global.lint.markdownlint]`` settings verbatim below md-check's output
-    formatter, which stays the last key so it can never be overridden from
-    the TOML side (the loader already rejects the reserved key). Per-file
-    ``markdownlint`` settings join as engine ``overrides`` whose filters
-    name the matching batch files exactly, spelled relative to the engine's
-    working directory. The process runs with the config file's directory as
-    working directory, so those spellings stay project-relative, exactly as
-    in a project-run markdownlint-cli2. With ``fix``, the same invocation
-    carries ``--fix``, fixes ``fix_names``-spelled targets instead of the
-    documents (sibling copies; identity when None), and additionally
-    disables, per file, the exact markdownlint ids the effective ignore
-    lists veto — findings are not collected (remaining violations are the
-    check flow's to report).
+    The batch splits into effective-rule-table groups
+    (:func:`_engine_groups`); each group runs as one invocation via
+    :func:`_run_group`. With ``fix``, the invocations carry ``--fix`` and
+    fix ``fix_names``-spelled targets instead of the documents (sibling
+    copies; identity when None) — findings are not collected (remaining
+    violations are the check flow's to report).
     """
     run_cwd = (
         context.config.source.parent if context.config.source is not None else Path.cwd()
@@ -328,7 +362,9 @@ def _engine_groups(batch: list[Document], context: CheckContext, fix: bool) -> l
     rule id replacing an earlier one's — and the merged table always layers
     onto the base ``[global.lint.markdownlint.config]``. With ``fix``, each
     file's exact-id ignore vetoes and the format constraints' disables join
-    the table, so the fixer runs under the selection the check flow applies.
+    the table, and a select narrower than the lint layer is translated
+    disable-all-then-enable (:func:`_narrow_select_translation`), so the
+    fixer runs under the selection the check flow applies.
     The table rides the invocation's base config, never the engine's
     ``overrides``: override filters are globs the engine matches against
     each file's path relative to its directory group — a spelling md-check
@@ -341,6 +377,12 @@ def _engine_groups(batch: list[Document], context: CheckContext, fix: bool) -> l
         rules = effective_lint(context.config, str(doc.path))
         merged = dict(rules.markdownlint)
         if fix:
+            if not _select_admits_all(rules.select):
+                user_table = {
+                    **context.config.lint.markdownlint.settings.get("config", {}),
+                    **rules.markdownlint,
+                }
+                merged.update(_narrow_select_translation(rules, user_table))
             merged.update(_disabled_ids(rules.ignore))
             merged.update(_format_disables(context.config.format))
         key = json.dumps(merged, sort_keys=True)
