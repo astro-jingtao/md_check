@@ -389,7 +389,7 @@ class TestDiscoveredConfigPolicy:
             ["format", "."],
         )
         assert code == 0
-        # the engine phase is off, so the discovered file is inert: the own
+        # the markdownlint-cli2 fix phase is off, so the discovered file is inert: the own
         # formatter still runs and no warning is due
         assert (tmp_path / "sub" / "cjk.md").read_text(encoding="utf-8") == "中文 a\n"
         assert "warning: discovered" not in err
@@ -475,22 +475,21 @@ class TestDirectiveUnification:
     """md-check- comments govern the lint layer; markdownlint- comments are inert."""
 
     def test_md_check_directive_suppresses_a_lint_finding(self, run):
-        code, out = run(
-            "# T\n\nkept   \n<!-- md-check-disable-next-line MD009 -->\ngone   \n"
-        )
+        code, out = run("# T\n\nkept   \n<!-- md-check-disable-next-line MD009 -->\ngone   \n")
         assert code == 0
         md009 = [line for line in out.splitlines() if "MD009" in line]
-        assert len(md009) == 1 and ":3:" in md009[0]  # only the uncovered line
+        assert len(md009) == 1  # only the uncovered line
+        assert ":3:" in md009[0]
 
     def test_markdownlint_comment_no_longer_suppresses(self, run):
-        code, out = run("# T\n\n<!-- markdownlint-disable MD009 -->\ngone   \n")
+        _, out = run("# T\n\n<!-- markdownlint-disable MD009 -->\ngone   \n")
         assert "MD009" in out  # inert content since noInlineConfig
 
     def test_markdownlint_comment_in_code_no_longer_suppresses(self, run):
-        # The engine's own scan would honor these from inside a fence and a
-        # code span; under md-check they are plain content.
+        # markdownlint-cli2's own scan would honor these from inside a fence
+        # and a code span; under md-check they are plain content.
         text = "```\n<!-- markdownlint-disable MD047 -->\n```\nno final newline"
-        code, out = run(text)
+        _, out = run(text)
         assert "MD047" in out
 
     def test_md_check_directive_gates_the_engine_fixer(self, run_format, tmp_path):

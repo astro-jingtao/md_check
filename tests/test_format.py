@@ -1,6 +1,6 @@
-"""Format-flow unit tests over temp documents, with the engine fixer off.
+"""Format-flow unit tests over temp documents, with markdownlint-cli2 off.
 
-The engine-backed fix paths (markdownlint-cli2 --fix over sibling copies)
+The markdownlint-cli2-backed fix paths (--fix over sibling copies)
 are integration tests; here the own-formatter plumbing is exercised with an
 injected formatter, so nothing needs the npm runtime.
 """

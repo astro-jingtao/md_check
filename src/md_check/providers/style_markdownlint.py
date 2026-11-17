@@ -9,7 +9,7 @@ itself relative to each file and override the embedded base — by
 replacement, not merge: per-file tables and fix-side disables riding the
 embedded settings are equally superseded for files in that directory
 group. md-check mirrors the discovery (:func:`discovered_configs`) and
-warns; the check flow still reports (the engine applies the discovered
+warns; the check flow still reports (markdownlint-cli2 applies the discovered
 file), while the format flow leaves the affected documents untouched —
 md-check does not rewrite files under a configuration it does not
 control. Documents
@@ -118,7 +118,7 @@ def discovered_configs(docs: list[Document], root: Path) -> dict[Path, Path]:
                 found[doc.absolute_path] = config
                 break
             if directory == root or root.is_relative_to(directory):
-                break  # the engine's walk stops at the cwd (or its ancestors)
+                break  # markdownlint-cli2's walk stops at the cwd (or its ancestors)
     return found
 
 
@@ -152,8 +152,8 @@ def drop_discovered(
     """The documents the format flow may rewrite, discovered configs warned away.
 
     A discovered ``.markdownlint*`` file replaces the embedded base
-    wholesale, voiding the guarantees the engine fix phase is translated
-    under — per-file rule tables, ignore vetoes, the narrow-select and
+    wholesale, voiding the guarantees the markdownlint-cli2 fix phase is
+    translated under — per-file rule tables, ignore vetoes, the narrow-select and
     fix-off translations. md-check does not rewrite files under a
     configuration it does not control: governed documents are dropped
     here (the format flow skips them entirely), and each distinct
@@ -170,8 +170,8 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     """Lint all documents with markdownlint-cli2 and map findings.
 
     Documents governed by a discovered ``.markdownlint*`` file are still
-    linted — the engine applies the discovered config, replacement and all
-    — and each distinct discovered file earns one warning line.
+    linted — markdownlint-cli2 applies the discovered config, replacement
+    and all — and each distinct discovered file earns one warning line.
 
     Raises
     ------

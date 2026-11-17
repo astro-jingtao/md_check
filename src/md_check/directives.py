@@ -19,9 +19,9 @@ comment split across lines (markdownlint-cli2 reads its own comments line
 by line; one-line directives keep the check filter and the format-side
 translation below in exact agreement). Suppression also gates the format
 flow — a suppressed finding is exactly an unfixed one, preserving fix as a
-subset of check: own formatters skip covered lines, and the engine fixer
-runs over sibling copies whose ``md-check-`` directives are translated into
-markdownlint-cli2's native comments (:func:`translate_for_engine`).
+subset of check: own formatters skip covered lines, and markdownlint-cli2's
+fixer runs over sibling copies whose ``md-check-`` directives are translated
+into its native comments (:func:`translate_for_engine`).
 """
 
 from __future__ import annotations
@@ -60,8 +60,9 @@ _ENGINE_COMMENT_RE = re.compile(
 )
 
 #: The stand-in for the hyphen of a neutralized ``markdownlint-`` verb:
-#: same length (line numbers and columns survive), never recognized by the
-#: engine's regex, and not a character real documents carry.
+#: same length (line numbers and columns survive), never recognized by
+#: markdownlint-cli2's comment regex, and not a character real documents
+#: carry.
 _NEUTRALIZED_HYPHEN = "\uf700"
 
 #: Block token types whose lines make an HTML comment content, not markup —
@@ -274,15 +275,16 @@ def translate_for_engine(doc: Document) -> tuple[str, list[tuple[str, str]]]:
     rewrites, both recorded as ``(sibling, original)`` pairs for
     :func:`restore_translations`:
 
-    - every ``markdownlint-`` comment the engine would act on is
+    - every ``markdownlint-`` comment markdownlint-cli2 would act on is
       neutralized (its verb's hyphen swapped for a same-length stand-in) —
-      including ones inside code spans and fences, where the engine's raw
-      line scan would honor them;
-    - every directive that names markdownlint rules is rewritten into the
-      engine's native spelling, so the fixer skips exactly the lines the
-      check filter stops reporting. A ``restore`` is replayed as the state
-      it restores to (clear, then re-disable what stays off) because the
-      engine's own restore is a single capture slot, not a stack.
+      including ones inside code spans and fences, where its raw line scan
+      would honor them;
+    - every directive that names markdownlint rules is rewritten into
+      markdownlint-cli2's native spelling, so the fixer skips exactly the
+      lines the check filter stops reporting. A ``restore`` is replayed as
+      the state it restores to (clear, then re-disable what stays off)
+      because markdownlint-cli2's own restore is a single capture slot,
+      not a stack.
 
     Rewrites are length- or span-recorded, never line-moving: findings and
     directives keep their lines in the sibling copy.
@@ -316,7 +318,7 @@ def restore_translations(text: str, pairs: list[tuple[str, str]]) -> str:
 
 
 def _neutralize_engine_literals(text: str) -> tuple[str, list[tuple[str, str]]]:
-    """Swap every engine comment verb's hyphen for an inert stand-in.
+    """Swap every markdownlint-cli2 comment verb's hyphen for an inert stand-in.
 
     The replacement is the same length, so every later offset stays valid.
     """
@@ -336,8 +338,9 @@ def _neutralize_engine_literals(text: str) -> tuple[str, list[tuple[str, str]]]:
 
 
 def _native_comment(event: _Event, suppression: Suppression) -> str | None:
-    """The engine-native comment for one directive, or None when it names
-    no markdownlint rule (own-rule directives never reach the engine)."""
+    """The markdownlint-cli2-native comment for one directive, or None when
+    it names no markdownlint rule (own-rule directives never reach the
+    fixer)."""
     if event.verb != "restore":
         targets = _engine_targets(event.patterns)
         if not targets and targets is not None:
@@ -348,13 +351,13 @@ def _native_comment(event: _Event, suppression: Suppression) -> str | None:
 
 
 def _engine_targets(patterns: tuple[str, ...]) -> tuple[str, ...] | None:
-    """The engine rule names a directive's patterns narrow to.
+    """The markdownlint rule names a directive's patterns narrow to.
 
-    None means every engine rule (an unnamed directive, or a pattern
+    None means every markdownlint rule (an unnamed directive, or a pattern
     spelling the whole lint layer or ``all``); an empty tuple means the
-    patterns name no engine rule at all. Only exact ids translate — the
-    engine's comments know rule names, not patterns; own-layer patterns
-    match no markdownlint rule.
+    patterns name no markdownlint rule at all. Only exact ids translate —
+    markdownlint-cli2's comments know rule names, not patterns; own-layer
+    patterns match no markdownlint rule.
     """
     if not patterns or any(pattern in _WHOLE_ENGINE for pattern in patterns):
         return None
@@ -368,7 +371,7 @@ def _engine_targets(patterns: tuple[str, ...]) -> tuple[str, ...] | None:
 
 
 def _engine_ids(patterns: frozenset[str]) -> set[str]:
-    """The exact engine ids inside a pattern set."""
+    """The exact markdownlint ids inside a pattern set."""
     return {
         bare
         for bare in (pattern.removeprefix("lint.") for pattern in patterns)
@@ -377,14 +380,14 @@ def _engine_ids(patterns: frozenset[str]) -> set[str]:
 
 
 def _state_replay(state: tuple[bool, frozenset[str], frozenset[str]]) -> str:
-    """The native comments that set the engine to one suppression state.
+    """The native comments that set markdownlint-cli2 to one suppression state.
 
     The state is :meth:`Suppression.state_at`'s (every rule disabled,
-    disabled patterns, re-enabled exceptions), projected onto engine rule
-    names: a bare clear, then one disable for everything still off (bare
-    when every rule is off), then the exceptions re-enabled on top. Emitted
-    as comments on one line — the engine applies same-line comments in
-    order before the line's state is read.
+    disabled patterns, re-enabled exceptions), projected onto markdownlint
+    rule names: a bare clear, then one disable for everything still off
+    (bare when every rule is off), then the exceptions re-enabled on top.
+    Emitted as comments on one line — markdownlint-cli2 applies same-line
+    comments in order before the line's state is read.
     """
     all_off, off, on = state
     whole = all_off or any(pattern in _WHOLE_ENGINE for pattern in off)

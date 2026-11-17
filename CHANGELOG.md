@@ -7,13 +7,13 @@
   lint.MD013 -->` stops the rule the same way an own-rule id does.
   markdownlint-cli2 runs with its inline comments off (`noInlineConfig`,
   now a reserved embedded key), so `markdownlint-disable` comments are
-  inert content — on the check flow because the engine never reads them,
+  inert content — on the check flow because markdownlint-cli2 never reads them,
   on the format flow because the sibling copy the fixer rewrites carries
   them neutralized. The fixer copy also carries `md-check-` directives
   translated into markdownlint-cli2's native comments (a `restore` is
-  replayed as the state it restores to — the engine's own restore is a
+  replayed as the state it restores to — markdownlint-cli2's own restore is a
   single capture slot, not a stack), so a suppressed finding is an
-  unfixed one for the engine fixers exactly as it already was for the
+  unfixed one for markdownlint-cli2's fixers exactly as it already was for the
   own formatters. A directive comment must fit on one line now — a
   comment split across lines is ordinary prose, matching how
   markdownlint-cli2 reads its own comments and keeping the check filter
@@ -23,13 +23,13 @@
   discover in a document's ancestor chain (its own directory-group walk,
   up to the working directory) and acts on the single-entry policy:
   `mdc check` prints one warning per discovered file and still reports —
-  the engine applies the discovered configuration — while `mdc format`
+  markdownlint-cli2 applies the discovered configuration — while `mdc format`
   leaves every document the file governs untouched, own formatters
   included, because the wholesale replacement voids the guarantees the
   fix phase is translated under (per-file rule tables, ignore vetoes,
   the narrow-select and fix-off translations). The warning names the
   file and suggests moving its settings into [per-file] sections; with
-  the engine off on a flow, the discovered file is inert and no warning
+  markdownlint-cli2 off on a flow, the discovered file is inert and no warning
   is printed.
 
 - md-check's own rules now read HTML-comment suppression directives, the
@@ -47,7 +47,8 @@
 
 - Docs and user-facing wording no longer call markdownlint-cli2 "the
   engine": every reference to the lint tool names markdownlint-cli2
-  explicitly (the would_format warning strings included). "Engine" keeps
+  explicitly (the would_format warning strings, code comments and
+  docstrings, and the changelog included). "Engine" keeps
   its two unambiguous uses — the `math_engine`/`mermaid_engine` render
   toggles and the generic npm-tool runtime ("external engines").
 
@@ -69,18 +70,18 @@
   final-newline repair — while unselected rules stay untouched. A selected
   rule's markdownlint settings (`[global.lint.markdownlint.config]` or a
   per-file table) ride its enable unchanged, so the fix runs under the
-  parameters the check sees. Previously such files were not engine-fixed
+  parameters the check sees. Previously such files were not fixed by
   at all; check behavior is unchanged (findings were always filtered after
-  the engine run).
+  the run).
 
 - docs/checks.md is now docs/rules.md, the single rules reference for
   check and format together: every rule id md-check knows — 53
   markdownlint rules (MD001–MD060; MD060 table-column-style was always in
-  the pinned engine, the earlier docs' MD001–MD059 range missed it), 6
+  the pinned markdownlint-cli2, the earlier docs' MD001–MD059 range missed it), 6
   render, 6 reference, 7 content — with what it flags,
   whether check reports it by default, and whether `mdc format` fixes it
   and whether that fix is on by default. The fix column is generated from
-  the pinned engine's own rule set (33 of its 53 rules carry a fixer;
+  the pinned markdownlint-cli2's own rule set (33 of its 53 rules carry a fixer;
   MD010, MD014, MD044 fix off until `would_format` opts in). The default
   fix table previously in config.md's [format] section lives here now;
   config.md keeps the key semantics.
@@ -97,8 +98,8 @@
   run).
 
 - `mdc format` now warns when a `would_format` entry cannot deliver: the
-  named rule's fix is off anyway — the engine fixer is off, the lint
-  engine is off, or the global check selection never reports the rule
+  named rule's fix is off anyway — the markdownlint-cli2 fixer is off,
+  markdownlint-cli2 is off, or the global check selection never reports the rule
   (`would_format` cannot override a check-side ignore) — so the
   re-enable is dead weight and almost certainly a configuration
   mistake. One warning per dead rule, on stderr, before any formatting;
@@ -115,20 +116,20 @@
 
 - Format fixes are now a shaped subset of what check reports, configured
   under `[format]`: `not_format` (rule patterns) vetoes fixing a rule while
-  the check keeps reporting it (`lint` vetoes the whole engine phase,
+  the check keeps reporting it (`lint` vetoes the whole markdownlint-cli2 phase,
   `content` both own formatters), and `would_format` opts into the fixes
   that are off by default because they rewrite content — MD010 (hard tabs
   become spaces, inside code blocks too), MD014 (`$` command prompts
   stripped), MD044 (proper names re-spelled). Everything else md-check can
-  fix — both own formatters and the engine's rendering-preserving fixers —
+  fix — both own formatters and markdownlint-cli2's rendering-preserving fixers —
   still fixes by default. The subset rule is enforced structurally: a rule
   the effective check selection (`enabled`/`select`/`ignore`, per-file
   sections included) filters out is never fixed, and `would_format` cannot
   override it.
 
-- The engine's per-file rule tables now travel as one generated base
+- markdownlint-cli2's per-file rule tables now travel as one generated base
   configuration per effective-table group instead of markdownlint-cli2
-  `overrides`: override filters are globs the engine matches against each
+  `overrides`: override filters are globs markdownlint-cli2 matches against each
   file's path relative to its directory group — a spelling md-check cannot
   know (groups merge upward through directories without their own
   configuration files, and no relative spelling exists across drives) —
@@ -140,7 +141,7 @@
 - The format flow's engine phase no longer writes the documents even
   transiently: markdownlint-cli2 (which has no fixing dry-run) now fixes
   `<file>.mdc-fmt-*` sibling copies created in each file's own directory —
-  the engine discovers `.markdownlint*` configuration files relative to a
+  markdownlint-cli2 discovers `.markdownlint*` configuration files relative to a
   linted file's directory chain, so a copy anywhere else would be fixed
   under a different configuration — and `format` alone writes the results
   back. Preview modes (`--check`, `--diff`) and write runs therefore differ
@@ -181,7 +182,7 @@
   markdownlint-cli2 fixers, translated to the same selection the check flow
   reports: rules the effective `ignore` vetoes are not fixed, files under a
   narrow `select` are not fixed at all. New `[format]` top-level section
-  (key: `markdownlint_fix`); the reserved-key reason for the engine's `fix`
+  (key: `markdownlint_fix`); the reserved-key reason for markdownlint-cli2's `fix`
   now points at `mdc format`. Line endings of formatted files are
   preserved; `--check`/`--diff` preview both phases and restore originals
   even on engine failure.

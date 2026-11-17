@@ -307,7 +307,7 @@ class MarkdownlintConfig:
     files discovered next to linted files still override it. Keys steering
     output, file discovery, fixing, per-file patching, or inline comments
     are reserved and rejected at load time (``noInlineConfig`` among them —
-    md-check always runs the engine's inline comments off and governs
+    md-check always runs markdownlint-cli2's inline comments off and governs
     suppression itself, through ``md-check-`` directives), values must be
     JSON-representable, and relative
     paths (``config.extends``, ``customRules``, ``modulePaths``,
