@@ -23,6 +23,7 @@ import difflib
 from pathlib import Path
 
 from md_check.config import Config, effective_content, effective_lint
+from md_check.directives import suppression_for
 from md_check.document import Document, discover
 from md_check.finding import rule_admitted
 from md_check.providers import content, style_markdownlint
@@ -68,12 +69,21 @@ def format_cjk_spacing(doc: Document, config: Config) -> str:
 
     The edits come from the rule's own list, so what format fixes is
     exactly what check reports; protected spans (code, math) keep their
-    interior and gain a space at the edge at most.
+    interior and gain a space at the edge at most. Lines a suppression
+    directive covers (``<!-- md-check-disable-next-line
+    content.cjk-latin-spacing -->``) are left as written, exactly as the
+    check flow stops reporting them.
     """
     effective = effective_content(config, str(doc.path))
     if not effective.cjk_latin_spacing:
         return doc.text
     edits = content.cjk_spacing_edits(doc)
+    if not edits:
+        return doc.text
+    suppression = suppression_for(doc)
+    edits = [
+        edit for edit in edits if not suppression.suppressed(content.RULE_CJK_SPACING, edit.line)
+    ]
     if not edits:
         return doc.text
     lines = list(doc.lines)

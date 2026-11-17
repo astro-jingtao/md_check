@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- md-check's own rules now read HTML-comment suppression directives, the
+  markdownlint-style mechanism for the render, reference, and content
+  layers: `<!-- md-check-disable content.forbidden-word -->` stops the
+  rule from its line on (no names = every own rule; rule names use the
+  select/ignore pattern grammar), `md-check-disable-next-line` and
+  `md-check-disable-line` scope the stop to one line, `md-check-enable`
+  lifts a disable (nestable; `md-check-restore` unwinds one `disable`).
+  A suppressed finding is also an unfixed one — `mdc format` leaves the
+  covered lines as written, keeping fix a subset of check per line. A
+  comment counts only where Markdown renders it (inside code, math
+  blocks, frontmatter, or an inline code span it is content); `lint.`
+  rules keep reading markdownlint's own `markdownlint-disable` comments
+  inside markdownlint-cli2.
+
 - Docs and user-facing wording no longer call markdownlint-cli2 "the
   engine": every reference to the lint tool names markdownlint-cli2
   explicitly (the would_format warning strings included). "Engine" keeps

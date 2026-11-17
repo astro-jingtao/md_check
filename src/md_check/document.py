@@ -365,8 +365,10 @@ def href_to_pure_posix(href: str) -> PurePosixPath:
     return PurePosixPath(unquote(href))
 
 
-#: Block-level token types whose lines are not prose.
-_NON_PROSE_BLOCKS = frozenset(
+#: Block-level token types whose lines are not prose. Public for
+#: :mod:`md_check.directives`, which excludes the same blocks — minus
+#: ``html_block``, where standalone comments live — from directive parsing.
+NON_PROSE_BLOCKS = frozenset(
     {"fence", "code_block", "math_block", "math_block_label", "html_block"}
 )
 
@@ -402,7 +404,7 @@ def prose_lines(doc: Document) -> list[ProseLine]:
     """
     excluded: set[int] = set()
     for token in doc.tokens:
-        if token.type in _NON_PROSE_BLOCKS and token.map:
+        if token.type in NON_PROSE_BLOCKS and token.map:
             excluded.update(range(token.map[0], token.map[1]))
     if doc.frontmatter_range is not None:
         excluded.add(0)

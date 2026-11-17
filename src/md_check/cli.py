@@ -15,6 +15,7 @@ import sys
 
 from md_check import __version__
 from md_check.config import Config, ConfigError, apply_lint_handling, discover_and_load
+from md_check.directives import apply as apply_directives
 from md_check.document import Document, discover
 from md_check.finding import LAYER_NAMES, Finding, Severity, selection_admits_layer
 from md_check.format import run_format
@@ -193,6 +194,7 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
     for provider in _providers(config, layers):
         findings.extend(provider.check_documents(documents, context))
 
+    findings = apply_directives(findings, documents)
     findings = apply_lint_handling(findings, config)
     color = not args.no_color and sys.stdout.isatty()
     if args.json:

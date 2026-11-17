@@ -42,6 +42,7 @@ Every rule also has a per-rule entry in the tool's rules reference (`docs/rules.
 
 - `render.math-adjacency` — a `$` directly after a word character (`PESM$Callback 5$`) is swallowed into math by every math-aware renderer (GitHub, Pandoc, Obsidian); fix by escaping (`\$`), a code span, or rewording.
 - Inline math `$…$` content is not scanned by the prose checks (forbidden words, delimiter shapes); code blocks, code spans, display math, and frontmatter are excluded too.
+- A finding valid project-wide but wrong on one line is suppressed by an HTML comment next to it: `<!-- md-check-disable-next-line content.forbidden-word -->` for own rules (render/reference/content; also `md-check-disable`, `md-check-disable-line`, `md-check-enable`, `md-check-restore`), a `markdownlint-disable-next-line MD047` comment for `lint.` rules. R3's "configure off with a reason" is for rules that do not apply to the project; a line-scoped comment is the right tool for the one-off.
 - Lint findings default to `warn` — lint is not a delivery defect until the project promotes rules via `[global.lint.severity]`.
 - `reference.url-unreachable` fetches http(s) links (HEAD then GET, one retry, verdicts cached ~a day); deterministic offline runs set `url_check = false`.
 
