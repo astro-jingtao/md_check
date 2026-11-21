@@ -73,8 +73,8 @@ ignore = ["MD024"]          # disabling a rule is ignore, never a severity
 [global.lint.markdownlint.config]
 # Rule settings, the `[global.lint.markdownlint.config]` shape: rule ids at
 # this level, a rule's options nested under its id. The sibling keys
-# `customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths` carry
-# markdownlint's own settings — see config.md.
+# `customRules`, `frontMatter`, `modulePaths` carry markdownlint's own
+# settings — see config.md.
 MD013 = { line_length = 100 }
 
 # ---- per-file examples -------------------------------------------------

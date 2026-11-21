@@ -69,13 +69,13 @@ class ToolSpec:
 TOOLS: dict[str, ToolSpec] = {
     "markdownlint": ToolSpec(
         tool_id="markdownlint",
-        # markdownlint is driven as a library by the package shim; the two
-        # companions are what the library itself does not ship: the
-        # markdown-it instance custom rules and markdownItPlugins build on,
-        # and the JSONC parser config.extends targets are read with.
+        # markdownlint is driven as a library by the package shim; the one
+        # companion is the JSONC parser its config.extends targets are read
+        # with. Custom rules must declare a parser ("micromark") — the
+        # library ships no parser of its own, and markdown-it-era rules
+        # (parser undefined) are deliberately not supported.
         packages=(
             "markdownlint@0.42.0",
-            "markdown-it@15.0.3",
             "jsonc-parser@3.3.1",
         ),
         dir_name="markdownlint",

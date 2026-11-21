@@ -11,9 +11,13 @@
   round-trip, `<file>.mdc-fmt-*` sibling-copy staging for fixes (fixing
   is now one `applyFixes` pass in memory, byte-identical to the retired
   path over a differential corpus), and reported-name resolution. The
-  pinned runtime packages for lint are now markdownlint, markdown-it,
-  and jsonc-parser; the cache reinstalls on first run (`mdc runtime
-  clean` drops the old directory).
+  pinned runtime packages for lint are now markdownlint and jsonc-parser
+  only: markdown-it is gone with it (markdownlint's own rules parse with
+  micromark), the `markdownItPlugins` embedded key is rejected as an
+  unknown key, and custom rules must declare a parser (`"micromark"`) —
+  rules written for markdown-it stop the lint run with a visible error.
+  The cache reinstalls on first run (`mdc runtime clean` drops the old
+  directory).
 
 - **BREAKING** — `.markdownlint*` files are no longer read on check: the
   embedded `[global.lint.markdownlint]` settings are the lint layer's
@@ -24,7 +28,7 @@
   embedded keys (`outputFormatters`, `noBanner`, `noProgress`,
   `showFound`, `gitignore`) are rejected as unknown keys;
   `config.extends` targets parse as JSON or JSONC, and relative module
-  references (`customRules`, `modulePaths`, `markdownItPlugins`) resolve
+  references (`customRules`, `modulePaths`) resolve
   against the `.md-check.toml` directory.
 
 - `docs/rules.md` now spells out what the `md-check-` directive family

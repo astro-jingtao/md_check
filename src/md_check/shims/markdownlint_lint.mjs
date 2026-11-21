@@ -4,7 +4,7 @@
 // and results come back under the same names.
 // input:  { "packageDir": "<npm prefix>", "anchor": "<config file's dir>",
 //           "settings": {"config"?, "customRules"?, "frontMatter"?,
-//                        "markdownItPlugins"?, "modulePaths"?},
+//                        "modulePaths"?},
 //           "overrides": {<rule table>}, "strings": {<name>: <text>},
 //           "noInlineConfig": bool, "fix": bool }
 // output: { "results": {<name>: [{lineNumber, ruleNames, ruleDescription,
@@ -12,14 +12,13 @@
 //           "fixed": {<name>: <text>} (fix runs only) }
 //
 // The option shapes mirror what markdownlint-cli2 built on top of this same
-// library (pinned versions): customRules entries and markdownItPlugins
-// heads are module references resolved against [anchor, ...modulePaths] the
-// way markdownlint-cli2's importModule did, the markdown-it instance is
-// created with html: true plus the configured plugins, frontMatter is a
-// RegExp built with the "u" flag, and rule exceptions become findings
-// (handleRuleFailures). extends references inside "settings.config" are
-// resolved with the library's extendConfig against the anchor directory and
-// parse as JSONC (a comment- and trailing-comma-tolerant JSON superset).
+// library (pinned versions): customRules entries are module references
+// resolved against [anchor, ...modulePaths] the way markdownlint-cli2's
+// importModule did, frontMatter is a RegExp built with the "u" flag, and
+// rule exceptions become findings (handleRuleFailures). extends references
+// inside "settings.config" are resolved with the library's extendConfig
+// against the anchor directory and parse as JSONC (a comment- and
+// trailing-comma-tolerant JSON superset).
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -71,31 +70,12 @@ const importModule = async (id) => {
 };
 
 // customRules: module references -> rule objects (a module may export many).
+// Rules must declare a parser ("micromark") — markdown-it-era rules (parser
+// undefined) are not supported and fail loudly at the factory the library
+// would call for them.
 const customRules = Array.isArray(settings.customRules)
   ? (await Promise.all(settings.customRules.map(importModule))).flat()
   : undefined;
-
-// markdownItPlugins: [reference, ...params] entries -> plugin applications.
-const plugins = Array.isArray(settings.markdownItPlugins)
-  ? await Promise.all(
-      settings.markdownItPlugins.map(async (entry) => [
-        await importModule(entry[0]),
-        ...entry.slice(1),
-      ])
-    )
-  : [];
-
-// The parser factory markdownlint-cli2 passed the library: markdown-it with
-// html enabled and the configured plugins applied. The library calls it only
-// when an enabled rule needs markdown-it tokens (a custom rule can).
-const markdownItUrl = pathToFileURL(resolveModule("markdown-it", [packageDir]));
-const markdownItFactory = async () => {
-  const markdownIt = (await import(markdownItUrl)).default({ html: true });
-  for (const plugin of plugins) {
-    markdownIt.use(...plugin);
-  }
-  return markdownIt;
-};
 
 // Rule configuration: the group's table layered over the embedded config,
 // then extends references resolved against the anchor (JSONC only).
@@ -121,7 +101,6 @@ const results = await lint({
   customRules,
   frontMatter: settings.frontMatter ? new RegExp(settings.frontMatter, "u") : undefined,
   handleRuleFailures: true,
-  markdownItFactory,
   noInlineConfig: Boolean(input.noInlineConfig),
 });
 

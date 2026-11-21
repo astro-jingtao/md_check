@@ -54,14 +54,14 @@ FORMAT_KEYS = frozenset({"markdownlint_fix", "would_format", "not_format"})
 #: markdownlint settings keys md-check passes through to the library:
 #: everything the shim translates into library options. Keys that only
 #: steered the retired markdownlint-cli2 wrapper's console output or file
-#: discovery are gone with it — spellings nobody translates surface as
-#: unknown keys below.
+#: discovery are gone with it — as is ``markdownItPlugins``, which fed the
+#: markdown-it parser markdownlint no longer uses (its rules parse with
+#: micromark); spellings nobody translates surface as unknown keys below.
 MARKDOWNLINT_ALLOWED_KEYS = frozenset(
     {
         "config",
         "customRules",
         "frontMatter",
-        "markdownItPlugins",
         "modulePaths",
     }
 )
@@ -294,19 +294,18 @@ class MarkdownlintConfig:
 
     ``settings`` carries a project's markdownlint settings written verbatim
     as TOML under ``[global.lint.markdownlint]`` — the linting-semantics
-    keys (``config``, ``customRules``, ``frontMatter``,
-    ``markdownItPlugins``, ``modulePaths``) the shim translates into
-    library options. This table is the lint layer's one configuration
-    source: ``.markdownlint*`` files are not read, only warned about when
-    discovered. Keys steering file discovery, fixing, per-file patching, or
-    inline comments are reserved and rejected at load time
-    (``noInlineConfig`` among them — md-check always runs markdownlint's
-    inline comments off and governs suppression itself, through
-    ``md-check-`` directives), values must be JSON-representable, and
-    relative paths (``config.extends``, ``customRules``, ``modulePaths``,
-    ``markdownItPlugins`` module references) resolve against the directory
-    of the .md-check.toml they came from — also the anchor module
-    references resolve from at lint time.
+    keys (``config``, ``customRules``, ``frontMatter``, ``modulePaths``)
+    the shim translates into library options. This table is the lint
+    layer's one configuration source: ``.markdownlint*`` files are not
+    read, only warned about when discovered. Keys steering file discovery,
+    fixing, per-file patching, or inline comments are reserved and rejected
+    at load time (``noInlineConfig`` among them — md-check always runs
+    markdownlint's inline comments off and governs suppression itself,
+    through ``md-check-`` directives), values must be JSON-representable,
+    and relative paths (``config.extends``, ``customRules``,
+    ``modulePaths``) resolve against the directory of the .md-check.toml
+    they came from — also the anchor module references resolve from at
+    lint time.
     """
 
     settings: dict = field(default_factory=dict)
@@ -1099,11 +1098,10 @@ def _resolve_markdownlint_paths(settings: dict, base: Path) -> None:
     """Absolutize the documented path-bearing markdownlint keys.
 
     Keys whose values resolve relative to the config file they came from
-    (``customRules``, ``modulePaths``, ``markdownItPlugins`` module
-    references, ``config.extends``) are rewritten against ``base`` — the
-    config file's directory, the same anchor the shim resolves module
-    references from, so relative spellings keep one meaning. Everything
-    else passes through untouched.
+    (``customRules``, ``modulePaths``, ``config.extends``) are rewritten
+    against ``base`` — the config file's directory, the same anchor the
+    shim resolves module references from, so relative spellings keep one
+    meaning. Everything else passes through untouched.
     """
     if isinstance(settings.get("customRules"), list):
         settings["customRules"] = [
@@ -1114,15 +1112,6 @@ def _resolve_markdownlint_paths(settings: dict, base: Path) -> None:
         settings["modulePaths"] = [
             _resolve_file_ref(ref, base) if isinstance(ref, str) else ref
             for ref in settings["modulePaths"]
-        ]
-    if isinstance(settings.get("markdownItPlugins"), list):
-        settings["markdownItPlugins"] = [
-            (
-                [_resolve_module_ref(entry[0], base), *entry[1:]]
-                if isinstance(entry, list) and entry and isinstance(entry[0], str)
-                else entry
-            )
-            for entry in settings["markdownItPlugins"]
         ]
     config = settings.get("config")
     if isinstance(config, dict):

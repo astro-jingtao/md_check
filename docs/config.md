@@ -118,14 +118,13 @@ A **rule pattern** is an exact id (`content.forbidden-word`), a bare markdownlin
 The table is markdownlint settings written as TOML, handed to the markdownlint library verbatim. Allowed keys — everything the lint run reads for semantics:
 
 - `config` — the rule settings: rule ids at this level, a rule's options nested under its id, `extends` referencing a rules file (JSON or JSONC; its settings merge under these).
-- `customRules` — module references (paths or package names) to custom rule modules.
+- `customRules` — module references (paths or package names) to custom rule modules. A custom rule must declare a parser (`"micromark"`) — markdownlint's rules parse with micromark, and rules written for markdown-it (parser undefined) are not supported: they stop the lint run with a visible error.
 - `modulePaths` — extra directories module references resolve from.
-- `markdownItPlugins` — markdown-it plugins applied to the parser instance custom rules receive.
 - `frontMatter` — a regular expression source string naming a custom frontmatter pattern.
 
 Keys steering file discovery, fixing, per-file patching, or inline comments are rejected with the md-check job that owns them: `fix` (fixing belongs to `mdc format`), `globs` and `ignores` (file selection belongs to `[global.files]`), `overrides` (per-glob rule settings belong in `[per-file."<glob>".lint.markdownlint]`), `noInlineConfig` (md-check always runs inline comments off — suppression is the `md-check-` directive family, and markdownlint's own comments are inert). Unknown keys are a configuration error — markdownlint itself ignores them silently, so md-check is the typo net. Values must be JSON-representable (TOML dates are not).
 
-Relative paths (`config.extends`, `customRules`, `modulePaths`, `markdownItPlugins` module references) resolve against the directory of the .md-check.toml — also the anchor module references resolve from at lint time. This table is the lint layer's one configuration source: `.markdownlint*` files are not read. A leftover file from an earlier setup that did read them is still detected (each document's ancestor chain, no further than the configuration root) and announced — one warning per distinct file, naming the migration path: move its rule settings into `[global.lint.markdownlint]` or `[per-file]` sections. A project run by md-check should carry no `.markdownlint*` at all.
+Relative paths (`config.extends`, `customRules`, `modulePaths`) resolve against the directory of the .md-check.toml — also the anchor module references resolve from at lint time. This table is the lint layer's one configuration source: `.markdownlint*` files are not read. A leftover file from an earlier setup that did read them is still detected (each document's ancestor chain, no further than the configuration root) and announced — one warning per distinct file, naming the migration path: move its rule settings into `[global.lint.markdownlint]` or `[per-file]` sections. A project run by md-check should carry no `.markdownlint*` at all.
 
 ## `[per-file."<glob>".<area>]` — per-glob settings
 

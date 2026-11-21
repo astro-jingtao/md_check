@@ -436,19 +436,22 @@ class TestMarkdownlintEmbed:
             f"{base}/rules/other.mjs",
         ]
 
-    def test_module_paths_and_plugins_resolve(self, tmp_path):
+    def test_module_paths_resolve(self, tmp_path):
         config = load(
             tmp_path,
-            '[global.lint.markdownlint]\nmodulePaths = ["node_modules"]\n'
-            'markdownItPlugins = [["./my-plugin.mjs", {}], ["markdown-it-footnote"]]\n',
+            '[global.lint.markdownlint]\nmodulePaths = ["node_modules"]\n',
         )
         base = tmp_path.resolve().as_posix()
-        settings = config.lint.markdownlint.settings
-        assert settings["modulePaths"] == [f"{base}/node_modules"]
-        assert settings["markdownItPlugins"] == [
-            [f"{base}/my-plugin.mjs", {}],
-            ["markdown-it-footnote"],
-        ]
+        assert config.lint.markdownlint.settings["modulePaths"] == [f"{base}/node_modules"]
+
+    def test_markdown_it_plugins_rejected_as_unknown(self, tmp_path):
+        # markdownItPlugins fed the markdown-it parser markdownlint no
+        # longer uses; the key spells nothing the shim translates.
+        with pytest.raises(ConfigError, match="settings keys"):
+            load(
+                tmp_path,
+                '[global.lint.markdownlint]\nmarkdownItPlugins = [["markdown-it-footnote"]]\n',
+            )
 
     def test_reserved_keys_rejected(self, tmp_path):
         for key in (

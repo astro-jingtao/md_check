@@ -5,7 +5,7 @@ documents pass as strings keyed by caller-chosen names, the rule
 configuration passes as a plain object, and results come back under those
 same names — no generated config files, no file discovery, no formatter
 round-trip. The embedded ``[global.lint.markdownlint]`` settings (rule
-table, customRules, frontMatter, markdownItPlugins, modulePaths) reach the
+table, customRules, frontMatter, modulePaths) reach the
 library with the semantics they always had: module references resolve
 against the ``.md-check.toml`` directory (plus ``modulePaths``),
 ``frontMatter`` compiles to a RegExp, and ``config.extends`` targets parse
