@@ -6,6 +6,7 @@ from md_check.document import (
     discover,
     github_slug,
     href_to_pure_posix,
+    iter_inline_math,
     iter_links,
     latex_delimiter_positions,
     prose_line_spans,
@@ -192,6 +193,44 @@ class TestHrefToPurePosix:
     def test_decode_and_normalize(self):
         path = href_to_pure_posix("docs/my%20file.md")
         assert path.parts == ("docs", "my file.md")
+
+
+class TestScannerSemantics:
+    """Pinned behaviors of the self-contained scan."""
+
+    def test_inline_math_reports_raw_columns(self, tmp_path):
+        # Inside a heading prefix the math's column is its raw position —
+        # the parser-era implementation could only count from the content.
+        doc = write_doc(tmp_path, "a.md", "# Head $m$ tail\n")
+        located = iter_inline_math(doc)[0]
+        assert (located.line, located.col) == (1, 8)
+
+    def test_escaped_backtick_does_not_break_later_code_span(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "escaped \\` and `code` too\n")
+        lines = dict(prose_line_spans(doc))
+        assert lines[0] == "escaped \\` and        too"
+
+    def test_unclosed_math_block_is_prose(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "$$\nx\n")
+        assert doc.math_blocks == []
+        assert [text for _, text in prose_line_spans(doc)] == ["$$", "x"]
+
+    def test_math_block_content_is_the_raw_slice(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "  $$\n  x\n  $$\n")
+        assert doc.math_blocks[0].content == "\n  x\n  "
+
+    def test_frontmatter_body_parses_as_setext_heading(self, tmp_path):
+        # Replicated parser-era behavior: the frontmatter range is an
+        # exclusion zone layered on top, so a `---`-delimited body still
+        # forms a setext heading and a phantom anchor.
+        doc = write_doc(tmp_path, "a.md", "---\ntitle: T\n---\n")
+        assert [(h.level, h.text) for h in doc.headings()] == [(2, "title: T")]
+
+    def test_table_cell_content_is_trimmed(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "|  a  |\n| --- |\n| b |\n")
+        units = [unit.content for unit in doc._scanner.units]
+        assert "a" in units
+        assert "b" in units
 
 
 class TestDiscover:
