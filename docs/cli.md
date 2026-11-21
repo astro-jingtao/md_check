@@ -66,6 +66,6 @@ Exit codes: `0` success, `2` usage or environment failure (a download that canno
 
 | Variable | Meaning |
 | --- | --- |
-| `MD_CHECK_CACHE` | move the npm package cache (default: the platform user cache — `%LOCALAPPDATA%\md-check` on Windows, `~/.cache/md-check` elsewhere); `mdc runtime status` shows the active location |
+| `MD_CHECK_CACHE` | move the npm package cache (default: the platformdirs user cache — `%LOCALAPPDATA%\md-check\md-check\Cache` on Windows, `~/.cache/md-check` on Linux, `~/Library/Caches/md-check` on macOS); `mdc runtime status` shows the active location |
 
 Configuration precedence everywhere: CLI flags over the config file over built-in defaults; `--config FILE` replaces the upward search, it does not add to it. The schema is [config.md](config.md).

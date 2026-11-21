@@ -142,10 +142,11 @@ a fully commented **[docs/md-check.example.toml](docs/md-check.example.toml)**
 shows every allowed entry. Per-rule examples and every disabling switch:
 **[docs/rules.md](docs/rules.md)**.
 
-The cache location defaults to the platform user cache
-(`%LOCALAPPDATA%\md-check` on Windows, `~/.cache/md-check` elsewhere) and
-can be moved with the `MD_CHECK_CACHE` environment variable — CI can
-pre-populate it with `mdc runtime ensure`.
+The cache location defaults to the platformdirs user cache
+(`%LOCALAPPDATA%\md-check\md-check\Cache` on Windows, `~/.cache/md-check` on
+Linux, `~/Library/Caches/md-check` on macOS) and can be moved with the
+`MD_CHECK_CACHE` environment variable — CI can pre-populate it with
+`mdc runtime ensure`.
 
 ## Architecture
 
