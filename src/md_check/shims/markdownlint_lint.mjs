@@ -6,7 +6,8 @@
 //           "settings": {"config"?, "customRules"?, "frontMatter"?,
 //                        "modulePaths"?},
 //           "overrides": {<rule table>}, "strings": {<name>: <text>},
-//           "noInlineConfig": bool, "fix": bool }
+//           "suppress": {<name>: <lint_suppression payload>} (fix runs only),
+//           "fix": bool }
 // output: { "results": {<name>: [{lineNumber, ruleNames, ruleDescription,
 //                                     errorDetail, errorRange, severity}]},
 //           "fixed": {<name>: <text>} (fix runs only) }
@@ -95,13 +96,47 @@ const resolvedConfig = config.extends
   ? await extendConfig(config, path.join(anchor, ".md-check.toml"), [jsonc], fs)
   : config;
 
+// md-check- directive evaluation, mirroring md_check.finding.rule_matches
+// and md_check.directives.Suppression.suppressed: a pattern matches a rule
+// id exactly, as a layer prefix, or as a bare name under any layer.
+const ruleMatches = (pattern, rule) => {
+  const prefix = pattern.endsWith(".") ? pattern : pattern + ".";
+  return rule === pattern || rule.startsWith(prefix) || rule.endsWith("." + pattern);
+};
+const covers = (patternLists, rule) =>
+  patternLists.some((patterns) => patterns.length === 0 || patterns.some((p) => ruleMatches(p, rule)));
+
+// True when the md-check- directive state suppresses one error. "segments"
+// are [start, end, allOff, off[], on[]] runs over 0-based half-open line
+// spans; "points"/"after" hold the line-scoped verbs' pattern lists keyed
+// by their directive's own line (string keys — JSON objects carry them).
+const lintSuppressed = (sup, line, ruleName) => {
+  const rule = "lint." + ruleName;
+  if (sup.points[String(line)] && covers(sup.points[String(line)], rule)) {
+    return true;
+  }
+  if (sup.after[String(line - 1)] && covers(sup.after[String(line - 1)], rule)) {
+    return true;
+  }
+  const segment = sup.segments.find(([start, end]) => line >= start && line < end);
+  if (!segment) {
+    return false;
+  }
+  const [, , allOff, off, on] = segment;
+  return (
+    (allOff || off.some((p) => ruleMatches(p, rule))) && !on.some((p) => ruleMatches(p, rule))
+  );
+};
+
 const results = await lint({
   strings: input.strings,
   config: resolvedConfig,
   customRules,
   frontMatter: settings.frontMatter ? new RegExp(settings.frontMatter, "u") : undefined,
   handleRuleFailures: true,
-  noInlineConfig: Boolean(input.noInlineConfig),
+  // md-check- directives govern suppression on both flows alike; markdownlint's
+  // own comments are inert content everywhere.
+  noInlineConfig: true,
 });
 
 const out = { results: {} };
@@ -115,10 +150,14 @@ for (const [name, errors] of Object.entries(results)) {
     severity: error.severity,
   }));
   if (input.fix) {
+    const sup = input.suppress ? input.suppress[name] : undefined;
     out.fixed = out.fixed || {};
     out.fixed[name] = applyFixes(
       input.strings[name],
-      errors.filter((error) => error.fixInfo)
+      errors.filter(
+        (error) =>
+          error.fixInfo && !(sup && lintSuppressed(sup, error.lineNumber - 1, error.ruleNames[0]))
+      )
     );
   }
 }

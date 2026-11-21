@@ -1,6 +1,6 @@
 """Inline-directive tests: HTML comments suppressing findings.
 
-The state machine, parser, and engine translation run against real
+The state machine, parser, and fixer-side filter payload run against real
 Documents; the end-to-end tests drive ``mdc check``/``mdc format`` with
 every engine off, so nothing here needs the npm runtime.
 """
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from md_check.cli import main
 from md_check.config import Config, ContentConfig, ForbiddenWordGroup
-from md_check.directives import apply, restore_translations, suppression_for, translate_for_engine
+from md_check.directives import apply, lint_suppression, suppression_for
 from md_check.finding import Finding, Severity
 from md_check.providers import content
 from tests.conftest import make_context, write_doc
@@ -138,9 +138,8 @@ class TestParsingBoundaries:
         assert is_suppressed(sup, RULE, 2)
 
     def test_multiline_comment_is_prose_not_a_directive(self, tmp_path):
-        # The engine reads its own comments line by line, so a directive a
-        # comment split across lines could not gate the fixer; md-check
-        # makes such a comment ordinary prose on both flows.
+        # A directive is a one-line construct by grammar: a comment split
+        # across lines is ordinary prose on both flows.
         text = "<!--\nmd-check-disable\n-->\nWIP\n"
         sup = suppression(tmp_path, text)
         assert not is_suppressed(sup, RULE, 3)
@@ -259,106 +258,75 @@ class TestAnchorReach:
         assert apply([self.finding(doc, "render.fence-unclosed", 2)], [doc]) == []
 
 
-class TestEngineTranslation:
-    """The fixer-side sibling text: directives native, engine literals inert."""
+class TestLintSuppression:
+    """The fixer-side filter payload: the check state, JSON-shaped.
 
-    def translated(self, tmp_path, text: str) -> tuple[str, str, list[tuple[str, str]]]:
-        """(original, sibling text, restore pairs) for one document."""
-        doc = write_doc(tmp_path, "a.md", text)
-        sibling, pairs = translate_for_engine(doc)
-        return text, sibling, pairs
+    The payload mirrors the check-side state machine verbatim (the shim
+    evaluates it with the same pattern matching), so these tests pin the
+    shape: ``segments`` as ``[start, end, all_off, off, on]`` runs,
+    ``points``/``after`` keyed by the directive's own 0-based line.
+    """
 
-    def test_own_rule_directive_is_not_translated(self, tmp_path):
-        text, sibling, pairs = self.translated(
-            tmp_path, "<!-- md-check-disable content.forbidden-word -->\nWIP\n"
+    def payload(self, tmp_path, text: str) -> dict:
+        return lint_suppression(write_doc(tmp_path, "a.md", text))
+
+    def test_document_without_directives_is_empty(self, tmp_path):
+        assert self.payload(tmp_path, "# T\n\ntext\n") == {
+            "segments": [],
+            "points": {},
+            "after": {},
+        }
+
+    def test_bare_disable_is_a_whole_engine_segment(self, tmp_path):
+        payload = self.payload(tmp_path, "<!-- md-check-disable -->\ntext\n")
+        assert payload["segments"] == [[0, 2, True, [], []]]
+
+    def test_named_disable_carries_the_patterns_verbatim(self, tmp_path):
+        payload = self.payload(tmp_path, "<!-- md-check-disable lint.MD010 -->\n\ttab\n")
+        assert payload["segments"] == [[0, 2, False, ["lint.MD010"], []]]
+
+    def test_own_rule_directives_ride_along_unchanged(self, tmp_path):
+        # The payload is the whole state, not a lint projection: the shim's
+        # matching makes own-layer patterns match no lint rule.
+        payload = self.payload(tmp_path, "<!-- md-check-disable content -->\ntext\n")
+        assert payload["segments"] == [[0, 2, False, ["content"], []]]
+
+    def test_named_enable_under_a_bare_disable(self, tmp_path):
+        payload = self.payload(
+            tmp_path, "<!-- md-check-disable -->\n<!-- md-check-enable MD013 -->\ntext\n"
         )
-        assert sibling == text
-        assert pairs == []
+        assert payload["segments"] == [
+            [0, 1, True, [], []],
+            [1, 3, True, [], ["MD013"]],
+        ]
 
-    def test_named_disable_translates_to_the_engine_spelling(self, tmp_path):
-        text, sibling, pairs = self.translated(
-            tmp_path, "<!-- md-check-disable lint.MD010 -->\n\ttab\n"
-        )
-        assert "<!-- markdownlint-disable MD010 -->" in sibling
-        assert "md-check-" not in sibling
-        assert restore_translations(sibling, pairs) == text
-
-    def test_bare_and_layer_disable_translates_to_the_whole_engine(self, tmp_path):
-        for directive in ("<!-- md-check-disable -->", "<!-- md-check-disable lint -->"):
-            text, sibling, pairs = self.translated(tmp_path, f"{directive}\n")
-            assert "<!-- markdownlint-disable -->" in sibling, directive
-            assert restore_translations(sibling, pairs) == text
-
-    def test_line_scoped_verbs_translate(self, tmp_path):
-        text, sibling, pairs = self.translated(
-            tmp_path, "<!-- md-check-disable-next-line MD009 -->\nkept   \n"
-        )
-        assert "<!-- markdownlint-disable-next-line MD009 -->" in sibling
-        assert restore_translations(sibling, pairs) == text
-
-    def test_named_enable_under_a_bare_disable_translates(self, tmp_path):
-        text, sibling, pairs = self.translated(
-            tmp_path, "<!-- md-check-disable -->\n<!-- md-check-enable MD013 -->\n"
-        )
-        assert "<!-- markdownlint-disable -->" in sibling
-        assert "<!-- markdownlint-enable MD013 -->" in sibling
-        assert restore_translations(sibling, pairs) == text
-
-    def test_restore_replays_the_remaining_state(self, tmp_path):
-        # The engine's own restore is a single capture slot, not a stack, so
-        # a restore is replayed as the state it restores to: clear, then
-        # re-disable what stays off.
-        text, sibling, pairs = self.translated(
+    def test_restore_returns_to_the_outer_state(self, tmp_path):
+        payload = self.payload(
             tmp_path,
             "<!-- md-check-disable MD010 -->\n"
             "<!-- md-check-disable -->\n"
             "<!-- md-check-restore -->\n",
         )
-        assert (
-            sibling.splitlines()[2]
-            == "<!-- markdownlint-enable --><!-- markdownlint-disable MD010 -->"
+        assert payload["segments"] == [
+            [0, 1, False, ["MD010"], []],
+            [1, 2, True, ["MD010"], []],  # bare disable sets all_off, off survives
+            [2, 3, False, ["MD010"], []],
+        ]
+
+    def test_line_scoped_verbs_land_in_the_point_maps(self, tmp_path):
+        payload = self.payload(
+            tmp_path,
+            "<!-- md-check-disable-next-line MD009 -->\nWIP\n\nx <!-- md-check-disable-line -->\n",
         )
-        assert restore_translations(sibling, pairs) == text
+        assert payload["segments"] == []
+        assert payload["after"] == {0: [["MD009"]]}
+        assert payload["points"] == {3: [[]]}
 
-    def test_restore_to_all_on_clears_the_engine(self, tmp_path):
-        text, sibling, pairs = self.translated(
-            tmp_path, "<!-- md-check-disable MD010 -->\n<!-- md-check-restore -->\n"
+    def test_enable_unnamed_closes_the_segment(self, tmp_path):
+        payload = self.payload(
+            tmp_path, "<!-- md-check-disable lint -->\ntext\n<!-- md-check-enable -->\ntext\n"
         )
-        assert sibling.splitlines()[1] == "<!-- markdownlint-enable -->"
-        assert restore_translations(sibling, pairs) == text
-
-    def test_literal_engine_comments_are_neutralized_everywhere(self, tmp_path):
-        # The engine's own scan is a raw line regex — code spans and fences
-        # included — so every literal is neutralized, in prose and code
-        # alike, and restored after the fixer runs.
-        text = (
-            "# T\n\n"
-            "<!-- markdownlint-disable MD047 -->\n"
-            "text `<!-- markdownlint-disable MD013 -->` more\n\n"
-            "```\n<!-- markdownlint-disable MD009 -->\n```\n"
-        )
-        _, sibling, pairs = self.translated(tmp_path, text)
-        assert "markdownlint-" not in sibling
-        assert sibling.count("markdownlint") == 3
-        assert restore_translations(sibling, pairs) == text
-
-    def test_directive_inside_a_code_span_is_not_translated(self, tmp_path):
-        text = "use `<!-- md-check-disable lint.MD010 -->` often\n"
-        _, sibling, pairs = self.translated(tmp_path, text)
-        assert sibling == text
-        assert pairs == []
-
-    def test_identical_translations_restore_their_own_originals(self, tmp_path):
-        # lint.MD010 and MD010 both translate to the same native comment;
-        # occurrences restore leftmost-first, one per recorded original.
-        text = "<!-- md-check-disable lint.MD010 -->\nx\n<!-- md-check-disable MD010 -->\n"
-        _, sibling, pairs = self.translated(tmp_path, text)
-        assert restore_translations(sibling, pairs) == text
-
-    def test_translation_never_moves_a_line(self, tmp_path):
-        text = "# T\n\n<!-- md-check-disable-next-line MD009 -->\nkept   \ngone   \n"
-        _, sibling, _ = self.translated(tmp_path, text)
-        assert len(sibling.splitlines()) == len(text.splitlines())
+        assert payload["segments"] == [[0, 2, False, ["lint"], []]]
 
 
 def run_check(tmp_path, capsys, text: str) -> tuple[int, str]:

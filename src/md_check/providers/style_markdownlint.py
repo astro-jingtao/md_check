@@ -19,22 +19,19 @@ handed to the library at all. Lint findings map to severity ``warn`` by
 default — lint is not a delivery defect until the project says so via
 ``[global.lint.severity]``.
 
-Inline comments: the check flow runs the library with ``noInlineConfig`` —
-markdownlint's own ``markdownlint-disable`` family is inert there, and
-``md-check-`` directives filter lint findings after the run
-(:mod:`md_check.directives`), the one mechanism every layer reads.
+Inline comments: both flows run the library with ``noInlineConfig`` —
+markdownlint's own ``markdownlint-disable`` family is inert content
+everywhere — and ``md-check-`` directives filter lint findings after the
+run (:mod:`md_check.directives`), the one mechanism every layer reads.
 
 The same shim drives the fixer for ``mdc format`` (:func:`fix_documents`):
 the library has no fix mode — fixing is filtering the errors that carry
-``fixInfo`` and applying ``applyFixes`` once, in memory. The text handed in
-is a translation, not the document: ``md-check-`` directives that name
-markdownlint rules are rewritten into markdownlint's native comments and
-literal ``markdownlint-`` comments are neutralized
-(:func:`md_check.directives.translate_for_engine`), so the fixer skips
-exactly the lines the check flow stops reporting; the fixed text comes
-back with the original comments restored, and the format flow alone writes
-documents. The fixer runs under the identical configuration the check flow
-uses plus the rules md-check's own handling vetoes, disabled for the fix.
+``fixInfo``, minus the ones the directive state suppresses
+(:func:`md_check.directives.lint_suppression`, the same state the check
+filter queries), and applying ``applyFixes`` once, in memory over the raw
+document text; the format flow alone writes documents. The fixer runs
+under the identical configuration the check flow uses plus the rules
+md-check's own handling vetoes, disabled for the fix.
 """
 
 from __future__ import annotations
@@ -46,7 +43,7 @@ import json
 from pathlib import Path
 
 from md_check.config import Config, EffectiveLint, FormatConfig, effective_lint
-from md_check.directives import restore_translations, translate_for_engine
+from md_check.directives import lint_suppression
 from md_check.document import Document
 from md_check.finding import (
     MD_RULE_ID_RE,
@@ -167,7 +164,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     findings: list[Finding] = []
     for start in range(0, len(docs), BATCH_SIZE):
         batch = docs[start : start + BATCH_SIZE]
-        findings.extend(_run_batch(batch, context, texts=None))
+        findings.extend(_run_batch(batch, context))
     return findings
 
 
@@ -175,18 +172,11 @@ def fix_documents(docs: list[Document], context: CheckContext) -> dict[Path, str
     """Fix lint findings in memory; return each document's fixed text.
 
     The library's fix story is the caller's: errors carrying ``fixInfo``
-    are applied with one ``applyFixes`` pass, and the fixed text returns
-    with the originals' comments restored — no files are staged, the format
-    flow alone writes documents.
-
-    The text handed to the fixer is a translation, not the document:
-    ``md-check-`` directives that name markdownlint rules are rewritten
-    into markdownlint's native comments — the fixer has no other
-    line-scoped mechanism — and literal ``markdownlint-`` comments are
-    neutralized, so the fixer skips exactly the lines the check flow's
-    directive filter stops reporting
-    (:func:`md_check.directives.translate_for_engine`; the original
-    comments are restored into the returned text).
+    are applied with one ``applyFixes`` pass over the raw document text,
+    minus the errors the ``md-check-`` directive state suppresses — the
+    same state the check flow's filter queries, so a suppressed finding
+    is exactly an unfixed one. No files are staged; the format flow alone
+    writes documents.
 
     The fixer runs under the project's stated selection, translated: every
     exact markdownlint id the effective ``ignore`` lists veto is disabled
@@ -211,16 +201,11 @@ def fix_documents(docs: list[Document], context: CheckContext) -> dict[Path, str
     docs = _fixable(docs, context.config)
     if not docs:
         return {}
-    staged = {doc.absolute_path: translate_for_engine(doc) for doc in docs}
-    texts = {absolute: text for absolute, (text, _) in staged.items()}
     fixed: dict[Path, str] = {}
     for start in range(0, len(docs), BATCH_SIZE):
         batch = docs[start : start + BATCH_SIZE]
-        fixed.update(_run_batch(batch, context, texts=texts))
-    return {
-        absolute: restore_translations(text, staged[absolute][1])
-        for absolute, text in fixed.items()
-    }
+        fixed.update(_run_batch(batch, context, fix=True))
+    return fixed
 
 
 def lint_fix_vetoed(fmt: FormatConfig) -> bool:
@@ -330,19 +315,19 @@ def _lintable(docs: list[Document], config: Config) -> list[Document]:
 
 
 def _run_batch(
-    batch: list[Document], context: CheckContext, *, texts: dict[Path, str] | None
+    batch: list[Document], context: CheckContext, *, fix: bool = False
 ) -> list[Finding] | dict[Path, str]:
     """Run one shim invocation per effective-rule-table group over a batch.
 
     The batch splits into effective-rule-table groups
     (:func:`_engine_groups`); each group runs as one shim invocation via
-    :func:`_run_group`. With ``texts`` (the fix flow's translations), the
-    invocations fix those texts in memory and return them keyed by
-    document; without, they collect findings.
+    :func:`_run_group`. With ``fix``, the invocations fix the documents in
+    memory and return the texts keyed by document; without, they collect
+    findings.
     """
-    findings_or_fixed: list[Finding] | dict[Path, str] = [] if texts is None else {}
-    for group in _engine_groups(batch, context, texts is not None):
-        outcome = _run_group(group, context, texts=texts)
+    findings_or_fixed: list[Finding] | dict[Path, str] = {} if fix else []
+    for group in _engine_groups(batch, context, fix):
+        outcome = _run_group(group, context, fix=fix)
         if isinstance(outcome, dict):
             findings_or_fixed.update(outcome)
         else:
@@ -351,7 +336,7 @@ def _run_batch(
 
 
 def _run_group(
-    group: _EngineGroup, context: CheckContext, *, texts: dict[Path, str] | None
+    group: _EngineGroup, context: CheckContext, *, fix: bool = False
 ) -> list[Finding] | dict[Path, str]:
     """Run one shim invocation over one effective-rule-table group.
 
@@ -359,14 +344,12 @@ def _run_group(
     settings with the group's rule-settings table layered onto its
     ``config`` key, plus the documents as strings keyed by their absolute
     paths — the keys the results come back under, so mapping findings onto
-    documents is a dictionary lookup with no path resolution at all. Check
-    invocations run with ``noInlineConfig`` — markdownlint's own
-    ``markdownlint-disable`` comments are inert and md-check's directive
-    filter is the one suppression. Fix invocations must NOT set it: the
-    translated texts carry md-check's directives as native comments, and
-    ``noInlineConfig`` would silence those too.
+    documents is a dictionary lookup with no path resolution at all. The
+    shim always runs the library with ``noInlineConfig``: markdownlint's
+    own ``markdownlint-disable`` comments are inert on both flows, and a
+    fix run filters its errors through the ``md-check-`` directive state
+    (:func:`md_check.directives.lint_suppression`) instead.
     """
-    fix = texts is not None
     shim = Path(str(files("md_check").joinpath("shims/markdownlint_lint.mjs")))
     by_name = {str(doc.absolute_path): doc for doc in group.docs}
     payload = {
@@ -374,13 +357,11 @@ def _run_group(
         "anchor": str(_run_root(context.config)),
         "settings": dict(context.config.lint.markdownlint.settings),
         "overrides": group.table,
-        "strings": {
-            str(doc.absolute_path): (texts[doc.absolute_path] if fix else doc.text)
-            for doc in group.docs
-        },
-        "noInlineConfig": not fix,
+        "strings": {str(doc.absolute_path): doc.text for doc in group.docs},
         "fix": fix,
     }
+    if fix:
+        payload["suppress"] = {str(doc.absolute_path): lint_suppression(doc) for doc in group.docs}
     with scratch_dir() as scratch:
         input_path = scratch / "markdownlint_input.json"
         input_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")

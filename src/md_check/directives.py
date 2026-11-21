@@ -13,25 +13,26 @@ one suppression mechanism, and it is token-aware where markdownlint's
 own scan is a raw line regex.
 
 A comment counts only where Markdown renders it, and it must fit on one
-line: comments inside fenced or indented code, math blocks, frontmatter, or
-an inline code span are content, not directives, and so is a directive
-comment split across lines (markdownlint reads its own comments line
-by line; one-line directives keep the check filter and the format-side
-translation below in exact agreement). Suppression also gates the format
-flow — a suppressed finding is exactly an unfixed one, preserving fix as a
-subset of check: own formatters skip covered lines, and markdownlint's
-fixer runs over translated text whose ``md-check-`` directives are rewritten
-into its native comments (:func:`translate_for_engine`).
+line — a directive is a one-line construct by grammar: comments inside
+fenced or indented code, math blocks, frontmatter, or an inline code span
+are content, not directives, and so is a directive comment split across
+lines. Suppression also gates the format flow — a suppressed finding is
+exactly an unfixed one, preserving fix as a subset of check: own
+formatters skip covered lines, and markdownlint's fixer runs over the raw
+document with its fix candidates filtered through this same suppression
+(:func:`lint_suppression`), its own inline comments inert there exactly as
+on the check flow.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import pairwise
 import re
 
 from md_check.document import NON_PROSE_BLOCKS, Document, prose_lines
-from md_check.finding import MD_RULE_ID_RE, Finding, rule_matches
+from md_check.finding import Finding, rule_matches
 
 #: Directive prefix, spelled inside an HTML comment:
 #: ``<!-- md-check-disable content.forbidden-word -->``. The full tool name,
@@ -42,30 +43,7 @@ DIRECTIVE_PREFIX = "md-check-"
 #: ``disable-next-line``.
 _VERBS = ("disable-next-line", "disable-line", "disable", "enable", "restore")
 
-#: Rule patterns that mean every markdownlint rule — an unnamed
-#: directive, or a pattern spelling the whole lint layer or all rules.
-_WHOLE_ENGINE = frozenset({"all", "lint", "lint."})
-
-#: markdownlint's own inline-comment opener, copied from its
-#: ``inlineCommentStartRe`` (helpers.cjs, pinned version): case-insensitive,
-#: verb alternatives, and a whitespace-or-close boundary so
-#: ``markdownlint-disabled`` never matches. Recognition is a raw regex over
-#: every line — code spans and fences included — which is exactly the
-#: behavior md-check switches off on the check flow and neutralizes on the
-#: format flow.
-_ENGINE_COMMENT_RE = re.compile(
-    r"<!--\s*markdownlint-(disable-next-line|disable-line|disable-file"
-    r"|enable-file|disable|enable|capture|restore|configure-file)(?:\s|-->)",
-    re.IGNORECASE,
-)
-
-#: The stand-in for the hyphen of a neutralized ``markdownlint-`` verb:
-#: same length (line numbers and columns survive), never recognized by
-#: markdownlint's comment regex, and not a character real documents
-#: carry.
-_NEUTRALIZED_HYPHEN = "\uf700"
-
-#: Block token types whose lines make an HTML comment content, not markup —
+#: Block token types whose lines make an HTML comment content, not markup \u2014
 #: every non-prose block except ``html_block``, which is exactly where
 #: standalone comments live.
 _CODE_BLOCK_TYPES = frozenset(NON_PROSE_BLOCKS - {"html_block"})
@@ -267,138 +245,60 @@ def apply(findings: list[Finding], documents: list[Document]) -> list[Finding]:
     return kept
 
 
-def translate_for_engine(doc: Document) -> tuple[str, list[tuple[str, str]]]:
-    """The fixer-side text for ``doc``: directives translated, literals inert.
+#: The verbs that act as block-scope state transitions.
+_BLOCK_VERBS = ("disable", "enable", "restore")
 
-    markdownlint's fixer has no API but its own inline comments, so
-    the text a fix runs over carries the document with two
-    rewrites, both recorded as ``(translated, original)`` pairs for
-    :func:`restore_translations`:
+#: The state meaning no suppression at all.
+_CLEAR_STATE = (False, frozenset(), frozenset())
 
-    - every ``markdownlint-`` comment markdownlint would act on is
-      neutralized (its verb's hyphen swapped for a same-length stand-in) —
-      including ones inside code spans and fences, where its raw line scan
-      would honor them;
-    - every directive that names markdownlint rules is rewritten into
-      markdownlint's native spelling, so the fixer skips exactly the
-      lines the check filter stops reporting. A ``restore`` is replayed as
-      the state it restores to (clear, then re-disable what stays off)
-      because markdownlint's own restore is a single capture slot,
-      not a stack.
 
-    Rewrites are length- or span-recorded, never line-moving: findings and
-    directives keep their lines in the translated text.
+def lint_suppression(doc: Document) -> dict:
+    """The document's directive state as the lint fixer's filter payload.
+
+    The fix flow runs markdownlint over the raw document — its own inline
+    comments inert, exactly as on the check flow — and drops the errors
+    whose finding the check-side filter would suppress, so the fixer
+    applies the fixes of exactly the reported findings. The payload
+    mirrors the check-side state machine verbatim, so the flows cannot
+    drift: ``segments`` carries the block-scope state as
+    ``[start, end, all_off, off, on]`` records over 0-based half-open
+    line spans (pattern lists sorted), and ``points`` and ``after``
+    carry the two line-scoped verbs' pattern lists keyed by their
+    directive's own 0-based line. The shim evaluates them against each
+    error's rule name the same way
+    :func:`md_check.finding.rule_matches` does.
     """
-    text, pairs = _neutralize_engine_literals(doc.text)
-    suppression = suppression_for(doc)
-    splices: list[tuple[int, int, str]] = []
-    for match, event in _directive_comments(doc):
-        native = _native_comment(event, suppression)
-        if native is not None:
-            splices.append((match.start(), match.end(), native))
-            pairs.append((native, match.group(0)))
-    for start, end, native in reversed(splices):
-        text = text[:start] + native + text[end:]
-    return text, pairs
-
-
-def restore_translations(text: str, pairs: list[tuple[str, str]]) -> str:
-    """Put the original comments back into a fixed text.
-
-    Neutralization guarantees the only ``markdownlint-`` spellings in a
-    translated text are md-check's own translations, so each pair's native
-    text is restored occurrence by occurrence, leftmost first: the fixer
-    never reorders or duplicates comment lines, so the i-th occurrence of
-    a native comment is always the one translated from the i-th original.
-    """
-    for native in dict.fromkeys(paired for paired, _ in pairs):
-        for original in [original for paired, original in pairs if paired == native]:
-            text = text.replace(native, original, 1)
-    return text
-
-
-def _neutralize_engine_literals(text: str) -> tuple[str, list[tuple[str, str]]]:
-    """Swap every markdownlint comment verb's hyphen for an inert stand-in.
-
-    The replacement is the same length, so every later offset stays valid.
-    """
-    pairs: list[tuple[str, str]] = []
-    pieces: list[str] = []
-    last = 0
-    for match in _ENGINE_COMMENT_RE.finditer(text):
-        hyphen = match.start(1) - 1  # the '-' of 'markdownlint-'
-        head = hyphen - match.start(0)
-        neutralized = match.group(0)[:head] + _NEUTRALIZED_HYPHEN + match.group(0)[head + 1 :]
-        pairs.append((neutralized, match.group(0)))
-        pieces.append(text[last : match.start(0)])
-        pieces.append(neutralized)
-        last = match.end(0)
-    pieces.append(text[last:])
-    return "".join(pieces), pairs
-
-
-def _native_comment(event: _Event, suppression: Suppression) -> str | None:
-    """The markdownlint-native comment for one directive, or None when
-    it names no markdownlint rule (own-rule directives never reach the
-    fixer)."""
-    if event.verb != "restore":
-        targets = _engine_targets(event.patterns)
-        if not targets and targets is not None:
-            return None
-        names = "" if targets is None else " " + " ".join(targets)
-        return f"<!-- markdownlint-{event.verb}{names} -->"
-    return _state_replay(suppression.state_at(event.line))
-
-
-def _engine_targets(patterns: tuple[str, ...]) -> tuple[str, ...] | None:
-    """The markdownlint rule names a directive's patterns narrow to.
-
-    None means every markdownlint rule (an unnamed directive, or a pattern
-    spelling the whole lint layer or ``all``); an empty tuple means the
-    patterns name no markdownlint rule at all. Only exact ids translate —
-    markdownlint's comments know rule names, not patterns; own-layer
-    patterns match no markdownlint rule.
-    """
-    if not patterns or any(pattern in _WHOLE_ENGINE for pattern in patterns):
-        return None
-    return tuple(
-        dict.fromkeys(
-            bare
-            for bare in (pattern.removeprefix("lint.") for pattern in patterns)
-            if MD_RULE_ID_RE.fullmatch(bare)
-        )
-    )
-
-
-def _engine_ids(patterns: frozenset[str]) -> set[str]:
-    """The exact markdownlint ids inside a pattern set."""
+    events = [event for _, event in _directive_comments(doc)]
+    points: dict[int, list[list[str]]] = {}
+    after: dict[int, list[list[str]]] = {}
+    for event in events:
+        if event.verb == "disable-line":
+            points.setdefault(event.line, []).append(sorted(event.patterns))
+        elif event.verb == "disable-next-line":
+            after.setdefault(event.line, []).append(sorted(event.patterns))
     return {
-        bare
-        for bare in (pattern.removeprefix("lint.") for pattern in patterns)
-        if MD_RULE_ID_RE.fullmatch(bare)
+        "segments": _state_segments(Suppression(events), events, len(doc.lines)),
+        "points": points,
+        "after": after,
     }
 
 
-def _state_replay(state: tuple[bool, frozenset[str], frozenset[str]]) -> str:
-    """The native comments that set markdownlint to one suppression state.
+def _state_segments(suppression: Suppression, events: list[_Event], total: int) -> list[list]:
+    """The block-scope state as ``[start, end, all_off, off, on]`` segments.
 
-    The state is :meth:`Suppression.state_at`'s (every rule disabled,
-    disabled patterns, re-enabled exceptions), projected onto markdownlint
-    rule names: a bare clear, then one disable for everything still off
-    (bare when every rule is off), then the exceptions re-enabled on top.
-    Emitted as comments on one line — markdownlint applies same-line
-    comments in order before the line's state is read.
+    Boundaries sit at the block-scope events' lines — the state at a line
+    includes every event at or before it (:meth:`Suppression.state_at`,
+    the same walk the check filter queries), so each segment carries one
+    constant state over its half-open 0-based span. Clear segments are
+    dropped; ``off``/``on`` sort for a deterministic payload.
     """
-    all_off, off, on = state
-    whole = all_off or any(pattern in _WHOLE_ENGINE for pattern in off)
-    comments = ["<!-- markdownlint-enable -->"]
-    if whole:
-        comments.append("<!-- markdownlint-disable -->")
-        exceptions = sorted(_engine_ids(on))
-        if exceptions:
-            comments.append(f"<!-- markdownlint-enable {' '.join(exceptions)} -->")
-    else:
-        disabled = sorted(_engine_ids(off) - _engine_ids(on))
-        if disabled:
-            comments.append(f"<!-- markdownlint-disable {' '.join(disabled)} -->")
-    return "".join(comments)
+    boundaries = sorted({0, total, *(event.line for event in events if event.verb in _BLOCK_VERBS)})
+    segments: list[list] = []
+    for start, end in pairwise(boundaries):
+        if end <= start:
+            continue
+        state = suppression.state_at(start)
+        if state == _CLEAR_STATE:
+            continue
+        segments.append([start, end, state[0], sorted(state[1]), sorted(state[2])])
+    return segments

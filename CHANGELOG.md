@@ -42,19 +42,13 @@
 - Inline suppression is one mechanism now: `md-check-` HTML comments
   govern every layer, `lint.` rules included — `<!-- md-check-disable
   lint.MD013 -->` stops the rule the same way an own-rule id does.
-  markdownlint-cli2 runs with its inline comments off (`noInlineConfig`,
-  now a reserved embedded key), so `markdownlint-disable` comments are
-  inert content — on the check flow because markdownlint-cli2 never reads them,
-  on the format flow because the sibling copy the fixer rewrites carries
-  them neutralized. The fixer copy also carries `md-check-` directives
-  translated into markdownlint-cli2's native comments (a `restore` is
-  replayed as the state it restores to — markdownlint-cli2's own restore is a
-  single capture slot, not a stack), so a suppressed finding is an
-  unfixed one for markdownlint-cli2's fixers exactly as it already was for the
-  own formatters. A directive comment must fit on one line now — a
-  comment split across lines is ordinary prose, matching how
-  markdownlint-cli2 reads its own comments and keeping the check filter
-  and the fix translation in exact agreement.
+  markdownlint runs with its inline comments off on both flows alike
+  (`noInlineConfig`, now a reserved embedded key), so `markdownlint-disable`
+  comments are inert content everywhere — writable anywhere, code spans and
+  fences included, without acting. The fix flow filters markdownlint's
+  errors through the same directive state the check flow queries, so a
+  suppressed finding is exactly an unfixed one. A directive comment must
+  fit on one line — a comment split across lines is ordinary prose.
 
 - md-check now detects `.markdownlint*` files markdownlint-cli2 would
   discover in a document's ancestor chain (its own directory-group walk,
