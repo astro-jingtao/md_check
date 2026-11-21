@@ -60,13 +60,15 @@ A directive comment is one line, and it counts only where Markdown renders it: i
 
 ### What directives can suppress
 
-Every directive verb acts from its own line forward, and a comment inside frontmatter or a non-prose block is content — so a finding is suppressible exactly when a renderable comment can sit on its anchor line or earlier. That is everywhere except the top of the document's first non-prose block. Out of reach, on the check side and the format side alike:
+Every directive verb acts from its own line forward, and a comment inside frontmatter or a non-prose block is content — so a finding is suppressible exactly when a renderable comment can sit on its anchor line or earlier. Everything else is suppressible, on the check side and the format side alike: the format side follows the same reach wherever it acts per line — markdownlint's fixer under the same error filtering, the CJK formatter under per-line filtering — so a suppressible finding is exactly one format leaves unfixed. What remains out of reach falls into two different kinds, and the difference matters: one is a gap that could be closed, the other is not a gap at all.
 
-- **All three frontmatter rules** — `content.frontmatter-invalid`, `content.frontmatter-dialect`, `content.frontmatter-missing-key` anchor at line 1 (the opening delimiter) or inside the block, and every verb looks forward.
-- **`content.required-title`, the missing variant, in a document with frontmatter** — it anchors at line 1 as well. Without frontmatter, line 1 is prose and a same-line `md-check-disable-line` reaches it.
+**Unreachable anchors — a gap, conceptually closable.** These findings anchor where no renderable comment can sit at or before the anchor line. Nothing about them is inherently per-file; the directive grammar simply cannot reach them today, and a future grammar could (a file-scoped verb recognized in non-rendered positions, or a different anchor choice):
+
 - **A finding anchored at the opening line of a non-prose block that starts the document** — an unclosed code fence (`render.fence-unclosed`), an opening ` ```math ` fence or `$$` block (`render.math-katex`), an opening ` ```mermaid ` fence (`render.mermaid-syntax`). The same block mid-document is covered by a disable placed on an earlier prose line.
+- **`content.required-title`, the missing variant, in a document with frontmatter** — it anchors at line 1, the opening delimiter; without frontmatter, line 1 is prose and a same-line `md-check-disable-line` reaches it.
+- **`content.frontmatter-dialect`'s fix on the format side** — the one format-only gap: the fix rewrites the whole block, so there is no per-line fix to suppress (the other two frontmatter rules and the missing-title variant carry no fixer at all).
 
-Everything else is suppressible. The format side follows the same reach wherever it acts per line — markdownlint's fixer under the same error filtering, the CJK formatter under per-line filtering — so a suppressible finding is exactly one format leaves unfixed. One format-only gap remains: `content.frontmatter-dialect`'s fix rewrites the whole block, so there is no per-line fix to suppress (and the other two frontmatter rules and the missing-title variant carry no fixer at all). Shape out-of-reach findings with `[per-file]` sections instead.
+**No sub-file granularity exists — per-file by nature.** The three frontmatter rules — `content.frontmatter-invalid`, `content.frontmatter-dialect`, `content.frontmatter-missing-key` — assess one frontmatter block as a unit. A comment inside the block is data, never markup, and no comment-rendering position corresponds to any part of it: there is no sub-file scale for a directive to act on, so no extension of the grammar could make these suppressible. Shape both kinds with `[per-file]` sections instead.
 
 ## Render layer
 
@@ -104,7 +106,7 @@ Reported as: `doc.md:1: error: render.math-adjacency: inline math opens inside a
 
 ### `render.math-delimiters` — built-in
 
-Flags an odd number of `$$` delimiters in the document (the last one is reported as unpaired) — a delimiter shape that produces no math token at all, so no renderer ever sees it as math.
+Flags an odd number of `$$` delimiters in the document (the last one is reported as unpaired) — a delimiter shape that produces no math span at all, so no renderer ever sees it as math.
 
 ````markdown
 Display math opens here

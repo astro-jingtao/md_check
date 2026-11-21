@@ -49,12 +49,13 @@
   against the `.md-check.toml` directory.
 
 - `docs/rules.md` now spells out what the `md-check-` directive family
-  can suppress: everything except findings anchored at the top of the
-  document's first non-prose block — the three frontmatter rules, the
-  missing-title variant of `content.required-title` in a document with
-  frontmatter, and an opening unclosed fence, math block, or mermaid
-  fence. The same reach governs format; `content.frontmatter-dialect`'s
-  whole-block rewrite is the one format-only gap.
+  can suppress, and splits the exceptions into two kinds: findings whose
+  anchor no renderable comment can reach (an opening unclosed fence,
+  math block, or mermaid fence; the missing-title variant of
+  `content.required-title` in a document with frontmatter; the
+  whole-block `content.frontmatter-dialect` fix) — a closable gap — and
+  the three frontmatter rules, where no sub-file granularity exists at
+  all because the block is per-file by nature.
 
 - Inline suppression is one mechanism now: `md-check-` HTML comments
   govern every layer, `lint.` rules included — `<!-- md-check-disable
