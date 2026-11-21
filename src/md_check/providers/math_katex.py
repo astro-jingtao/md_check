@@ -1,10 +1,10 @@
 """KaTeX render backend: compile every extracted formula with real KaTeX.
 
 GitHub renders math with KaTeX, so KaTeX's verdict is the renderer's
-verdict. Formulas arrive from the token stream (dollarmath inline and block
-tokens, ``math`` fences) plus the balanced ``\\(...\\)``/``\\[...\\]``
-spans located on prose lines — the latter only while
-``[global.render] latex_delimiters = "parse"``. One shim
+verdict. Formulas arrive from the document scan (inline ``$…$`` spans,
+``$$`` display blocks, ``math`` fences) plus the balanced
+``\\(...\\)``/``\\[...\\]`` spans located on prose lines — the latter
+only while ``[global.render] latex_delimiters = "parse"``. One shim
 process handles a whole batch.
 """
 
@@ -14,8 +14,6 @@ from dataclasses import dataclass
 from importlib.resources import files
 import json
 from pathlib import Path
-
-from markdown_it.token import Token
 
 from md_check.config import Config, effective_render
 from md_check.document import Document, iter_inline_math, latex_delimiter_positions
@@ -83,16 +81,18 @@ def _collect(docs: list[Document], config: Config) -> list[MathItem]:
     for doc in docs:
         render = effective_render(config, str(doc.path))
         items.extend(
-            MathItem(doc, located.line, located.child.content, display=False)
+            MathItem(doc, located.line, located.source, display=False)
             for located in iter_inline_math(doc)
         )
-        for token in doc.tokens:
-            if token.type in ("math_block", "math_block_label"):
-                line = _token_line(token)
-                items.append(MathItem(doc, line, token.content.strip(), display=True))
-            elif token.type == "fence" and _fence_word(token) == "math":
-                line = _token_line(token)
-                items.append(MathItem(doc, line + 1, token.content.strip(), display=True))
+        items.extend(
+            MathItem(doc, block.line, block.content.strip(), display=True)
+            for block in doc.math_blocks
+        )
+        items.extend(
+            MathItem(doc, fence.start_line + 2, fence.content.strip(), display=True)
+            for fence in doc.fences
+            if fence.info == "math"
+        )
         if render.latex_delimiters == "parse":
             items.extend(_latex_spans(doc))
     return items
@@ -126,17 +126,6 @@ def _latex_spans(doc: Document) -> list[MathItem]:
         if content:
             items.append(MathItem(doc, start_line + 1, content, display=display))
     return items
-
-
-def _token_line(token: Token) -> int:
-    """1-based line a token starts on."""
-    return (token.map[0] + 1) if token.map else 1
-
-
-def _fence_word(token: Token) -> str:
-    """First word of a fence's info string, lowercased ('' when absent)."""
-    parts = token.info.strip().split()
-    return parts[0].lower() if parts else ""
 
 
 def _run_shim(package_dir: Path, chunk: list[MathItem]) -> list[dict]:

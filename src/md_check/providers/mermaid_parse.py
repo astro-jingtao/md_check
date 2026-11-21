@@ -40,23 +40,21 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
         The mermaid shim failed to run; propagated from run_node.
     """
     docs = [doc for doc in docs if effective_render(context.config, str(doc.path)).mermaid_engine]
-    diagrams = [
-        (doc, token) for doc in docs for info, token in doc.fenced_blocks() if info == "mermaid"
-    ]
+    diagrams = [(doc, fence) for doc in docs for fence in doc.fences if fence.info == "mermaid"]
     if not diagrams:
         return []
     package_dir = context.runtimes["mermaid"]
     results: list[dict] = []
-    codes = [token.content.strip() for _, token in diagrams]
+    codes = [fence.content.strip() for _, fence in diagrams]
     for start in range(0, len(diagrams), CHUNK_SIZE):
         chunk_codes = codes[start : start + CHUNK_SIZE]
         results.extend(_run_shim(package_dir, chunk_codes))
     findings: list[Finding] = []
-    for (doc, token), result in zip(diagrams, results, strict=True):
+    for (doc, fence), result in zip(diagrams, results, strict=True):
         if result.get("ok"):
             continue
         error = str(result.get("error") or "mermaid parse failed").splitlines()[0]
-        line = (token.map[0] + 1) if token.map else 1
+        line = fence.start_line + 1
         match = _ERROR_LINE_RE.search(error)
         if match:
             line += int(match.group(1)) - 1

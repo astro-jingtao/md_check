@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **BREAKING** — md-check's document model is a self-contained scanner;
+  the markdown-it-py and mdit-py-plugins dependencies are gone. One
+  block pass (container prefixes, fences, `$$` blocks, HTML blocks,
+  setext headings, tables, link reference definitions) plus one inline
+  pass per prose block (code spans, strict `$…$` pairing, links,
+  images, autolinks) locate every rule's anchors directly on the raw
+  lines — the token-arithmetic compensation layer (cursor-aligned span
+  location, backtick-run reconstruction validated against token
+  children, code-span normalization replay, unlocatable-math drops) is
+  deleted. Observable behavior is byte-identical on the differential
+  corpus (97 adversarial documents) except two deliberate corrections:
+  inline-math findings now report the real raw column instead of a
+  content-relative one inside headings, lists, quotes, and table cells
+  (the parser gave inline children no positions), and a code span
+  following an escaped backtick is masked as the code span it is (the
+  old reconstruction-bail left it unmasked).
+
 - **BREAKING** — the lint layer drives the markdownlint npm package as a
   library directly, through a package shim: documents pass as strings
   keyed by absolute paths, rule settings as a plain object, and results

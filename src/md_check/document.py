@@ -1,27 +1,32 @@
-"""Document discovery, parsing, and token-level utilities.
+"""Document discovery, scanning, and line-level utilities.
 
-Every rule is built on the markdown-it token stream. Inline constructs are
-masked from their token spans — math and code spans alike — located in the
-block's raw content and aligned to the raw document lines. Regex scanning
-survives only where no token exists at all: ``$$`` and ``\\(`` shapes the
-parser leaves as plain text, always over prose lines already narrowed by
-token maps and masking.
+Every rule is built on one self-contained scan of the raw text: block
+containers (blockquotes, list items) strip their prefixes, leaf blocks
+(fences, indented code, ``$$`` math, HTML blocks, headings, paragraphs,
+tables) map their line spans, and a single inline pass over each prose
+block's content locates code spans, math spans, links, images, and
+autolinks directly — positions by construction, mapped back onto the raw
+lines they came from. The scan reproduces the CommonMark behaviors the
+rules read: fence and code-span pairing, setext headings, the ``$$``
+block grammar (raw-slice content, blank-line abort), the strict inline
+``$`` pairing (including its position-zero wraparound quirk), paragraph
+interruption (``$$`` blocks and indented code never interrupt), and
+normalized link destinations. Frontmatter is an exclusion zone layered
+on top — its content parses like any other text.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from fnmatch import fnmatch
+from html import entities as _html_entities
 import json
 from pathlib import Path, PurePosixPath
 import re
 import tomllib
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
-from markdown_it import MarkdownIt
-from markdown_it.token import Token
-from mdit_py_plugins.dollarmath import dollarmath_plugin
 import yaml
 
 #: Directory names never descended into during directory discovery.
@@ -29,31 +34,6 @@ SKIP_DIRS = frozenset({"node_modules", "__pycache__"})
 
 #: Extensions picked up when a directory is passed on the command line.
 MARKDOWN_SUFFIXES = (".md", ".markdown")
-
-_HEADING_TAG_RE = re.compile(r"^h([1-6])$")
-
-
-def make_parser() -> MarkdownIt:
-    """Build the shared parser: CommonMark + tables + strict dollarmath.
-
-    The dollarmath configuration (``allow_space=False``,
-    ``allow_digits=False``, ``allow_labels=False``) matches the adjacency
-    core shared by Pandoc ``tex_math_dollars``, the commonmark-hs texmath
-    suite behind GitHub's math pipeline, and Obsidian: opening ``$`` followed
-    by a non-space, closing ``$`` preceded by a non-space and not followed by
-    a digit, pairing scoped to one inline block. Renderers without adjacency
-    rules pair more aggressively, so what this strict configuration
-    tokenizes is exactly the span every math-aware renderer swallows.
-    """
-    md = MarkdownIt("commonmark").enable("table")
-    md.use(
-        dollarmath_plugin,
-        allow_space=False,
-        allow_digits=False,
-        allow_labels=False,
-        allow_blank_lines=False,
-    )
-    return md
 
 
 def github_slug(text: str) -> str:
@@ -152,59 +132,1379 @@ class Heading:
     line: int  # 1-based line of the heading marker
 
 
-def inline_text(token: Token) -> str:
-    """Render the children of an inline token to plain text.
+@dataclass
+class Fence:
+    """One fenced code block on the raw lines.
 
-    Code spans contribute their content; soft and hard breaks contribute a
-    space, matching the text GitHub derives anchors from.
+    ``info`` is the first word of the info string, lowercased; ``content``
+    is the block's lines (container prefixes and the fence's own indent
+    stripped) newline-joined with a trailing newline; the line span is
+    0-based and half-open — an unclosed fence runs to the end of the
+    document, exactly as the parser mapped it.
     """
-    parts: list[str] = []
-    for child in token.children or []:
-        if child.type in ("text", "code_inline", "math_inline", "math_inline_double"):
-            parts.append(child.content)
-        elif child.type in ("softbreak", "hardbreak"):
-            parts.append(" ")
-        elif child.type == "html_inline":
+
+    info: str
+    content: str
+    start_line: int
+    end_line: int
+    marker: str
+    closed: bool
+
+
+@dataclass
+class MathBlock:
+    """One ``$$`` display-math block: raw-slice content and 1-based line.
+
+    ``content`` is the document slice between the delimiters exactly as
+    the parser cut it: the opening line after its ``$$``, the middle
+    lines verbatim (container prefixes included), and the closing line
+    up to its ``$$``.
+    """
+
+    content: str
+    line: int
+
+
+@dataclass(frozen=True)
+class InlineMath:
+    """One inline math span located in its prose block's content.
+
+    ``source`` is the math between the dollars; ``block`` is the block
+    content the offset indexes into (the adjacency rule reads the
+    character before the opening ``$`` there); ``line``/``col`` are the
+    1-based raw position of the opening ``$``.
+    """
+
+    source: str
+    block: str
+    offset: int
+    line: int
+    col: int
+
+
+@dataclass(frozen=True)
+class Image:
+    """One image with its rendered alt text and 1-based block line."""
+
+    alt: str
+    line: int
+
+
+@dataclass(frozen=True)
+class ProseLine:
+    """One prose line: the raw text, its masked view, and the inline spans.
+
+    ``spans`` are the 0-based ``[start, end)`` column ranges of the inline
+    code spans and inline math spans on this line — the regions ``masked``
+    blanks out. Rules that must see the raw line use them as protected
+    zones instead of the mask.
+    """
+
+    index: int  # 0-based document line
+    text: str
+    masked: str
+    spans: list[tuple[int, int]]
+
+
+# ---------------------------------------------------------------------------
+# Inline pass
+# ---------------------------------------------------------------------------
+
+#: ASCII punctuation — the set CommonMark's backslash escapes resolve.
+_ASCII_PUNCT = frozenset(r"""!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~""")
+
+#: Whitespace the strict math pairing treats as blank: the parser's
+#: isWhiteSpace — the C0 controls a space can be, space, no-break space.
+_ADJ_SPACE = frozenset("\t\n\v\f\r \xa0")
+
+_AUTOLINK_RE = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]*>")
+_EMAIL_AUTOLINK_RE = re.compile(
+    r"<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+    r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+    r"(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*>"
+)
+_ENTITY_RE = re.compile(r"^&(?:#[xX][0-9a-fA-F]+|#[0-9]+|[A-Za-z][A-Za-z0-9]*);")
+_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>")
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+
+#: Named entities with the semicolon — the forms CommonMark decodes.
+_NAMED_ENTITIES = {name: text for name, text in _html_entities.html5.items() if name.endswith(";")}
+
+
+@dataclass
+class _InlineEvent:
+    """One located inline construct, in content-offset terms.
+
+    ``kind`` is ``code`` or ``math`` for masking spans (delimiters
+    included); ``source`` is the math between dollars; ``href``/``alt``
+    carry link and image results; ``text`` pieces accumulate rendered
+    text (headings, alt) in order.
+    """
+
+    kind: str
+    start: int
+    end: int
+    source: str = ""
+
+
+def _backslash_escape_at(src: str, pos: int) -> bool:
+    """True when an odd backslash run sits immediately before ``pos``."""
+    count = 0
+    index = pos - 1
+    while index >= 0 and src[index] == "\\":
+        count += 1
+        index -= 1
+    return count % 2 == 1
+
+
+def _try_math(src: str, pos: int) -> tuple[int, int, str] | None:
+    """One strict inline ``$…$`` span at ``pos``: (start, end, source).
+
+    The checks replicate the parser's rule in order, including its
+    quirks: the character before an opening ``$`` at content offset 0 is
+    the content's LAST character (the Python negative-index the port
+    inherited), a whitespace just before a closing ``$`` fails the whole
+    match (no continued search), and empty content fails it too.
+    """
+    length = len(src)
+    previous = src[pos - 1] if pos > 0 else (src[length - 1] if length else "")
+    if pos + 1 >= length or src[pos + 1] in _ADJ_SPACE or previous.isdigit():
+        return None
+    if _backslash_escape_at(src, pos):
+        return None
+    end = _unescaped_dollar(src, pos + 1)
+    source = src[pos + 1 : end] if end != -1 else ""
+    if (
+        end == -1
+        or src[end - 1] in _ADJ_SPACE
+        or (end + 1 < length and src[end + 1].isdigit())
+        or not source
+    ):
+        return None
+    return pos, end + 1, source
+
+
+def _unescaped_dollar(src: str, pos: int) -> int:
+    """The next ``$`` at or after ``pos`` that no backslash run escapes."""
+    end = src.find("$", pos)
+    while end != -1 and _backslash_escape_at(src, end):
+        end = src.find("$", end + 1)
+    return end
+
+
+def _normalize_code_span(raw: str) -> str:
+    """The parser's code-span content normalization.
+
+    Newlines become spaces; a string that both starts and ends with a
+    space without consisting entirely of spaces loses one space on each
+    side.
+    """
+    flattened = raw.replace("\n", " ")
+    if len(flattened) >= 2 and flattened[0] == " " and flattened[-1] == " " and flattened.strip():
+        return flattened[1:-1]
+    return flattened
+
+
+def _decode_entity(text: str) -> str:
+    """One entity reference's decoded character, or None."""
+    match = _ENTITY_RE.match(text)
+    if match is None:
+        return None
+    body = match.group(0)[1:-1]
+    if body.startswith("#"):
+        digits = body.removeprefix("#").lstrip("xX")
+        code = int(digits, 16) if body[1:2] in "xX" else int(digits)
+    else:
+        return _NAMED_ENTITIES.get(body + ";")
+    if code == 0 or code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+        return "�"
+    return chr(code)
+
+
+def _normalize_href(dest: str) -> str:
+    """A normalized link destination: valid ``%XX`` decode, the rest
+    percent-encode (UTF-8), the parser's keep-set literal."""
+    return quote(unquote(dest), safe=_HREF_SAFE)
+
+
+#: Characters a normalized destination keeps literally.
+_HREF_SAFE = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$&'()*+,-./:;=?@_~`"
+
+
+@dataclass
+class _PendingBracket:
+    """One open ``[`` or ``![`` in the inline pass."""
+
+    image: bool
+    start: int
+    active: bool = True
+    alt: list[str] = field(default_factory=list)
+
+
+@dataclass
+class _InlineResult:
+    """Everything the inline pass located in one prose unit."""
+
+    code_spans: list[tuple[int, int]] = field(default_factory=list)
+    math: list[tuple[int, int, str]] = field(default_factory=list)  # (start, end, source)
+    links: list[str] = field(default_factory=list)
+    images: list[str] = field(default_factory=list)  # rendered alt texts
+    text: str = ""
+
+
+class _InlineWalker:
+    """The inline pass over one prose unit's content.
+
+    Rules run positionally, the parser's order: math before escape, then
+    escape, backticks, brackets, autolinks, raw HTML, entities, text.
+    Text inside an image's brackets accumulates into the image's alt
+    buffer only; text inside links and everything else flows into the
+    rendered text, matching what the parser's children carry.
+    """
+
+    def __init__(self, src: str, defs: dict[str, str]) -> None:
+        self.src = src
+        self.defs = defs
+        self.pos = 0
+        self.result = _InlineResult()
+        self.parts: list[str] = []
+        self.pending: list[_PendingBracket] = []
+        self.image_depth = 0
+
+    def run(self) -> _InlineResult:
+        """Walk the content and return everything located."""
+        length = len(self.src)
+        while self.pos < length:
+            char = self.src[self.pos]
+            if char == "$":
+                self._dollar()
+            elif char == "\\":
+                self._escape()
+            elif char == "`":
+                self._backtick()
+            elif char in "[]!" and self._bracket_char(char):
+                pass
+            elif char == "<":
+                self._angle()
+            elif char == "&":
+                self._entity()
+            elif char == "\n":
+                self._emit(" ")  # soft and hard breaks render alike here
+                self.pos += 1
+            else:
+                nxt = _next_special(self.src, self.pos + 1)
+                self._emit(self.src[self.pos : nxt])
+                self.pos = nxt
+        self.result.text = "".join(self.parts)
+        return self.result
+
+    def _emit(self, value: str) -> None:
+        """Text flows to the innermost open image's alt, else to the render.
+
+        The parser's children are flat: everything inside an image's
+        brackets belongs to that image's alt (nested images swallow their
+        own text), and image content never reaches the rendered text of
+        the block — links' text does.
+        """
+        for bracket in reversed(self.pending):
+            if bracket.image:
+                bracket.alt.append(value)
+                return
+        self.parts.append(value)
+
+    def _dollar(self) -> None:
+        math = _try_math(self.src, self.pos)
+        if math is None:
+            self._emit("$")
+            self.pos += 1
+            return
+        start, end, source = math
+        if not self.image_depth:
+            self.result.math.append((start, end, source))
+            self._emit(source)
+        # Math inside an image's alt is invisible to every rule: no span,
+        # no formula, and the alt text drops it.
+        self.pos = end
+
+    def _escape(self) -> None:
+        following = self.src[self.pos + 1 : self.pos + 2]
+        if following and following in _ASCII_PUNCT:
+            self._emit(following)
+            self.pos += 2
+        elif following == "\n":
+            self._emit(" ")  # a backslash line break renders as a break
+            self.pos += 2
+        else:
+            self._emit("\\")
+            self.pos += 1
+
+    def _backtick(self) -> None:
+        run = len(self.src[self.pos :]) - len(self.src[self.pos :].lstrip("`"))
+        close = _find_backtick_run(self.src, self.pos + run, run)
+        if close is None:
+            self._emit("`")
+            self.pos += 1
+            return
+        if not self.image_depth:
+            self.result.code_spans.append((self.pos, close + run))
+        self._emit(_normalize_code_span(self.src[self.pos + run : close]))
+        self.pos = close + run
+
+    def _angle(self) -> None:
+        """Autolinks become links; raw inline HTML is skipped; a lone
+        ``<`` stays text."""
+        autolink = _AUTOLINK_RE.match(self.src, self.pos)
+        email = _EMAIL_AUTOLINK_RE.match(self.src, self.pos)
+        for match, prefix in ((autolink, ""), (email, "mailto:")):
+            if match is None:
+                continue
+            label = match.group(0)[1:-1]
+            self.result.links.append(prefix + label if prefix else _normalize_href(label))
+            self._emit(label)
+            self.pos = match.end()
+            return
+        skipped = _skip_html(self.src, self.pos)
+        if skipped is not None:
+            self.pos = skipped
+            return
+        self._emit("<")
+        self.pos += 1
+
+    def _entity(self) -> None:
+        decoded = _decode_entity(self.src[self.pos :])
+        if decoded is None:
+            self._emit("&")
+            self.pos += 1
+            return
+        match = _ENTITY_RE.match(self.src[self.pos :])
+        self._emit(decoded)
+        self.pos += len(match.group(0))
+
+    def _bracket_char(self, char: str) -> bool:
+        """Handle one ``[``, ``![``, or ``]``; False when not bracket
+        syntax and the caller should treat the character as text."""
+        if char == "!":
+            if self.src[self.pos + 1 : self.pos + 2] != "[":
+                return False
+            self.pending.append(_PendingBracket(image=True, start=self.pos))
+            self.image_depth += 1
+            self.pos += 2
+            return True
+        if char == "[":
+            self.pending.append(_PendingBracket(image=False, start=self.pos))
+            self.pos += 1
+            return True
+        if not self.pending:
+            return False
+        self._close_bracket()
+        return True
+
+    def _close_bracket(self) -> None:
+        """Resolve one ``]`` against its pending opener."""
+        bracket = self.pending[-1]
+        pos = self.pos
+        if bracket.image:
+            self.image_depth -= 1
+        label_raw = self.src[bracket.start + (2 if bracket.image else 1) : pos]
+        href, used = self._link_target(label_raw, pos + 1)
+        nested_in_image = any(open_.image for open_ in self.pending[:-1])
+        self.pending.pop()
+        if href is None or (not bracket.active and not bracket.image):
+            if bracket.image:
+                self._emit("".join(bracket.alt))
+            self._emit("]")
+            self.pos = pos + 1
+            return
+        if not nested_in_image:
+            # The parser's children are flat: constructs inside an image's
+            # alt never surface as links, images, or spans.
+            if bracket.image:
+                self.result.images.append("".join(bracket.alt))
+            if href:
+                self.result.links.append(href)  # images are link targets too
+        for outer in self.pending:  # links cannot nest
+            outer.active = False
+        self.pos = used
+
+    def _link_target(self, label_raw: str, pos: int) -> tuple[str | None, int]:
+        """The href and end position of one link/image at a ``]``."""
+        inline = _dest_after(self.src, pos)
+        if inline is not None:
+            return inline
+        reference = _reference_after(self.src, pos, label_raw)
+        if reference is not None:
+            after, key = reference
+            return self.defs.get(key), after
+        key = _ref_key(_unescape_label(label_raw))
+        return self.defs.get(key), pos + 1
+
+
+def _scan_inline(src: str, defs: dict[str, str]) -> _InlineResult:
+    """Walk one prose unit's content the way the parser's inline pass does."""
+    return _InlineWalker(src, defs).run()
+
+
+_SPECIAL_CHARS = frozenset("$\\`[]!<&\n")
+
+
+def _next_special(src: str, pos: int) -> int:
+    """The next inline-special character at or after ``pos``."""
+    index = pos
+    while index < len(src) and src[index] not in _SPECIAL_CHARS:
+        index += 1
+    return max(index, pos)
+
+
+def _find_backtick_run(src: str, pos: int, run: int) -> int | None:
+    """The start of the next backtick run of exactly ``run`` backticks."""
+    index = pos
+    length = len(src)
+    while index < length:
+        if src[index] != "`":
+            index += 1
             continue
-    return "".join(parts)
+        start = index
+        while index < length and src[index] == "`":
+            index += 1
+        if index - start == run:
+            return start
+    return None
+
+
+def _skip_html(src: str, pos: int) -> int | None:
+    """Consume one raw inline HTML construct at ``pos``, or None."""
+    comment = _HTML_COMMENT_RE.match(src, pos)
+    if comment is not None:
+        return comment.end()
+    match = _HTML_TAG_RE.match(src, pos)
+    if match is not None:
+        return match.end()
+    if src.startswith("<?", pos):
+        end = src.find("?>", pos + 2)
+        return end + 2 if end != -1 else None
+    if src.startswith("<![CDATA[", pos):
+        end = src.find("]]>", pos + 9)
+        return end + 3 if end != -1 else None
+    return None
+
+
+def _dest_after(src: str, pos: int) -> tuple[str, int] | None:
+    """An inline destination (with optional title) after ``](``:
+    (href, end position) or None when the parentheses do not close."""
+    if pos >= len(src) or src[pos] != "(":
+        return None
+    index = _skip_space(src, pos + 1)
+    if index < len(src) and src[index] == "<":
+        close = src.find(">", index)
+        if close == -1 or "\n" in src[index:close]:
+            return None
+        destination = src[index + 1 : close]
+        index = close + 1
+    else:
+        destination, index = _bare_dest(src, index)
+    index = _skip_space(src, index)
+    index = _skip_title(src, index)
+    index = _skip_space(src, index)
+    if index >= len(src) or src[index] != ")":
+        return None
+    return _normalize_href(_unescape_label(destination)), index + 1
+
+
+def _skip_space(src: str, pos: int) -> int:
+    """Past any inline whitespace."""
+    while pos < len(src) and src[pos] in " \t\n":
+        pos += 1
+    return pos
+
+
+def _bare_dest(src: str, pos: int) -> tuple[str, int]:
+    """A bare destination: until whitespace or an unbalanced ``)``."""
+    start = pos
+    depth = 0
+    while pos < len(src):
+        char = src[pos]
+        if char == "\\" and pos + 1 < len(src):
+            pos += 2
+            continue
+        if char in " \t\n":
+            break
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == 0:
+                break
+            depth -= 1
+        pos += 1
+    return src[start:pos], pos
+
+
+def _skip_title(src: str, pos: int) -> int:
+    """Past a quoted or parenthesized title when one starts at ``pos``."""
+    if pos >= len(src) or src[pos] not in "\"'(":
+        return pos
+    closer = {"'": "'", '"': '"', "(": ")"}[src[pos]]
+    end = src.find(closer, pos + 1)
+    return end + 1 if end != -1 else pos
+
+
+def _reference_after(src: str, pos: int, label_raw: str) -> tuple[int, str] | None:
+    """A full (``[text][label]``) or collapsed (``[text][]``) reference."""
+    if pos >= len(src) or src[pos] != "[":
+        return None
+    close = src.find("]", pos + 1)
+    if close == -1:
+        return None
+    inner = src[pos + 1 : close]
+    key = _ref_key(_unescape_label(inner if inner.strip() else label_raw))
+    return close + 1, key
+
+
+def _unescape_label(text: str) -> str:
+    """Resolve backslash escapes in a label or destination."""
+    return re.sub(r"\\(.)", r"\1", text)
+
+
+def _ref_key(label: str) -> str:
+    """The lookup key of a reference label (whitespace folded, lowered)."""
+    return re.sub(r"\s+", " ", label).strip().lower()
+
+
+# ---------------------------------------------------------------------------
+# Block scan
+# ---------------------------------------------------------------------------
+
+_MATH_OPEN_RE = re.compile(r"^\$\$")
+_ATX_RE = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]|$)")
+_THEMATIC_RE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+_SETEXT_RE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_QUOTE_PREFIX_RE = re.compile(r" {0,3}> ?")
+_LIST_MARKER_RE = re.compile(r"^(\d{1,9}[.)]|[-+*])([ \t]*)")
+_TYPE1_TAGS = ("script", "pre", "style", "textarea")
+
+_HTML_BLOCK_TAGS = frozenset(
+    [
+        "address",
+        "article",
+        "aside",
+        "base",
+        "basefont",
+        "blockquote",
+        "body",
+        "caption",
+        "center",
+        "col",
+        "colgroup",
+        "dd",
+        "details",
+        "dialog",
+        "dir",
+        "div",
+        "dl",
+        "dt",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "footer",
+        "form",
+        "frame",
+        "frameset",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "head",
+        "header",
+        "hr",
+        "html",
+        "iframe",
+        "legend",
+        "li",
+        "link",
+        "main",
+        "menu",
+        "menuitem",
+        "nav",
+        "noframes",
+        "ol",
+        "optgroup",
+        "option",
+        "p",
+        "param",
+        "search",
+        "section",
+        "source",
+        "summary",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "title",
+        "tr",
+        "track",
+        "ul",
+    ]
+)
+
+
+def _tab_colmaps(line: str) -> tuple[str, list[int]]:
+    """The line with tabs expanded to 4-column stops, and the map from
+    expanded column to raw index."""
+    if "\t" not in line:
+        return line, list(range(len(line) + 1))
+    expanded: list[str] = []
+    colmap: list[int] = [0]
+    for raw, char in enumerate(line):
+        if char == "\t":
+            width = 4 - ((len(colmap) - 1) % 4)
+            expanded.append(" " * width)
+            colmap.extend([raw] * width)
+        else:
+            expanded.append(char)
+            colmap.append(raw)
+    colmap[-1] = len(line)
+    return "".join(expanded), colmap
+
+
+@dataclass
+class _ProseUnit:
+    """One inline-scan unit: a block's content mapped onto the raw lines.
+
+    ``content`` is what the inline pass walks (container prefixes
+    stripped, lines newline-joined); ``first_line`` is the 0-based raw
+    line its block opens on — the line links and images report. Each
+    entry of ``lines`` is ``(raw line index, raw base column, colmap)``
+    for one content line; a colmap (table cells only) maps each content
+    column to its raw column, other lines map linearly from the base.
+    """
+
+    content: str
+    first_line: int
+    lines: list[tuple[int, int, list[int] | None]] = field(default_factory=list)
+
+
+@dataclass
+class _HeadingDraft:
+    """One heading awaiting its rendered text from the inline pass."""
+
+    level: int
+    line: int  # 1-based
+    unit: int  # id() of the prose unit carrying the text
+
+
+class _Scanner:
+    """One pass over the raw lines producing the block structure.
+
+    The walk keeps a container stack (blockquote markers, list-item
+    content indents, both in expanded columns) and one open leaf at a
+    time, mirroring the parser's dispatch: indented code, ``$$`` math,
+    fences, HTML blocks, ATX headings, thematic breaks, setext
+    underlines, list items, blockquotes, tables, then the paragraph
+    fallback with its lazy continuation. Interruption matches the
+    parser's paragraph chain exactly: ``$$`` blocks and indented code
+    never interrupt a paragraph; fences, headings, thematic breaks,
+    quotes, non-empty list items, and HTML blocks do.
+    """
+
+    def __init__(self, lines: list[str]) -> None:
+        self.lines = lines
+        self.expanded: list[str] = []
+        self.colmaps: list[list[int]] = []
+        for line in lines:
+            text, colmap = _tab_colmaps(line)
+            self.expanded.append(text)
+            self.colmaps.append(colmap)
+        self.fences: list[Fence] = []
+        self.math_blocks: list[MathBlock] = []
+        self.code_lines: set[int] = set()
+        self.html_lines: set[int] = set()
+        self.headings: list[_HeadingDraft] = []
+        self.units: list[_ProseUnit] = []
+        self.link_defs: dict[str, str] = {}
+        #: Container stack: ("quote", 0) or ("item", content_indent).
+        self.containers: list[tuple[str, int]] = []
+        #: Open leaf: (kind, data) for fence/math/html/code, or None.
+        self.leaf: tuple[str, dict] | None = None
+        self.para: _ProseUnit | None = None
+        #: Lines where a $$ block was rejected (blank-line abort rewind).
+        self.math_rejected: set[int] = set()
+
+    # -- container stripping -------------------------------------------------
+
+    def _raw_at(self, index: int, visual: int) -> int:
+        """Raw column of a visual column on one line."""
+        return min(visual, len(self.lines[index]))
+
+    def _view(self, index: int) -> tuple[str, int] | None:
+        """Content after container prefixes, and its base visual column.
+
+        None when the line does not fit the innermost container — the
+        caller either lazily continues a paragraph with it or pops
+        containers until it fits.
+        """
+        line = self.expanded[index]
+        column = 0
+        for kind, indent in self.containers:
+            if kind == "quote":
+                match = _QUOTE_PREFIX_RE.match(line, column)
+                if match is None:
+                    return None
+                column = match.end()
+            else:
+                rest = line[column:]
+                spaces = len(rest) - len(rest.lstrip(" "))
+                if spaces >= indent or not rest.strip():
+                    column += min(spaces, indent)
+                else:
+                    return None
+        return line[column:], column
+
+    def _pop_to_fit(self, index: int) -> None:
+        while self.containers and self._view(index) is None:
+            self.containers.pop()
+
+    # -- main walk -----------------------------------------------------------
+
+    def scan(self) -> None:
+        index = 0
+        total = len(self.lines)
+        while index < total:
+            index = self._line(index)
+        if self.leaf is not None and self.leaf[0] == "math":
+            # No closer ever arrived: the parser's rule fails without its
+            # end marker — the lines are ordinary prose after a rewind.
+            data = self.leaf[1]
+            self._abort_math(data)
+            index = data["start"]
+            while index < total:
+                index = self._line(index)
+        self._close_para()
+
+    def _line(self, index: int) -> int:
+        view = self._view(index)
+        if view is None:
+            self._pop_to_fit(index)
+            view = self._view(index)
+            assert view is not None
+            if self.para is not None and self._lazy_continues(self.lines[index]):
+                # The line starts no block, so the paragraph swallows it
+                # raw — lazy continuation past closed containers.
+                self._append_para(index, self.lines[index], 0)
+                return index + 1
+            self._close_para()
+        content, column = view
+        if self.leaf is not None:
+            return self._leaf_line(index, content, column)
+        if not content.strip():
+            self._close_para()
+            return index + 1
+        if self.para is not None:
+            consumed = self._para_line(index, content, column)
+        else:
+            consumed = self._start_block(index, content, column)
+        if consumed is not None:
+            return consumed
+        if self.para is None:
+            self._open_para(index, content, column)
+        else:
+            self._append_para(index, content, column)
+        return index + 1
+
+    def _lazy_continues(self, raw_line: str) -> bool:
+        """True when a misfit line still lazily continues the paragraph.
+
+        Lazy continuation carries a paragraph past closed containers, but
+        never past a line that starts any block at all — a fresh list
+        item (even one that could not interrupt a paragraph at the same
+        level), a fence, a heading, anything.
+        """
+        if not raw_line.strip():
+            return False
+        line, _ = _tab_colmaps(raw_line)
+        stripped = line.lstrip(" ")
+        if len(line) - len(stripped) >= 4:
+            return False
+        return not (
+            _FENCE_OPEN_RE.match(line) is not None
+            or _ATX_RE.match(line) is not None
+            or _THEMATIC_RE.match(line) is not None
+            or _QUOTE_PREFIX_RE.match(line) is not None
+            or _LIST_MARKER_RE.match(stripped) is not None
+            or _MATH_OPEN_RE.match(stripped) is not None
+            or self._html_start(line, interrupting=False) is not None
+        )
+
+    def _is_interrupt(self, raw_line: str) -> bool:
+        """Whether a raw line starts a block that can interrupt a paragraph."""
+        line, _ = _tab_colmaps(raw_line)
+        stripped = line.lstrip(" ")
+        if len(line) - len(stripped) >= 4:
+            return False
+        if (match := _FENCE_OPEN_RE.match(line)) is not None:
+            return not (match.group(1)[0] == "`" and "`" in match.group(2))
+        if (
+            _ATX_RE.match(line) is not None
+            or _THEMATIC_RE.match(line) is not None
+            or _QUOTE_PREFIX_RE.match(line) is not None
+            or self._html_start(line, interrupting=True) is not None
+        ):
+            return True
+        return self._is_list_interrupt(stripped)
+
+    @staticmethod
+    def _is_list_interrupt(stripped: str) -> bool:
+        """An empty list item never interrupts; an ordered one must be "1."."""
+        marker = _LIST_MARKER_RE.match(stripped)
+        if marker is None:
+            return False
+        ordered = marker.group(1)[0].isdigit()
+        return (not ordered or marker.group(1)[:-1] == "1") and bool(
+            stripped[marker.end() :].strip()
+        )
+
+    # -- paragraphs ----------------------------------------------------------
+
+    def _para_line(self, index: int, content: str, column: int) -> int | None:
+        """Handle one line arriving while a paragraph is open."""
+        if (match := _SETEXT_RE.match(content)) is not None and not self._para_is_defs():
+            level = 1 if match.group(1)[0] == "=" else 2
+            self._register_setext(level, index)
+            self._close_para()
+            return index + 1
+        if (
+            _is_delim_row(content)
+            and len(self.para.lines) == 1
+            and _table_shape_matches(self.para.content, content)
+        ):
+            return self._make_table(index)
+        if self._is_interrupt(self.lines[index]):
+            self._close_para()
+            return index  # re-dispatch the same line as a block start
+        return None
+
+    def _register_setext(self, level: int, index: int) -> None:
+        """The closed paragraph becomes a heading; its unit stays prose."""
+        assert self.para is not None
+        self.headings.append(_HeadingDraft(level, self.para.first_line + 1, id(self.para)))
+
+    def _para_is_defs(self) -> bool:
+        """True when every paragraph line so far is a link definition."""
+        assert self.para is not None
+        lines = self.para.content.split("\n")
+        if not lines:
+            return False
+        return all(_parse_link_def(line) is not None for line in lines)
+
+    def _open_para(self, index: int, content: str, column: int) -> None:
+        base = self._raw_at(index, column)
+        self.para = _ProseUnit(content, index, [(index, base, None)])
+        self.units.append(self.para)
+
+    def _append_para(self, index: int, text: str, column: int) -> None:
+        base = self._raw_at(index, column)
+        assert self.para is not None
+        self.para.content += "\n" + text
+        self.para.lines.append((index, base, None))
+
+    def _close_para(self) -> None:
+        if self.para is None:
+            return
+        self._strip_link_defs(self.para)
+        self.para = None
+
+    def _strip_link_defs(self, unit: _ProseUnit) -> None:
+        """Peel leading link reference definitions off a closing paragraph."""
+        lines = unit.content.split("\n")
+        kept = [
+            line
+            for line in lines
+            if not (definition := _parse_link_def(line)) or not self._keep_def(definition)
+        ]
+        consumed = len(lines) - len(kept)
+        if consumed:
+            unit.content = "\n".join(kept)
+            unit.lines = unit.lines[consumed:]
+
+    def _keep_def(self, definition: tuple[str, str]) -> bool:
+        """Record one definition; leading defs always peel off."""
+        label, dest = definition
+        self.link_defs.setdefault(_ref_key(_unescape_label(label)), _normalize_href(dest))
+        return True
+
+    # -- block starts ----------------------------------------------------------
+
+    def _start_block(self, index: int, content: str, column: int) -> int | None:
+        stripped = content.lstrip(" ")
+
+        consumed = self._try_leaf_block(index, content, stripped, column)
+        if consumed is not None:
+            return consumed
+
+        if _QUOTE_PREFIX_RE.match(content) is not None:
+            self.containers.append(("quote", 0))
+            return index  # re-dispatch under the new container
+
+        if (marker := _LIST_MARKER_RE.match(stripped)) is not None:
+            self._open_list_item(index, content, column, marker)
+            return index + 1
+
+        if _is_delim_row(stripped) and index + 1 < len(self.lines):
+            below = self._view(index + 1)
+            if below is not None and _is_delim_row(below[0]):
+                self._open_para(index, content, column)
+                return index + 1  # the next line converts it to a table
+        return None
+
+    def _try_leaf_block(self, index: int, content: str, stripped: str, column: int) -> int | None:
+        """The leaf-block starts on one line, in the parser's dispatch
+        order: indented code, ``$$`` math, fences, HTML blocks, ATX
+        headings, thematic breaks."""
+        indent = len(content) - len(stripped)
+        if indent >= 4:
+            self.leaf = ("code", {"pending_blank": None})
+            self.code_lines.add(index)
+            return index + 1
+        if index not in self.math_rejected and _MATH_OPEN_RE.match(stripped):
+            consumed = self._try_math_block(index, content, stripped, column)
+            if consumed is not None:
+                return consumed
+        if (match := _FENCE_OPEN_RE.match(content)) is not None and not (
+            match.group(1)[0] == "`" and "`" in match.group(2)
+        ):
+            self._open_fence(index, match, column)
+            return index + 1
+        condition = self._html_start(content, interrupting=False)
+        if condition is not None:
+            self.leaf = ("html", {"condition": condition})
+            self.html_lines.add(index)
+            if self._html_closes(content.lstrip(" "), condition):
+                self.leaf = None
+            return index + 1
+        if (match := _ATX_RE.match(content)) is not None:
+            self._atx_heading(index, match, column)
+            return index + 1
+        return index + 1 if _THEMATIC_RE.match(content) is not None else None
+
+    # -- leaf blocks -----------------------------------------------------------
+
+    def _leaf_line(self, index: int, content: str, column: int) -> int:
+        kind, data = self.leaf
+        stripped = content.lstrip(" ")
+        if kind == "fence":
+            return self._fence_line(index, stripped, data)
+        if kind == "math":
+            return self._math_leaf_line(index, content, column, stripped, data)
+        if kind == "html":
+            if stripped:
+                self.html_lines.add(index)  # the closing line is part of the block
+            if self._html_closes(stripped, data["condition"]):
+                self.leaf = None
+            return index + 1
+        return self._code_line(index, content, stripped, data)
+
+    def _fence_line(self, index: int, stripped: str, data: dict) -> int:
+        fence: Fence = data["fence"]
+        closer = rf"^{re.escape(fence.marker[0])}{{{len(fence.marker)},}}[ \t]*$"
+        if re.match(closer, stripped):
+            fence.closed = True
+            fence.end_line = index + 1
+            fence.content = "".join(part + "\n" for part in data["parts"])
+            self.code_lines.update(range(fence.start_line, index + 1))
+            self.leaf = None
+        else:
+            fence.end_line = index + 1
+            self.code_lines.add(index)
+            data["parts"].append(self._fence_view(index, data["visual"]))
+        return index + 1
+
+    def _fence_view(self, index: int, fence_visual: int) -> str:
+        """One fence body line: container prefixes and fence indent off."""
+        view = self._view(index)
+        if view is None:
+            return self.lines[index]  # a lazy fence body line stays raw
+        _, column = view
+        line = self.expanded[index][column:]
+        indent = len(line) - len(line.lstrip(" "))
+        dedent = min(indent, max(fence_visual - column, 0))
+        return self.lines[index][self._raw_at(index, column + dedent) :]
+
+    def _open_fence(self, index: int, match: re.Match, column: int) -> None:
+        marker = match.group(1)
+        info = match.group(2).strip().split()
+        fence = Fence(
+            info=info[0].lower() if info else "",
+            content="",
+            start_line=index,
+            end_line=index + 1,
+            marker=marker,
+            closed=False,
+        )
+        self.leaf = ("fence", {"fence": fence, "marker": marker, "parts": [], "visual": column})
+        self.fences.append(fence)
+        self.code_lines.add(index)
+
+    def _try_math_block(self, index: int, content: str, stripped: str, column: int) -> int | None:
+        """Open (and maybe close) a ``$$`` block at one line."""
+        line = self.expanded[index]
+        text = stripped.strip()
+        leading = len(content) - len(content.lstrip(" "))
+        if len(text) > 3 and text.endswith("$$"):
+            tshift = column + leading
+            start = self._raw_at(index, tshift + 2)
+            end = self._raw_at(index, len(line) - 2 - ((len(line) - tshift) - len(text)))
+            self.math_blocks.append(MathBlock(self.lines[index][start:end], index + 1))
+            self.code_lines.add(index)
+            return index + 1
+        open_visual = column + leading + 2
+        block = MathBlock("", index + 1)
+        self.leaf = (
+            "math",
+            {
+                "start": index,
+                "open_raw": self._raw_at(index, open_visual),
+                "block": block,
+            },
+        )
+        self.math_blocks.append(block)
+        self.code_lines.add(index)
+        return index + 1
+
+    def _math_leaf_line(
+        self, index: int, content: str, column: int, stripped: str, data: dict
+    ) -> int:
+        if not stripped:
+            # A blank line aborts the block: rewind the scan to prose.
+            self._abort_math(data)
+            return data["start"]
+        if stripped.rstrip().endswith("$$"):
+            data["block"].content = self._math_content(index, column, stripped, data)
+            self.code_lines.update(range(data["start"], index + 1))
+            self.leaf = None
+        else:
+            self.code_lines.add(index)
+        return index + 1
+
+    def _abort_math(self, data: dict) -> None:
+        """Unwind a $$ block that never closed: prose lines again."""
+        self.leaf = None
+        self.math_rejected.add(data["start"])
+        self.math_blocks.remove(data["block"])
+        for line in range(data["start"], len(self.lines)):
+            self.code_lines.discard(line)
+
+    def _math_content(self, close_index: int, column: int, stripped: str, data: dict) -> str:
+        """A multi-line $$ block's content: the raw slice between delimiters.
+
+        The opening line contributes from after its ``$$``; middle lines
+        are verbatim (container prefixes included); the closing line
+        contributes up to its ``$$``.
+        """
+        parts = [self.lines[data["start"]][data["open_raw"] :]]
+        parts.extend(self.lines[data["start"] + 1 : close_index])
+        body = self.expanded[close_index][column:].rstrip()
+        cut = body.rfind("$$")
+        parts.append(self.lines[close_index][: self._raw_at(close_index, column + cut)])
+        return "\n".join(parts)
+
+    def _html_start(self, content: str, interrupting: bool) -> str | None:
+        """The HTML block condition a line starts, or None."""
+        stripped = content.lstrip(" ")
+        lower = stripped.lower()
+        for prefix, condition in (
+            ("<!--", "comment"),
+            ("<?", "pi"),
+            ("<![cdata[", "cdata"),
+        ):
+            if lower.startswith(prefix):
+                return condition
+        if re.match(r"^<![A-Za-z]", stripped):
+            return "decl"
+        for tag in _TYPE1_TAGS:
+            if re.match(rf"<{tag}(?:[\s>]|/>)", lower):
+                return f"type1-{tag}"
+        condition = self._block_tag_condition(stripped)
+        if condition is not None:
+            return condition
+        if not interrupting:
+            tag = _HTML_TAG_RE.match(stripped)
+            if tag is not None and stripped[tag.end() :] == "":
+                return "blank"
+        return None
+
+    @staticmethod
+    def _block_tag_condition(stripped: str) -> str | None:
+        """The type-6 condition: a known block-level tag name open."""
+        match = re.match(r"</?([A-Za-z][A-Za-z0-9-]*)", stripped)
+        if match is None:
+            return None
+        after = stripped[match.end() :]
+        if match.group(1).lower() in _HTML_BLOCK_TAGS and (
+            after == "" or after[0] in " \t>" or after.startswith("/>")
+        ):
+            return "blank"
+        return None
+
+    def _html_closes(self, stripped: str, condition: str) -> bool:
+        """Whether one line satisfies an open HTML block's end condition."""
+        lower = stripped.lower()
+        if condition == "comment":
+            return "-->" in stripped
+        if condition == "pi":
+            return "?>" in stripped
+        if condition == "cdata":
+            return "]]>" in stripped
+        if condition == "decl":
+            return ">" in stripped[2:]
+        if condition.startswith("type1-"):
+            return f"</{condition.split('-', 1)[1]}" in lower
+        return not stripped.strip()  # blank-line conditions end BEFORE the blank
+
+    def _code_line(self, index: int, content: str, stripped: str, data: dict) -> int:
+        """Indented code: blanks are provisional until content returns."""
+        if not stripped:
+            data["pending_blank"] = index
+            self.code_lines.add(index)
+            return index + 1
+        if len(content) - len(stripped) >= 4:
+            data["pending_blank"] = None
+            self.code_lines.add(index)
+            return index + 1
+        if data.get("pending_blank") is not None:
+            self.code_lines.discard(data["pending_blank"])
+            data["pending_blank"] = None
+        self.leaf = None
+        return index  # re-dispatch the line outside the code block
+
+    # -- headings ----------------------------------------------------------------
+
+    def _atx_heading(self, index: int, match: re.Match, column: int) -> None:
+        level = len(match.group(1))
+        rest = match.string[match.end(1) :]
+        text = rest.strip()
+        if text and re.search(r"[ \t]+#{1,6}[ \t]*$", text):
+            text = re.sub(r"[ \t]+#{1,6}[ \t]*$", "", text)
+        elif re.fullmatch(r"#{1,6}", text):
+            text = ""
+        leading = len(rest) - len(rest.lstrip(" \t"))
+        base = self._raw_at(index, column + match.end(1) + leading)
+        unit = _ProseUnit(text, index, [(index, base, None)])
+        self.units.append(unit)
+        self.headings.append(_HeadingDraft(level, index + 1, id(unit)))
+
+    # -- lists ---------------------------------------------------------------------
+
+    def _open_list_item(self, index: int, content: str, column: int, marker: re.Match) -> None:
+        """Push a list-item container and dispatch the marker line's rest."""
+        indent = len(content) - len(content.lstrip(" "))
+        marker_end = indent + len(marker.group(1))
+        after = content[marker_end + len(marker.group(2)) :]
+        if not after.strip() or len(marker.group(2)) > 4:
+            # No content on the marker line, or a tab-wide gap: the item's
+            # content sits one space past the marker.
+            content_indent = column + marker_end + 1
+        else:
+            content_indent = column + marker_end + len(marker.group(2))
+        self.containers.append(("item", content_indent))
+        rest = self.expanded[index][content_indent:]
+        if not rest.strip():
+            return
+        if self._start_block(index, rest, content_indent) is None:
+            self._open_para(index, rest, content_indent)
+
+    # -- tables ----------------------------------------------------------------------
+
+    def _make_table(self, index: int) -> int:
+        """Convert the one-line paragraph into a table; consume its rows."""
+        header = self.para
+        assert header is not None
+        self.para = None
+        self.units.remove(header)
+        self._table_row(header.first_line)
+        self._table_row(index)
+        after = index + 1
+        while after < len(self.lines):
+            view = self._view(after)
+            if view is None or not view[0].strip() or self._is_interrupt(self.lines[after]):
+                break
+            self._table_row(after)
+            after += 1
+        return after
+
+    def _table_row(self, index: int) -> None:
+        """One table row as per-cell prose units on the raw line."""
+        view = self._view(index)
+        assert view is not None
+        raw_base = self._raw_at(index, view[1])
+        for cell_text, cell_base, colmap in _split_table_cells(
+            self.lines[index][raw_base:], raw_base
+        ):
+            lead = len(cell_text) - len(cell_text.lstrip(" \t"))
+            trail = len(cell_text) - len(cell_text.rstrip(" \t"))
+            content = cell_text[lead : len(cell_text) - trail]
+            trimmed = colmap[lead : len(colmap) - trail] if colmap else []
+            base = trimmed[0] if trimmed else cell_base
+            self.units.append(_ProseUnit(content, index, [(index, base, trimmed or None)]))
+
+
+def _split_table_cells(body: str, raw_base: int) -> list[tuple[str, int, list[int]]]:
+    """Split one table row into (content, raw base, colmap) cells.
+
+    Splits on unescaped pipes, drops a leading and trailing empty cell,
+    and unescapes ``\\|`` — the colmap carries each content character's
+    raw column so inline spans map back exactly.
+    """
+    cells: list[tuple[str, int, list[int]]] = []
+    chars: list[str] = []
+    cols: list[int] = []
+    base: int | None = None
+    col = raw_base
+    position = 0
+    while position < len(body):
+        char = body[position]
+        if char == "\\" and position + 1 < len(body) and body[position + 1] == "|":
+            chars.append("|")
+            cols.append(col)
+            base = col if base is None else base
+            position += 2
+            col += 2
+            continue
+        if char == "|":
+            cells.append(("".join(chars), col if base is None else base, list(cols)))
+            chars, cols, base = [], [], None
+            position += 1
+            col += 1
+            continue
+        chars.append(char)
+        cols.append(col)
+        base = col if base is None else base
+        position += 1
+        col += 1
+    cells.append(("".join(chars), col if base is None else base, list(cols)))
+    if len(cells) > 1 and cells[0][0] == "":
+        cells = cells[1:]
+    if cells and cells[-1][0] == "":
+        cells.pop()
+    return cells
+
+
+def _is_delim_row(content: str) -> bool:
+    """True when a line is a GFM table delimiter row."""
+    stripped = content.strip()
+    if "|" not in stripped:
+        return False
+    cells = _split_table_cells(stripped, 0)
+    return bool(cells) and all(
+        _DELIM_CELL_RE.match(cell[0].strip()) and "-" in cell[0] for cell in cells
+    )
+
+
+def _table_shape_matches(header: str, delim: str) -> bool:
+    """True when header and delimiter rows carry the same cell count."""
+    return len(_split_table_cells(header.strip(), 0)) == len(_split_table_cells(delim.strip(), 0))
+
+
+_DELIM_CELL_RE = re.compile(r"^:?-+:?$")
+
+
+def _parse_link_def(line: str) -> tuple[str, str] | None:
+    """One ``[label]: destination`` line, or None."""
+    match = re.match(r"^ {0,3}\[((?:\\.|[^\[\]])+)\]:", line)
+    if match is None:
+        return None
+    label = re.sub(r"\\(.)", r"\1", match.group(1))
+    rest = line[match.end() :].strip()
+    if rest.startswith("<"):
+        close = rest.find(">")
+        if close < 0:
+            return None
+        destination, remainder = rest[1:close], rest[close + 1 :].strip()
+    else:
+        parts = rest.split(None, 1)
+        if not parts:
+            return None
+        destination = parts[0]
+        remainder = parts[1] if len(parts) > 1 else ""
+    if remainder and not re.match(r"""^(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\))\s*$""", remainder):
+        return None
+    return label, destination
+
+
+# ---------------------------------------------------------------------------
+# Document
+# ---------------------------------------------------------------------------
+
+
+def _unit_column(local: int, base: int, colmap: list[int] | None) -> int:
+    """The raw column of a content offset: colmap-mapped or base-linear."""
+    if colmap is not None and local < len(colmap):
+        return colmap[local]
+    return base + local
 
 
 class Document:
-    """One Markdown file: raw text plus its parsed token stream.
+    """One Markdown file: raw text plus its scanned block structure.
 
     Parameters
     ----------
     path : Path
         Path as passed on the command line (kept verbatim for display);
         resolved against the process working directory when relative.
+    text : str, optional
+        Document content, overriding the file on disk. The format flow
+        re-parses after each rewrite without touching files; every
+        other caller reads the real file.
     """
 
     def __init__(self, path: Path, text: str | None = None) -> None:
-        """Read and parse one Markdown file.
-
-        Parameters
-        ----------
-        path : Path
-            Path as passed on the command line (kept verbatim for display);
-            resolved against the process working directory when relative.
-        text : str, optional
-            Document content, overriding the file on disk. The format flow
-            re-parses after each rewrite without touching files; every
-            other caller reads the real file.
-        """
+        """Read one Markdown file and scan it (see the class docstring)."""
         self.path = path
         self.absolute_path = path.resolve()
         if text is None:
             text = path.read_text(encoding="utf-8", errors="replace")
-        self.text = text.lstrip("\ufeff")
+        self.text = text.lstrip("﻿")
         self.lines = self.text.splitlines()
-        self.tokens = make_parser().parse(self.text)
         self.frontmatter_opener = self.lines[0].strip() if self.lines else ""
         if self.frontmatter_opener in ("---", "+++"):
             self.frontmatter_range = self._find_frontmatter()
         else:
             self.frontmatter_opener = None
             self.frontmatter_range = None
+
+        scanner = _Scanner(self.lines)
+        scanner.scan()
+        self._scanner = scanner
+        self.fences = scanner.fences
+        self.math_blocks = scanner.math_blocks
+        self._inline: dict[int, _InlineResult] = {
+            id(unit): _scan_inline(unit.content, scanner.link_defs) for unit in scanner.units
+        }
+        self._headings = self._build_headings()
+        self._prose = self._build_prose()
+        self._links = [
+            (href, unit.first_line + 1)
+            for unit in scanner.units
+            for href in self._inline[id(unit)].links
+        ]
+        self._images = [
+            Image(alt, unit.first_line + 1)
+            for unit in scanner.units
+            for alt in self._inline[id(unit)].images
+        ]
+        self._inline_math = [
+            InlineMath(
+                source,
+                unit.content,
+                start,
+                self._unit_position(unit, start)[0] + 1,
+                self._unit_position(unit, start)[1] + 1,
+            )
+            for unit in scanner.units
+            for start, _, source in self._inline[id(unit)].math
+        ]
 
     @property
     def base_dir(self) -> Path:
@@ -231,25 +1531,11 @@ class Document:
             return None
         return "\n".join(self.lines[1 : self.frontmatter_range[1] - 1])
 
+    # -- scanned surfaces ------------------------------------------------------
+
     def headings(self) -> list[Heading]:
-        """Extract all headings with base slugs, in document order."""
-        result: list[Heading] = []
-        tokens = self.tokens
-        for idx, token in enumerate(tokens):
-            match = _HEADING_TAG_RE.match(token.tag)
-            if token.type == "heading_open" and match and idx + 1 < len(tokens):
-                inline = tokens[idx + 1]
-                text = inline_text(inline)
-                line = token.map[0] + 1 if token.map else 1
-                result.append(
-                    Heading(
-                        level=int(match.group(1)),
-                        text=text,
-                        slug=github_slug(text),
-                        line=line,
-                    )
-                )
-        return result
+        """All headings with base slugs, in document order."""
+        return list(self._headings)
 
     def effective_anchors(self) -> list[str]:
         """Anchors this document exposes, GitHub dedup semantics included.
@@ -259,7 +1545,7 @@ class Document:
         """
         counts: dict[str, int] = {}
         anchors: list[str] = []
-        for heading in self.headings():
+        for heading in self._headings:
             if not heading.slug:
                 continue
             seen = counts.get(heading.slug, 0)
@@ -267,38 +1553,99 @@ class Document:
             anchors.append(heading.slug if seen == 0 else f"{heading.slug}-{seen}")
         return anchors
 
-    def fenced_blocks(self) -> list[tuple[str, Token]]:
-        """Yield (info_word, token) for fenced code blocks.
+    def code_block_lines(self) -> set[int]:
+        """Lines inside fenced or indented code, math blocks, and frontmatter.
 
-        ``info_word`` is the first word of the info string (``mermaid``,
-        ``math``, ``python``, ...); the token carries ``.content`` and
-        ``.map``.
+        The regions an HTML comment is content, not markup — the
+        directive parser excludes exactly these lines (``html_block``
+        lines stay eligible: standalone comments live there).
         """
-        for token in self.tokens:
-            if token.type == "fence" and token.info:
-                yield token.info.strip().split()[0].lower(), token
+        excluded = set(self._scanner.code_lines)
+        if self.frontmatter_range is not None:
+            end = self.frontmatter_range[1]
+            excluded.update(range(end if end is not None else 1))
+        return excluded
 
-    def line_of_offset(self, inline_token: Token, offset: int) -> tuple[int, int]:
-        """Map a 0-based offset inside an inline token's content to line and column.
+    def iter_images(self) -> list[Image]:
+        """Every image with its rendered alt text and block line."""
+        return list(self._images)
 
-        Parameters
-        ----------
-        inline_token : Token
-            The ``inline`` token whose ``.content`` the offset points into.
-        offset : int
-            0-based offset within ``inline_token.content``.
+    def _build_headings(self) -> list[Heading]:
+        """Fill each heading draft's text and slug from the inline pass."""
+        return [
+            Heading(
+                draft.level,
+                self._inline[draft.unit].text,
+                github_slug(self._inline[draft.unit].text),
+                draft.line,
+            )
+            for draft in self._scanner.headings
+        ]
 
-        Returns
-        -------
-        tuple[int, int]
-            1-based (line, column) in this document.
-        """
-        base_line = inline_token.map[0] if inline_token.map else 0
-        before = inline_token.content[:offset]
-        newlines = before.count("\n")
-        line = base_line + newlines
-        col = offset - (before.rfind("\n") + 1)
-        return line + 1, col + 1
+    def _prose_excluded(self) -> set[int]:
+        """Lines no prose rule reads: code, math, HTML blocks, frontmatter."""
+        excluded = self._scanner.code_lines | self._scanner.html_lines
+        if self.frontmatter_range is not None:
+            excluded.add(0)
+            if self.frontmatter_range[1] is not None:
+                excluded.update(range(self.frontmatter_range[1]))
+        return excluded
+
+    def _build_prose(self) -> list[ProseLine]:
+        """Every prose line with its code/math spans blanked into a mask."""
+        spans_by_line: dict[int, list[tuple[int, int]]] = {}
+        for unit in self._scanner.units:
+            inline = self._inline[id(unit)]
+            events = [*inline.code_spans, *(span[:2] for span in inline.math)]
+            for start, end in events:
+                self._map_span(unit, start, end, spans_by_line)
+        excluded = self._prose_excluded()
+        result: list[ProseLine] = []
+        for index, line in enumerate(self.lines):
+            if index in excluded:
+                continue
+            spans = sorted(spans_by_line.get(index, []))
+            masked = line
+            for start, end in spans:
+                masked = masked[:start] + " " * (end - start) + masked[end:]
+            result.append(ProseLine(index, line, masked, spans))
+        return result
+
+    def _unit_position(self, unit: _ProseUnit, offset: int) -> tuple[int, int]:
+        """The 0-based (raw line, raw column) of a content offset."""
+        remaining = offset
+        for (raw_line, base, colmap), text in zip(
+            unit.lines, unit.content.split("\n"), strict=False
+        ):
+            if remaining <= len(text):
+                return raw_line, _unit_column(remaining, base, colmap)
+            remaining -= len(text) + 1
+        raw_line, base, _ = unit.lines[-1]
+        return raw_line, base + remaining
+
+    def _map_span(
+        self, unit: _ProseUnit, start: int, end: int, out: dict[int, list[tuple[int, int]]]
+    ) -> None:
+        """Spread one content span over its raw lines as column ranges."""
+        line_start = 0
+        for (raw_line, base, colmap), text in zip(
+            unit.lines, unit.content.split("\n"), strict=False
+        ):
+            low = max(start, line_start)
+            high = min(end, line_start + len(text))
+            if high > low:
+                out.setdefault(raw_line, []).append(
+                    (
+                        _unit_column(low - line_start, base, colmap),
+                        _unit_column(high - line_start, base, colmap),
+                    )
+                )
+            line_start += len(text) + 1
+
+
+# ---------------------------------------------------------------------------
+# Discovery and line-level rule helpers
+# ---------------------------------------------------------------------------
 
 
 def discover(paths: list[Path], exclude: list[str] | None = None) -> list[Path]:
@@ -365,196 +1712,35 @@ def href_to_pure_posix(href: str) -> PurePosixPath:
     return PurePosixPath(unquote(href))
 
 
-#: Block-level token types whose lines are not prose. Public for
-#: :mod:`md_check.directives`, which excludes the same blocks — minus
-#: ``html_block``, where standalone comments live — from directive parsing.
-NON_PROSE_BLOCKS = frozenset(
-    {"fence", "code_block", "math_block", "math_block_label", "html_block"}
-)
+def prose_lines(doc: Document) -> list[ProseLine]:
+    """Every prose line of a document, raw and masked.
+
+    Lines inside fenced or indented code, math blocks, HTML blocks, and a
+    closed frontmatter block are dropped; on kept lines, inline code spans
+    and inline math ``$…$`` spans are blanked with spaces (columns
+    preserved) — the spans come straight from the inline scan, so every
+    mask is exact by construction.
+    """
+    return list(doc._prose)
+
+
+def prose_line_spans(doc: Document) -> list[tuple[int, str]]:
+    """Yield (line_index, masked_text) for every prose line of a document."""
+    return [(line.index, line.masked) for line in doc._prose]
+
 
 #: LaTeX inline/display delimiter: run of backslashes plus one bracket.
 _LATEX_DELIM_RE = re.compile(r"(\\+)([()\[\]])")
 
 
-@dataclass(frozen=True)
-class ProseLine:
-    """One prose line: the raw text, its masked view, and the inline spans.
-
-    ``spans`` are the 0-based ``[start, end)`` column ranges of the inline
-    code spans and inline math spans on this line — the regions ``masked``
-    blanks out. Rules that must see the raw line use them as protected
-    zones instead of the mask.
-    """
-
-    index: int  # 0-based document line
-    text: str
-    masked: str
-    spans: list[tuple[int, int]]
-
-
-def prose_lines(doc: Document) -> list[ProseLine]:
-    """Every prose line of a document, raw and masked.
-
-    Lines inside fenced/indented code, math blocks, HTML blocks, and a closed
-    frontmatter block are dropped; on kept lines, inline code spans and
-    inline math ``$…$`` spans are blanked with spaces (columns preserved).
-    Both masks come from the token stream — markdown-it exposes no positions
-    for inline children, so each span is located in its block's raw content
-    and aligned to the raw document lines.
-    """
-    excluded: set[int] = set()
-    for token in doc.tokens:
-        if token.type in NON_PROSE_BLOCKS and token.map:
-            excluded.update(range(token.map[0], token.map[1]))
-    if doc.frontmatter_range is not None:
-        excluded.add(0)
-        if doc.frontmatter_range[1] is not None:
-            excluded.update(range(doc.frontmatter_range[1]))
-    math_blanks = _inline_span_blanks(doc, _math_spans)
-    code_blanks = _inline_span_blanks(doc, _code_spans)
-    result: list[ProseLine] = []
-    for index, line in enumerate(doc.lines):
-        if index in excluded:
-            continue
-        spans = [*math_blanks.get(index, []), *code_blanks.get(index, [])]
-        masked = line
-        for start, end in spans:
-            masked = masked[:start] + " " * (end - start) + masked[end:]
-        result.append(ProseLine(index=index, text=line, masked=masked, spans=spans))
-    return result
-
-
-def prose_line_spans(doc: Document) -> list[tuple[int, str]]:
-    """Yield (line_index, masked_text) for every prose line of a document."""
-    return [(line.index, line.masked) for line in prose_lines(doc)]
-
-
-def _inline_span_blanks(
-    doc: Document, spans_of: Callable[[Token], list[tuple[int, int]]]
-) -> dict[int, list[tuple[int, int]]]:
-    """Map 0-based line index to 0-based [start, end) columns of inline spans.
-
-    Each span is located in its block's raw content and aligned to the raw
-    document lines: an inline token's content line is found inside its raw
-    line from a per-line cursor that advances with document order, so blocks
-    whose raw line carries a prefix (a list marker, heading hashes, a
-    blockquote bracket) blank the span and not the prefix, and table rows —
-    whose cells are middle segments of one line, several inline tokens
-    sharing it — locate cell after cell left to right. A content line the
-    cursor cannot locate leaves the whole rest of that line unblanked —
-    visible content, never corrupted text. Spans may cross line boundaries;
-    each line blanks its own slice of the span.
-    """
-    blanks: dict[int, list[tuple[int, int]]] = {}
-    cursors: dict[int, int] = {}
-    for token in doc.tokens:
-        if token.type != "inline" or not token.map:
-            continue
-        base = token.map[0]
-        content_lines = token.content.split("\n")
-        starts = _line_starts(content_lines)
-        raw_lines = doc.lines[base : base + len(content_lines)]
-        prefixes: list[int] = []
-        for index, content_line in enumerate(content_lines):
-            if index >= len(raw_lines):
-                prefixes.append(-1)
-                continue
-            raw_line = raw_lines[index]
-            prefix = raw_line.find(content_line, cursors.get(base + index, 0))
-            prefixes.append(prefix)
-            # A located token advances the cursor past itself; an unlocatable
-            # one poisons the rest of the line (cursor beyond the end), so a
-            # later token can never mask at a guessed position.
-            cursors[base + index] = prefix + len(content_line) if prefix >= 0 else len(raw_line) + 1
-        for start, end in spans_of(token):
-            for index, content_line in enumerate(content_lines):
-                prefix = prefixes[index]
-                if prefix < 0:
-                    continue
-                low = max(start - starts[index], 0)
-                high = min(end - starts[index], len(content_line))
-                if high > low:
-                    blanks.setdefault(base + index, []).append((prefix + low, prefix + high))
-    return blanks
-
-
-def _line_starts(lines: list[str]) -> list[int]:
-    """0-based offset of each line's first character when newline-joined."""
-    starts = [0]
-    for line in lines[:-1]:
-        starts.append(starts[-1] + len(line) + 1)
-    return starts
-
-
-def _math_spans(token: Token) -> list[tuple[int, int]]:
-    """(start, end) offsets of the inline math spans, delimiters included."""
-    return [(pos, pos + len(child.content) + 2) for pos, child in _located_math(token)]
-
-
-#: Backtick run — the delimiter strings of a code span, of arbitrary length.
-_BACKTICK_RUN_RE = re.compile(r"`+")
-
-
-def _code_spans(token: Token) -> list[tuple[int, int]]:
-    """(start, end) offsets of the code spans, delimiters included.
-
-    markdown-it gives inline children no positions and normalizes code span
-    content (newlines become spaces, one flanking space pair is stripped), so
-    a token's content cannot be searched for directly. Instead the backtick
-    runs of the block's raw content are paired exactly the way the parser
-    does — an opening run closes at the first later run of equal length, and
-    a run with no equal-length close is literal text — and the reconstructed
-    spans are validated against the token's ``code_inline`` children (same
-    count, same normalized contents). A block whose spans do not check out
-    is left unblanked rather than masked at guessed positions.
-    """
-    content = token.content
-    runs = [(match.start(), match.end()) for match in _BACKTICK_RUN_RE.finditer(content)]
-    spans: list[tuple[int, int]] = []
-    inners: list[str] = []
-    opening = 0
-    while opening < len(runs):
-        length = runs[opening][1] - runs[opening][0]
-        closing = opening + 1
-        while closing < len(runs) and runs[closing][1] - runs[closing][0] != length:
-            closing += 1
-        if closing < len(runs):
-            spans.append((runs[opening][0], runs[closing][1]))
-            inners.append(content[runs[opening][1] : runs[closing][0]])
-            opening = closing + 1
-        else:
-            opening += 1
-    children = [child for child in token.children or [] if child.type == "code_inline"]
-    if len(children) != len(spans) or any(
-        _normalize_code_span(inner) != child.content
-        for inner, child in zip(inners, children, strict=True)
-    ):
-        return []
-    return spans
-
-
-def _normalize_code_span(raw: str) -> str:
-    """Apply the parser's code-span content normalization to a raw slice.
-
-    Newlines become spaces; a string that both starts and ends with a space
-    without consisting entirely of spaces loses one space on each side —
-    the CommonMark content rules markdown-it applies when it builds the
-    ``code_inline`` token, re-applied here to validate reconstructed spans.
-    """
-    flattened = raw.replace("\n", " ")
-    if len(flattened) >= 2 and flattened[0] == " " and flattened[-1] == " " and flattened.strip():
-        return flattened[1:-1]
-    return flattened
-
-
 def latex_delimiter_positions(doc: Document) -> list[tuple[int, int, str]]:
-    """Locate real ``\\(``/`\\)``/``\\[``/`\\]`` delimiters on prose lines.
+    """Locate real ``\\(``/`\\)``/`\\[``/`\\]`` delimiters on prose lines.
 
-    A delimiter is real when its backslash run has odd length; ``\\\\(`` is
-    a literal backslash before a plain bracket. The column is the 0-based
-    index of the backslash that starts the delimiter. Positions come from
-    the masked lines, so delimiters inside code spans and inline math are
-    not seen.
+    A delimiter is real when its backslash run has odd length; ``\\\\(``
+    is a literal backslash before a plain bracket. The column is the
+    0-based index of the backslash that starts the delimiter. Positions
+    come from the masked lines, so delimiters inside code spans and
+    inline math are not seen.
     """
     positions: list[tuple[int, int, str]] = []
     for line_idx, text in prose_line_spans(doc):
@@ -567,63 +1753,9 @@ def latex_delimiter_positions(doc: Document) -> list[tuple[int, int, str]]:
 
 def iter_links(doc: Document) -> Iterator[tuple[str, int]]:
     """Yield (href, line) for every link and image target in the document."""
-    for token in doc.tokens:
-        if token.type != "inline":
-            continue
-        line = token.map[0] + 1 if token.map else 1
-        for child in token.children or []:
-            if child.type == "link_open":
-                href = child.attrGet("href")
-            elif child.type == "image":
-                href = child.attrGet("src")
-            else:
-                continue
-            if href:
-                yield href, line
-
-
-@dataclass(frozen=True)
-class InlineMath:
-    """One inline math token located in its parent block's raw content."""
-
-    child: Token  # the math_inline token
-    inline: Token  # the parent inline token
-    offset: int  # 0-based offset of the opening $ within inline.content
-    line: int  # 1-based document line of the opening $
-    col: int  # 1-based column of the opening $
-
-
-def _located_math(token: Token) -> Iterator[tuple[int, Token]]:
-    """Yield (offset, child) for each inline math span located in token.content.
-
-    Offsets come from a cursor-based search (markdown-it gives inline
-    children no positions); a token whose content defeats naive location
-    (escaped ``\\$`` inside) is dropped rather than placed at a wrong offset.
-    """
-    cursor = 0
-    for child in token.children or []:
-        if child.type != "math_inline":
-            continue
-        delimited = f"${child.content}$"
-        pos = token.content.find(delimited, cursor)
-        if pos < 0:
-            continue
-        cursor = pos + len(delimited)
-        yield pos, child
+    yield from doc._links
 
 
 def iter_inline_math(doc: Document) -> list[InlineMath]:
-    """Locate every inline math token with its source position.
-
-    Positions come from ``_located_math`` over each inline block's raw
-    content; a token that defeats naive location is dropped rather than
-    placed at a wrong position.
-    """
-    result: list[InlineMath] = []
-    for token in doc.tokens:
-        if token.type != "inline":
-            continue
-        for pos, child in _located_math(token):
-            line, col = doc.line_of_offset(token, pos)
-            result.append(InlineMath(child=child, inline=token, offset=pos, line=line, col=col))
-    return result
+    """Locate every inline math span with its source position."""
+    return list(doc._inline_math)

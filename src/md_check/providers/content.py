@@ -21,7 +21,6 @@ from dataclasses import dataclass
 import json
 import re
 
-from markdown_it.token import Token
 import tomli_w
 import yaml
 
@@ -365,39 +364,22 @@ def _check_alt_length(doc: Document, content: ContentConfig) -> list[Finding]:
     if content.alt_min_length <= 0:
         return []
     findings: list[Finding] = []
-    for token in doc.tokens:
-        if token.type != "inline":
-            continue
-        line = token.map[0] + 1 if token.map else 1
-        for child in token.children or []:
-            if child.type != "image":
-                continue
-            alt = _alt_text(child)
-            if len(alt.strip()) < content.alt_min_length:
-                findings.append(
-                    Finding(
-                        file=str(doc.path),
-                        line=line,
-                        severity=Severity.WARN,
-                        rule=RULE_ALT_SHORT,
-                        message=(
-                            f"image alt text too short ({len(alt.strip())} < "
-                            f"{content.alt_min_length}): {alt!r}"
-                        ),
-                    )
+    for image in doc.iter_images():
+        alt = image.alt
+        if len(alt.strip()) < content.alt_min_length:
+            findings.append(
+                Finding(
+                    file=str(doc.path),
+                    line=image.line,
+                    severity=Severity.WARN,
+                    rule=RULE_ALT_SHORT,
+                    message=(
+                        f"image alt text too short ({len(alt.strip())} < "
+                        f"{content.alt_min_length}): {alt!r}"
+                    ),
                 )
+            )
     return findings
-
-
-def _alt_text(image_token: Token) -> str:
-    """Plain text of an image token's alt (its children)."""
-    parts = []
-    for child in image_token.children or []:
-        if child.type in ("text", "code_inline"):
-            parts.append(child.content)
-        elif child.type in ("softbreak", "hardbreak"):
-            parts.append(" ")
-    return "".join(parts)
 
 
 #: The CJK scripts whose text is spaced against Latin letters and digits —

@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 import re
 
-from md_check.document import NON_PROSE_BLOCKS, Document, prose_lines
+from md_check.document import Document, prose_lines
 from md_check.finding import Finding, rule_matches
 
 #: Directive prefix, spelled inside an HTML comment:
@@ -42,11 +42,6 @@ DIRECTIVE_PREFIX = "md-check-"
 #: The directive verbs, longest-first so ``disable`` never eats the front of
 #: ``disable-next-line``.
 _VERBS = ("disable-next-line", "disable-line", "disable", "enable", "restore")
-
-#: Block token types whose lines make an HTML comment content, not markup \u2014
-#: every non-prose block except ``html_block``, which is exactly where
-#: standalone comments live.
-_CODE_BLOCK_TYPES = frozenset(NON_PROSE_BLOCKS - {"html_block"})
 
 #: One HTML comment: opener through the first closer, possibly spanning lines.
 _COMMENT_RE = re.compile(r"<!--(.*?)-->", re.DOTALL)
@@ -203,15 +198,10 @@ def _line_col_of(lines: list[str], offset: int) -> tuple[int, int] | tuple[None,
 
 
 def _code_line_set(doc: Document) -> set[int]:
-    """Lines inside fenced/indented code, math blocks, and frontmatter."""
-    excluded: set[int] = set()
-    for token in doc.tokens:
-        if token.type in _CODE_BLOCK_TYPES and token.map:
-            excluded.update(range(token.map[0], token.map[1]))
-    if doc.frontmatter_range is not None:
-        end = doc.frontmatter_range[1]
-        excluded.update(range(end if end is not None else 1))
-    return excluded
+    """Lines where an HTML comment is content, not markup: fenced or
+    indented code, math blocks, and frontmatter — ``html_block`` lines
+    stay eligible, which is exactly where standalone comments live."""
+    return doc.code_block_lines()
 
 
 def _prose_span_map(doc: Document) -> dict[int, list[tuple[int, int]]]:

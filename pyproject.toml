@@ -9,8 +9,6 @@ description = "Markdown QA for authors, reviewers, and agents: render, reference
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "markdown-it-py>=3.0",
-    "mdit-py-plugins>=0.4",
     "nodejs-wheel-binaries>=22",
     "platformdirs>=4.0",
     "PyYAML>=6.0",

@@ -56,35 +56,22 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
 def _check_fences(doc: Document) -> list[Finding]:
     """Flag fenced code blocks whose closing fence is missing.
 
-    markdown-it gives an unclosed fence the same token shape as a closed
-    one; the difference is that the last line of its map is arbitrary
-    content instead of a closing fence. The fence token's markup carries the
-    opening marker, and each fence's final line is verified against a
-    closing-fence pattern (same marker character, at least the opening
-    length, nothing but container prefixes around it).
+    The scanner records whether each fence's closer ever arrived; an
+    unclosed fence runs to the end of the document.
     """
     findings: list[Finding] = []
-    for token in doc.tokens:
-        if token.type != "fence" or not token.map:
+    for fence in doc.fences:
+        if fence.closed:
             continue
-        start, end = token.map
-        marker = token.markup
-        closer = re.compile(rf"^[ \t>]*{re.escape(marker[0])}{{{len(marker)},}}[ \t]*$")
-        # A single-line fence (end - 1 == start) is open-only by construction.
-        last = end - 1
-        closed = (
-            last > start and last < len(doc.lines) and closer.match(doc.lines[last]) is not None
-        )
-        if not closed:
-            findings.append(
-                Finding(
-                    file=str(doc.path),
-                    line=start + 1,
-                    severity=Severity.ERROR,
-                    rule=RULE_FENCE_UNCLOSED,
-                    message=f"code fence opened with {marker} is never closed",
-                )
+        findings.append(
+            Finding(
+                file=str(doc.path),
+                line=fence.start_line + 1,
+                severity=Severity.ERROR,
+                rule=RULE_FENCE_UNCLOSED,
+                message=f"code fence opened with {fence.marker} is never closed",
             )
+        )
     return findings
 
 
@@ -99,7 +86,7 @@ def _check_math_adjacency(doc: Document) -> list[Finding]:
     """
     findings: list[Finding] = []
     for located in iter_inline_math(doc):
-        content = located.inline.content
+        content = located.block
         pos = located.offset
         if pos > 0 and _WORD_CHAR_RE.match(content[pos - 1]):
             findings.append(
@@ -110,7 +97,7 @@ def _check_math_adjacency(doc: Document) -> list[Finding]:
                     rule=RULE_MATH_ADJACENCY,
                     message=(
                         f"inline math opens inside a word "
-                        f"('{content[pos - 1]}${located.child.content}$') — every "
+                        f"('{content[pos - 1]}${located.source}$') — every "
                         "math-aware renderer swallows the span into math; "
                         "escape with \\$, use a code span, or reword"
                     ),
