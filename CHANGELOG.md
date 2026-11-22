@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Link, image, and alt-text findings now anchor at the line of the link
+  itself — its `[`, `![`, or `<` opener — instead of the first line of
+  the paragraph it sits in. A reference or alt finding for a link on the
+  third line of a multi-line paragraph used to be reported at the
+  paragraph's opening line.
+
 - Frontmatter bodies no longer parse as Markdown: the document scan
   starts after the block, so a `---`-delimited body no longer produces a
   ghost setext H2 with a phantom anchor (cross-file fragment links used

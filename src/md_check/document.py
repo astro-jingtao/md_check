@@ -185,7 +185,7 @@ class InlineMath:
 
 @dataclass(frozen=True)
 class Image:
-    """One image with its rendered alt text and 1-based block line."""
+    """One image with its rendered alt text and 1-based line of its ``![``."""
 
     alt: str
     line: int
@@ -348,8 +348,8 @@ class _InlineResult:
 
     code_spans: list[tuple[int, int]] = field(default_factory=list)
     math: list[tuple[int, int, str]] = field(default_factory=list)  # (start, end, source)
-    links: list[str] = field(default_factory=list)
-    images: list[str] = field(default_factory=list)  # rendered alt texts
+    links: list[tuple[str, int]] = field(default_factory=list)  # (href, own-text offset)
+    images: list[tuple[str, int]] = field(default_factory=list)  # (rendered alt, ![ offset)
     text: str = ""
 
 
@@ -460,7 +460,8 @@ class _InlineWalker:
             if match is None:
                 continue
             label = match.group(0)[1:-1]
-            self.result.links.append(prefix + label if prefix else _normalize_href(label))
+            href = prefix + label if prefix else _normalize_href(label)
+            self.result.links.append((href, self.pos))
             self._emit(label)
             self.pos = match.end()
             return
@@ -520,9 +521,11 @@ class _InlineWalker:
             # The parser's children are flat: constructs inside an image's
             # alt never surface as links, images, or spans.
             if bracket.image:
-                self.result.images.append("".join(bracket.alt))
+                self.result.images.append(("".join(bracket.alt), bracket.start))
             if href:
-                self.result.links.append(href)  # images are link targets too
+                # images are link targets too; every link anchors at its
+                # own opener, not at the block's first line
+                self.result.links.append((href, bracket.start))
         for outer in self.pending:  # links cannot nest
             outer.active = False
         self.pos = used
@@ -1496,14 +1499,14 @@ class Document:
         self._headings = self._build_headings()
         self._prose = self._build_prose()
         self._links = [
-            (href, unit.first_line + 1)
+            (href, self._unit_position(unit, offset)[0] + 1)
             for unit in scanner.units
-            for href in self._inline[id(unit)].links
+            for href, offset in self._inline[id(unit)].links
         ]
         self._images = [
-            Image(alt, unit.first_line + 1)
+            Image(alt, self._unit_position(unit, offset)[0] + 1)
             for unit in scanner.units
-            for alt in self._inline[id(unit)].images
+            for alt, offset in self._inline[id(unit)].images
         ]
         self._inline_math = [
             InlineMath(
@@ -1578,7 +1581,7 @@ class Document:
         return excluded
 
     def iter_images(self) -> list[Image]:
-        """Every image with its rendered alt text and block line."""
+        """Every image with its rendered alt text and the line of its ``![``."""
         return list(self._images)
 
     def _build_headings(self) -> list[Heading]:
@@ -1763,7 +1766,10 @@ def latex_delimiter_positions(doc: Document) -> list[tuple[int, int, str]]:
 
 
 def iter_links(doc: Document) -> Iterator[tuple[str, int]]:
-    """Yield (href, line) for every link and image target in the document."""
+    """Yield (href, line) for every link and image target in the document.
+
+    ``line`` is the 1-based line of the link's own opener — the ``[``,
+    ``![``, or ``<`` — not the first line of the block it sits in."""
     yield from doc._links
 
 

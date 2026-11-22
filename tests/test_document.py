@@ -189,6 +189,17 @@ class TestIterLinks:
         doc = write_doc(tmp_path, "a.md", "use `[x](missing.md)` verbosely\n")
         assert list(iter_links(doc)) == []
 
+    def test_links_report_their_own_line(self, tmp_path):
+        # A link on the third line of a multi-line paragraph reports that
+        # line, not the paragraph's first (the parser era had no inline
+        # child positions; the scan does).
+        doc = write_doc(
+            tmp_path,
+            "a.md",
+            "first line\nsecond line\nthird [x](other.md) and\n![alt](img.png)\n",
+        )
+        assert list(iter_links(doc)) == [("other.md", 3), ("img.png", 4)]
+
 
 class TestHrefToPurePosix:
     def test_decode_and_normalize(self):
