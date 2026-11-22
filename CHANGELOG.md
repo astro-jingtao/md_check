@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `all` is now the every-rule selector everywhere a rule pattern is
+  accepted, not only in `select` lists: `<!-- md-check-disable all -->`
+  suppresses every rule from its line on (it used to match no rule at
+  all), and `ignore = ["all"]` now vetoes everything.
+
 - Link, image, and alt-text findings now anchor at the line of the link
   itself — its `[`, `![`, or `<` opener — instead of the first line of
   the paragraph it sits in. A reference or alt finding for a link on the

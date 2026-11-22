@@ -98,8 +98,12 @@ const resolvedConfig = config.extends
 
 // md-check- directive evaluation, mirroring md_check.finding.rule_matches
 // and md_check.directives.Suppression.suppressed: a pattern matches a rule
-// id exactly, as a layer prefix, or as a bare name under any layer.
+// id exactly, as a layer prefix, as a bare name under any layer, or as the
+// reserved every-rule selector "all".
 const ruleMatches = (pattern, rule) => {
+  if (pattern === "all") {
+    return true;
+  }
   const prefix = pattern.endsWith(".") ? pattern : pattern + ".";
   return rule === pattern || rule.startsWith(prefix) || rule.endsWith("." + pattern);
 };

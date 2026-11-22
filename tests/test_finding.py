@@ -53,6 +53,15 @@ class TestApplySelection:
         assert apply_selection(findings, ["all"], ["MD013"]) == []
         assert apply_selection(findings, ["MD013"], []) == findings
 
+    def test_ignore_all_vetoes_everything(self):
+        # "all" is the every-rule selector everywhere it is accepted, not
+        # only in a select list.
+        findings = [
+            make("render.fence-unclosed", Severity.ERROR),
+            make("lint.MD013", Severity.WARN),
+        ]
+        assert apply_selection(findings, ["all"], ["all"]) == []
+
 
 class TestSelectionAdmitsLayer:
     def test_default_admits_every_layer(self):

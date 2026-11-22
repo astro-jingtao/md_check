@@ -64,6 +64,13 @@ class TestBlockScope:
         assert is_suppressed(sup, RULE, 2)
         assert not is_suppressed(sup, "reference.link-missing", 2)
 
+    def test_disable_with_the_all_pattern_covers_every_rule(self, tmp_path):
+        # "all" in a directive means what it means in select/ignore lists;
+        # it used to match no rule at all.
+        sup = suppression(tmp_path, "<!-- md-check-disable all -->\n\nWIP\n")
+        assert is_suppressed(sup, RULE, 2)
+        assert is_suppressed(sup, "render.fence-unclosed", 2)
+
     def test_enable_named_lifts_one_rule(self, tmp_path):
         text = f"<!-- md-check-disable content -->\n<!-- md-check-enable {RULE} -->\nWIP\n"
         sup = suppression(tmp_path, text)

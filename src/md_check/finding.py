@@ -84,8 +84,12 @@ def rule_matches(pattern: str, rule: str) -> bool:
 
     Exact ids match themselves, a bare name matches the same name under any
     layer (``MD013`` → ``lint.MD013``), and a prefix matches the rules
-    under it (``content`` or ``content.`` → every content rule).
+    under it (``content`` or ``content.`` → every content rule). ``all``
+    is the reserved every-rule selector — the same word ``select`` and
+    ``ignore`` lists use.
     """
+    if pattern == "all":
+        return True
     prefix = pattern if pattern.endswith(".") else pattern + "."
     return rule == pattern or rule.startswith(prefix) or rule.endswith("." + pattern)
 
