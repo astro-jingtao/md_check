@@ -14,7 +14,13 @@ from pathlib import Path
 import sys
 
 from md_check import __version__
-from md_check.config import Config, ConfigError, apply_lint_handling, discover_and_load
+from md_check.config import (
+    Config,
+    ConfigError,
+    apply_lint_handling,
+    discover_and_load,
+    effective_render,
+)
 from md_check.directives import apply as apply_directives
 from md_check.document import Document, discover
 from md_check.finding import LAYER_NAMES, Finding, Severity, selection_admits_layer
@@ -181,7 +187,10 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
     runtimes = _ensure_runtimes(config, layers, root, notify)
 
     paths = args.paths or [Path(".")]
-    documents = [Document(path) for path in discover(paths, config.files.exclude)]
+    documents = [
+        Document(path, math=effective_render(config, str(path)).dollar_math())
+        for path in discover(paths, config.files.exclude)
+    ]
 
     context = base.CheckContext(
         config=config,

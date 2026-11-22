@@ -102,7 +102,7 @@ Flags an inline math span `$…$` whose opening `$` directly follows a word char
 Cost is PESM$Callback 5$ today.
 ````
 
-Reported as: `doc.md:1: error: render.math-adjacency: inline math opens inside a word …`. A `$` preceded by whitespace or punctuation (`cost $x$ today`) is intended math and not flagged; a lone `$` renders literally everywhere and is not flagged either. Fixes: escape the dollar (`PESM\$Callback 5\$`), use a code span, or reword.
+Reported as: `doc.md:1: error: render.math-adjacency: inline math opens inside a word …`. A `$` preceded by whitespace or punctuation (`cost $x$ today`) is intended math and not flagged; a lone `$` renders literally everywhere and is not flagged either. Fixes: escape the dollar (`PESM\$Callback 5\$`), use a code span, or reword. Which pairs are math at all is the `$` pairing grammar — `[global.render] math_allow_space`, `math_allow_digits`, and `math_double_dollar` ([config.md](config.md#globalrender--render-engines)); under the default `math_double_dollar = "single"` an inline `$$x$$` pairs its single dollars, under `"display"` the whole span is one display formula.
 
 ### `render.math-delimiters` — built-in
 
@@ -117,7 +117,7 @@ x = 1
 …more document, and the closing $$ never comes.
 ````
 
-Reported as: `doc.md:3: error: render.math-delimiters: unpaired $$ display-math delimiter (odd number in document)`. Code spans and inline math are masked before scanning; finished display-math blocks are not counted; a double backslash (`\\(`) is a literal backslash before a bracket and does not count.
+Reported as: `doc.md:3: error: render.math-delimiters: unpaired $$ display-math delimiter (odd number in document)`. Code spans and inline math are masked before scanning; finished display-math blocks are not counted; under `math_double_dollar = "display"` an inline `$$…$$` span is math and leaves no literal dollars for the count; a double backslash (`\\(`) is a literal backslash before a bracket and does not count.
 
 ### `render.latex-delimiters` — built-in
 

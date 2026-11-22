@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- The inline `$` pairing grammar is configurable under `[global.render]`:
+  `math_allow_space` and `math_allow_digits` (both default `false`, the
+  strict legacy grammar) admit space-padded and digit-adjacent pairs, and
+  `math_double_dollar` (`single`, the default, or `display`) picks how an
+  inline `$$…$$` decodes — the whole span as one display-math formula
+  (KaTeX display mode, masked whole, invisible to the `$$` delimiter
+  count) instead of a literal `$` plus single-dollar math plus a literal
+  `$`. All three keys work per-file through `[per-file."<glob>".render]`.
+  One grammar quirk is fixed outright: an opening `$` at the very start
+  of a paragraph no longer reads the paragraph's last character as its
+  predecessor (a ported negative-index artifact that rejected e.g.
+  `$x$ … 7` at paragraph start).
+
 - Link hrefs travel as written: the document scan no longer round-trips
   destinations through percent-encoding (mdurl-shaped normalization that
   the reference layer immediately decoded again). Backslash escapes are

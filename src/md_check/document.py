@@ -168,17 +168,37 @@ class MathBlock:
 
 
 @dataclass(frozen=True)
+class DollarMath:
+    """The inline ``$`` pairing grammar, as configured for a document.
+
+    Defaults are the strict legacy grammar: whitespace against either
+    delimiter fails the pair, and so does a digit touching one.
+    ``double_display`` changes how an inline ``$$…$$`` decodes: False
+    pairs single dollars (``$$x$$`` is a literal ``$``, the math ``x``,
+    and another literal ``$`` — the parser-era plugin's behavior), True
+    takes the whole ``$$…$$`` as one display-math span.
+    """
+
+    allow_space: bool = False
+    allow_digits: bool = False
+    double_display: bool = False
+
+
+@dataclass(frozen=True)
 class InlineMath:
     """One inline math span with its source and 1-based raw position.
 
-    ``source`` is the math between the dollars; ``line``/``col`` point at
-    the opening ``$`` on the raw lines (the adjacency rule reads the
-    character before it on that same line).
+    ``source`` is the math between the delimiters; ``display`` is True
+    for a ``double_display``-mode ``$$…$$`` span (KaTeX compiles it in
+    display mode); ``line``/``col`` point at the opening delimiter on the
+    raw lines (the adjacency rule reads the character before it on that
+    same line).
     """
 
     source: str
     line: int
     col: int
+    display: bool = False
 
 
 @dataclass(frozen=True)
@@ -256,31 +276,67 @@ def _backslash_escape_at(src: str, pos: int) -> bool:
     return count % 2 == 1
 
 
-def _try_math(src: str, pos: int) -> tuple[int, int, str] | None:
-    """One strict inline ``$…$`` span at ``pos``: (start, end, source).
+def _try_math(src: str, pos: int, math: DollarMath) -> tuple[int, int, str] | None:
+    """One inline ``$…$`` span at ``pos``: (start, end, source).
 
-    The checks replicate the parser's rule in order, including its
-    quirks: the character before an opening ``$`` at content offset 0 is
-    the content's LAST character (the Python negative-index the port
-    inherited), a whitespace just before a closing ``$`` fails the whole
-    match (no continued search), and empty content fails it too.
+    The grammar is md-check's own dollar-math pairing, shaped by
+    ``math``: whitespace against either delimiter and a digit touching a
+    delimiter fail the pair unless allowed, and an opening ``$`` at the
+    very start of the block content has no preceding character at all
+    (the parser-era port used to wrap around to the content's last
+    character there). A failed match is final — the scan does not retry
+    a later closing ``$``.
     """
     length = len(src)
-    previous = src[pos - 1] if pos > 0 else (src[length - 1] if length else "")
-    if pos + 1 >= length or src[pos + 1] in _ADJ_SPACE or previous.isdigit():
-        return None
-    if _backslash_escape_at(src, pos):
+    previous = src[pos - 1] if pos > 0 else ""
+    if (
+        pos + 1 >= length
+        or (not math.allow_space and src[pos + 1] in _ADJ_SPACE)
+        or (not math.allow_digits and previous.isdigit())
+        or _backslash_escape_at(src, pos)
+    ):
         return None
     end = _unescaped_dollar(src, pos + 1)
     source = src[pos + 1 : end] if end != -1 else ""
     if (
         end == -1
-        or src[end - 1] in _ADJ_SPACE
-        or (end + 1 < length and src[end + 1].isdigit())
         or not source
+        or (not math.allow_space and src[end - 1] in _ADJ_SPACE)
+        or (not math.allow_digits and end + 1 < length and src[end + 1].isdigit())
     ):
         return None
     return pos, end + 1, source
+
+
+def _try_double_math(src: str, pos: int, math: DollarMath) -> tuple[int, int, str] | None:
+    """One inline ``$$…$$`` display span at ``pos`` (``double_display``).
+
+    The same delimiter rules as the single-dollar pairing, applied to
+    the ``$$`` delimiters; an unmatched or empty double pair falls back
+    to the single-dollar attempt at the same position.
+    """
+    length = len(src)
+    if not math.allow_digits and pos > 0 and src[pos - 1].isdigit():
+        return None
+    if _backslash_escape_at(src, pos):
+        return None
+    close = _unescaped_double_dollar(src, pos + 2)
+    source = src[pos + 2 : close] if close != -1 else ""
+    if close == -1 or not source:
+        return None
+    if not math.allow_space and (src[pos + 2] in _ADJ_SPACE or src[close - 1] in _ADJ_SPACE):
+        return None
+    if not math.allow_digits and close + 2 < length and src[close + 2].isdigit():
+        return None
+    return pos, close + 2, source
+
+
+def _unescaped_double_dollar(src: str, pos: int) -> int:
+    """The next ``$$`` at or after ``pos`` that no backslash run escapes."""
+    end = src.find("$$", pos)
+    while end != -1 and _backslash_escape_at(src, end):
+        end = src.find("$$", end + 1)
+    return end
 
 
 def _unescaped_dollar(src: str, pos: int) -> int:
@@ -335,7 +391,9 @@ class _InlineResult:
     """Everything the inline pass located in one prose unit."""
 
     code_spans: list[tuple[int, int]] = field(default_factory=list)
-    math: list[tuple[int, int, str]] = field(default_factory=list)  # (start, end, source)
+    math: list[tuple[int, int, str, bool]] = field(
+        default_factory=list
+    )  # (start, end, source, display)
     links: list[tuple[str, int]] = field(default_factory=list)  # (href, own-text offset)
     images: list[tuple[str, int]] = field(default_factory=list)  # (rendered alt, ![ offset)
     text: str = ""
@@ -351,9 +409,10 @@ class _InlineWalker:
     rendered text, matching what the parser's children carry.
     """
 
-    def __init__(self, src: str, defs: dict[str, str]) -> None:
+    def __init__(self, src: str, defs: dict[str, str], math: DollarMath) -> None:
         self.src = src
         self.defs = defs
+        self.math = math
         self.pos = 0
         self.result = _InlineResult()
         self.parts: list[str] = []
@@ -402,14 +461,23 @@ class _InlineWalker:
         self.parts.append(value)
 
     def _dollar(self) -> None:
-        math = _try_math(self.src, self.pos)
-        if math is None:
-            self._emit("$")
-            self.pos += 1
+        if self.math.double_display:
+            math = _try_double_math(self.src, self.pos, self.math)
+            if math is not None:
+                self._record_math(math, display=True)
+                return
+        math = _try_math(self.src, self.pos, self.math)
+        if math is not None:
+            self._record_math(math, display=False)
             return
+        self._emit("$")
+        self.pos += 1
+
+    def _record_math(self, math: tuple[int, int, str], *, display: bool) -> None:
+        """Accept one located math span and skip past it."""
         start, end, source = math
         if not self.image_depth:
-            self.result.math.append((start, end, source))
+            self.result.math.append((start, end, source, display))
             self._emit(source)
         # Math inside an image's alt is invisible to every rule: no span,
         # no formula, and the alt text drops it.
@@ -531,9 +599,9 @@ class _InlineWalker:
         return self.defs.get(key), pos + 1
 
 
-def _scan_inline(src: str, defs: dict[str, str]) -> _InlineResult:
+def _scan_inline(src: str, defs: dict[str, str], math: DollarMath) -> _InlineResult:
     """Walk one prose unit's content the way the parser's inline pass does."""
-    return _InlineWalker(src, defs).run()
+    return _InlineWalker(src, defs, math).run()
 
 
 _SPECIAL_CHARS = frozenset("$\\`[]!<&\n")
@@ -1450,12 +1518,17 @@ class Document:
         Document content, overriding the file on disk. The format flow
         re-parses after each rewrite without touching files; every
         other caller reads the real file.
+    math : DollarMath, optional
+        The inline ``$`` pairing grammar this document scans under
+        (None = the strict default; the effective render settings
+        produce one per file).
     """
 
-    def __init__(self, path: Path, text: str | None = None) -> None:
+    def __init__(self, path: Path, text: str | None = None, math: DollarMath | None = None) -> None:
         """Read one Markdown file and scan it (see the class docstring)."""
         self.path = path
         self.absolute_path = path.resolve()
+        self.math = math if math is not None else DollarMath()
         if text is None:
             text = path.read_text(encoding="utf-8", errors="replace")
         self.text = text.lstrip("﻿")
@@ -1482,7 +1555,8 @@ class Document:
         self.fences = scanner.fences
         self.math_blocks = scanner.math_blocks
         self._inline: dict[int, _InlineResult] = {
-            id(unit): _scan_inline(unit.content, scanner.link_defs) for unit in scanner.units
+            id(unit): _scan_inline(unit.content, scanner.link_defs, self.math)
+            for unit in scanner.units
         }
         self._headings = self._build_headings()
         self._prose = self._build_prose()
@@ -1501,9 +1575,10 @@ class Document:
                 source,
                 self._unit_position(unit, start)[0] + 1,
                 self._unit_position(unit, start)[1] + 1,
+                display,
             )
             for unit in scanner.units
-            for start, _, source in self._inline[id(unit)].math
+            for start, _, source, display in self._inline[id(unit)].math
         ]
 
     @property

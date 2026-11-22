@@ -26,6 +26,7 @@ from md_check.config import (
     effective_render,
     load_config,
 )
+from md_check.document import DollarMath
 from md_check.finding import Finding, Severity
 
 
@@ -62,6 +63,40 @@ class TestDefaults:
     def test_missing_explicit_file_raises(self, tmp_path):
         with pytest.raises(ConfigError, match="cannot read"):
             load_config(tmp_path / "absent.toml")
+
+
+class TestRenderSection:
+    def test_math_grammar_keys_round_trip(self, tmp_path):
+        config = load(
+            tmp_path,
+            "[global.render]\nmath_allow_space = true\n"
+            'math_allow_digits = true\nmath_double_dollar = "display"\n',
+        )
+        assert config.render.math_allow_space is True
+        assert config.render.math_allow_digits is True
+        assert config.render.math_double_dollar == "display"
+        assert config.render.dollar_math() == DollarMath(
+            allow_space=True, allow_digits=True, double_display=True
+        )
+
+    def test_math_double_dollar_rejects_unknown_mode(self, tmp_path):
+        with pytest.raises(ConfigError, match=r"math_double_dollar.*not one of"):
+            load(tmp_path, '[global.render]\nmath_double_dollar = "both"\n')
+
+    def test_math_keys_must_be_bools(self, tmp_path):
+        with pytest.raises(ConfigError, match="math_allow_space must be a boolean"):
+            load(tmp_path, "[global.render]\nmath_allow_space = 1\n")
+
+    def test_math_grammar_keys_per_file(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[per-file."docs/*.md".render]\nmath_double_dollar = "display"\n'
+            "math_allow_digits = true\n",
+        )
+        effective = effective_render(config, "docs/a.md")
+        other = effective_render(config, "other.md")
+        assert effective.dollar_math() == DollarMath(allow_digits=True, double_display=True)
+        assert other.dollar_math() == DollarMath()
 
 
 class TestFormatSection:

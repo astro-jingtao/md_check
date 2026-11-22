@@ -7,16 +7,16 @@ from pathlib import Path
 import pytest
 
 from md_check.config import Config
-from md_check.document import Document
+from md_check.document import Document, DollarMath
 from md_check.providers.base import CheckContext
 
 
-def write_doc(tmp_path: Path, name: str, text: str) -> Document:
+def write_doc(tmp_path: Path, name: str, text: str, math: DollarMath | None = None) -> Document:
     """Write a Markdown file and return its parsed Document."""
     path = tmp_path / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
-    return Document(path)
+    return Document(path, math=math)
 
 
 def make_context(

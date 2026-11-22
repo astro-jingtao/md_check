@@ -21,6 +21,7 @@ exclude = ["inbox"]
 [global.render]
 math_engine = true           # false stops the KaTeX engine only
 mermaid_engine = true        # false stops the Mermaid engine only
+math_double_dollar = "single" # how an inline $$…$$ decodes: single | display
 
 [global.reference]
 url_check = true             # false stops URL reachability checks
@@ -88,6 +89,12 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
 `math_engine` and `mermaid_engine` (booleans, default `true`) enable the KaTeX and Mermaid engines. `false` stops that engine's rules only — the layer's built-in rules keep running — and an engine that is enabled but cannot be made available aborts the run (exit 2), never a silent skip.
 
 `latex_delimiters` (`parse` | `ignore` | `forbid`, default `forbid`) picks how `\(`/`\[` delimiters and their closers are treated — most Markdown readers do not render `\(…\)` as math. `parse` treats them as math (shape-checked by `render.latex-delimiters`, compiled by KaTeX); `ignore` treats them as plain text; `forbid` makes every occurrence an error.
+
+Three keys shape the inline `$` pairing grammar:
+
+- `math_allow_space` (boolean, default `false`) — when false, whitespace right after an opening `$` or right before a closing `$` fails the pair (the pair renders as literal dollars). `true` admits space-padded pairs.
+- `math_allow_digits` (boolean, default `false`) — when false, a digit touching either delimiter fails the pair (currency like `5$` and `$3` never starts math). `true` admits digit-adjacent pairs.
+- `math_double_dollar` (`single` | `display`, default `single`) — how an inline `$$…$$` decodes. `single` (the legacy strict grammar) pairs single dollars, so `$$x$$` is a literal `$`, the math `x`, and another literal `$`; `display` takes the whole `$$…$$` as one display-math formula — compiled by KaTeX in display mode, masked whole, and invisible to the `$$` delimiter count.
 
 ## `[global.reference]` — URL checks
 

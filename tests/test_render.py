@@ -9,15 +9,21 @@ silent.
 from __future__ import annotations
 
 from md_check.config import Config, PerFileRules, RenderOverrides
+from md_check.document import DollarMath
 from md_check.finding import Severity
 from md_check.providers import render
 from md_check.providers.math_katex import _latex_spans
 from tests.conftest import make_context, write_doc
 
 
-def rules_for(tmp_path, text: str, config: Config | None = None) -> list[tuple[str, int]]:
+def rules_for(
+    tmp_path,
+    text: str,
+    config: Config | None = None,
+    math: DollarMath | None = None,
+) -> list[tuple[str, int]]:
     """Run the render provider over one document; return (rule, line) pairs."""
-    doc = write_doc(tmp_path, "a.md", text)
+    doc = write_doc(tmp_path, "a.md", text, math=math)
     findings = render.check_documents([doc], make_context(tmp_path, config=config))
     return [(f.rule, f.line) for f in findings]
 
@@ -121,6 +127,22 @@ class TestMathDelimiterShapes:
 
     def test_inline_display_pair_passes(self, tmp_path):
         assert rules_for(tmp_path, "x $$y$$ z\n") == []
+
+    def test_display_mode_inline_doubles_are_not_delimiters(self, tmp_path):
+        # double_display consumes the whole $$…$$ as math, so no literal
+        # dollars survive to the delimiter count.
+        display = DollarMath(double_display=True)
+        assert rules_for(tmp_path, "x $$y$$ z\n", math=display) == []
+
+    def test_display_mode_stray_double_still_flagged(self, tmp_path):
+        display = DollarMath(double_display=True)
+        assert rules_for(tmp_path, "x $$y$$ z and $$\n", math=display) == [
+            ("render.math-delimiters", 1)
+        ]
+
+    def test_display_mode_word_internal_double_flagged(self, tmp_path):
+        display = DollarMath(double_display=True)
+        assert rules_for(tmp_path, "a$$y$$b\n", math=display) == [("render.math-adjacency", 1)]
 
     def test_latex_inline_pair_passes(self, tmp_path):
         assert rules_for(tmp_path, R"\(x^2\) text" + "\n", latex_config("parse")) == []

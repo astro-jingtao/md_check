@@ -26,7 +26,7 @@ from collections.abc import Callable
 import difflib
 from pathlib import Path
 
-from md_check.config import Config, effective_content, effective_lint
+from md_check.config import Config, effective_content, effective_lint, effective_render
 from md_check.directives import suppression_for
 from md_check.document import Document, discover
 from md_check.finding import rule_admitted
@@ -177,7 +177,10 @@ def run_format(
     """
     for warning in dead_would_format(config):
         notify(warning)
-    documents = [Document(path) for path in discover(paths, config.files.exclude)]
+    documents = [
+        Document(path, math=effective_render(config, str(path)).dollar_math())
+        for path in discover(paths, config.files.exclude)
+    ]
     if not documents:
         return 0
     display = {doc.absolute_path: doc.path for doc in documents}
@@ -225,7 +228,7 @@ def _reparse_if_changed(doc: Document, text: str) -> Document:
     """The document for ``text``: re-parsed when a formatter changed it."""
     if text == doc.text:
         return doc
-    return Document(doc.path, text)
+    return Document(doc.path, text, math=doc.math)
 
 
 def _write(path: Path, text: str, original: bytes) -> None:

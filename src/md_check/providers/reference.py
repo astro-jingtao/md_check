@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 import re
 from urllib.parse import urlsplit
 
+from md_check.config import Config, effective_render
 from md_check.document import Document, href_to_pure_posix, iter_links
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
@@ -34,7 +35,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     index = {doc.absolute_path: doc for doc in docs}
     for doc in docs:
         findings.extend(_check_slug_collisions(doc))
-        resolver = _LinkResolver(doc, index, context.notify)
+        resolver = _LinkResolver(doc, index, context.config, context.notify)
         for href, line in iter_links(doc):
             findings.extend(resolver.check(href, line))
     return findings
@@ -80,6 +81,9 @@ class _LinkResolver:
         The document whose links are being checked.
     index : dict[Path, Document]
         Documents of this run, by resolved path.
+    config : Config
+        The run configuration; an on-demand parse of a link target runs
+        under the target's own effective render settings.
     notify : Callable[[str], None]
         Visible note channel for unparseable anchor targets.
     """
@@ -88,10 +92,12 @@ class _LinkResolver:
         self,
         doc: Document,
         index: dict[Path, Document],
+        config: Config,
         notify: Callable[[str], None],
     ) -> None:
         self.doc = doc
         self.index = index
+        self.config = config
         self.notify = notify
         self.parsed: dict[Path, Document] = {}
 
@@ -184,7 +190,9 @@ class _LinkResolver:
         if resolved in self.parsed:
             return self.parsed[resolved]
         try:
-            document = Document(resolved)
+            document = Document(
+                resolved, math=effective_render(self.config, str(resolved)).dollar_math()
+            )
         except OSError:
             return None
         self.parsed[resolved] = document

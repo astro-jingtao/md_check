@@ -81,7 +81,7 @@ def _collect(docs: list[Document], config: Config) -> list[MathItem]:
     for doc in docs:
         render = effective_render(config, str(doc.path))
         items.extend(
-            MathItem(doc, located.line, located.source, display=False)
+            MathItem(doc, located.line, located.source, display=located.display)
             for located in iter_inline_math(doc)
         )
         items.extend(

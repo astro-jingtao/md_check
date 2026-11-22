@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from md_check.document import (
+    DollarMath,
     discover,
     github_slug,
     href_to_pure_posix,
@@ -257,6 +258,50 @@ class TestScannerSemantics:
         units = [unit.content for unit in doc._scanner.units]
         assert "a" in units
         assert "b" in units
+
+
+class TestDollarMath:
+    """The inline $ pairing grammar and its three knobs."""
+
+    def doc_with(self, tmp_path, text: str, **grammar):
+        return write_doc(tmp_path, "a.md", text, math=DollarMath(**grammar))
+
+    def test_default_grammar_is_strict(self, tmp_path):
+        # Whitespace against a delimiter and a digit touching one each
+        # fail the pair; a paragraph-initial $ has no preceding character.
+        doc = write_doc(tmp_path, "a.md", "a $ x$ b 5$m$ n $x$6\n")
+        assert list(iter_inline_math(doc)) == []
+
+    def test_leading_math_no_longer_wraps_around(self, tmp_path):
+        # The parser-era port read the block's LAST character as the
+        # predecessor of a $ at offset 0; a trailing digit used to reject
+        # a paragraph-initial pair. The scan now sees no predecessor.
+        doc = write_doc(tmp_path, "a.md", "$x$ tail 7\n")
+        assert [(m.source, m.display) for m in iter_inline_math(doc)] == [("x", False)]
+
+    def test_allow_space_admits_padded_pairs(self, tmp_path):
+        doc = self.doc_with(tmp_path, "a $ x $ b\n", allow_space=True)
+        assert [m.source for m in iter_inline_math(doc)] == [" x "]
+
+    def test_allow_digits_admits_digit_adjacent_pairs(self, tmp_path):
+        doc = self.doc_with(tmp_path, "5$m$ and $x$6\n", allow_digits=True)
+        assert [m.source for m in iter_inline_math(doc)] == ["m", "x"]
+
+    def test_double_dollar_single_mode_leaves_literal_dollars(self, tmp_path):
+        # The legacy decode: $$x$$ is a literal $, the math x, another $.
+        doc = write_doc(tmp_path, "a.md", "a $$x$$ b\n")
+        assert [(m.source, m.display) for m in iter_inline_math(doc)] == [("x", False)]
+        assert dict(prose_line_spans(doc)) == {0: "a $   $ b"}
+
+    def test_double_dollar_display_mode_takes_the_whole_span(self, tmp_path):
+        doc = self.doc_with(tmp_path, "a $$x$$ b\n", double_display=True)
+        assert [(m.source, m.display) for m in iter_inline_math(doc)] == [("x", True)]
+        assert dict(prose_line_spans(doc)) == {0: "a       b"}
+
+    def test_display_mode_unmatched_double_falls_back_to_singles(self, tmp_path):
+        doc = self.doc_with(tmp_path, "a $$x b\n", double_display=True)
+        assert list(iter_inline_math(doc)) == []
+        assert dict(prose_line_spans(doc)) == {0: "a $$x b"}
 
 
 class TestDiscover:

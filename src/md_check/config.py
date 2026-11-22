@@ -23,6 +23,7 @@ import re
 import tomllib
 from typing import TypeVar
 
+from md_check.document import DollarMath
 from md_check.finding import LAYER_NAMES, SEVERITY_VALUES, Finding, relevel, rule_admitted
 
 #: File name searched for while walking up from the working directory.
@@ -35,6 +36,13 @@ GLOBAL_SECTION_NAMES = frozenset({"files", "render", "reference", "content", "li
 #: ``\\(…\\)`` / ``\\[…\\]`` as math (shape-checked, KaTeX-compiled),
 #: ``ignore`` treats them as plain text, ``forbid`` flags every occurrence.
 LATEX_DELIMITER_MODES = frozenset({"parse", "ignore", "forbid"})
+
+#: Values of ``[global.render] math_double_dollar``: how an inline
+#: ``$$…$$`` decodes. ``single`` (the legacy strict grammar) pairs single
+#: dollars — ``$$x$$`` is a literal ``$``, the math ``x``, and another
+#: literal ``$``; ``display`` takes the whole span as one display-math
+#: formula.
+MATH_DOUBLE_DOLLAR_MODES = frozenset({"single", "display"})
 
 #: Values of ``[global.content.frontmatter] format``: the dialect a
 #: project's frontmatter blocks are written in. ``yaml`` and ``json`` open
@@ -94,12 +102,26 @@ class RenderConfig:
     ``math_engine`` and ``mermaid_engine`` enable (``true``) or disable
     (``false``) the external engines; the layer's built-in rules always run.
     ``latex_delimiters`` picks how ``\\(``/``\\[`` delimiters are treated
-    (see :data:`LATEX_DELIMITER_MODES`).
+    (see :data:`LATEX_DELIMITER_MODES`). The three ``math_*`` keys shape
+    the inline ``$`` pairing grammar (strict by default: whitespace
+    against a delimiter or a digit touching one fails the pair;
+    ``math_double_dollar`` picks how an inline ``$$…$$`` decodes).
     """
 
     math_engine: bool = True
     mermaid_engine: bool = True
     latex_delimiters: str = "forbid"
+    math_allow_space: bool = False
+    math_allow_digits: bool = False
+    math_double_dollar: str = "single"
+
+    def dollar_math(self) -> DollarMath:
+        """The inline ``$`` pairing grammar these settings spell."""
+        return DollarMath(
+            allow_space=self.math_allow_space,
+            allow_digits=self.math_allow_digits,
+            double_display=self.math_double_dollar == "display",
+        )
 
 
 @dataclass
@@ -112,6 +134,9 @@ class RenderOverrides:
     math_engine: bool | None = None
     mermaid_engine: bool | None = None
     latex_delimiters: str | None = None
+    math_allow_space: bool | None = None
+    math_allow_digits: bool | None = None
+    math_double_dollar: str | None = None
 
     def merged(self, later: RenderOverrides) -> RenderOverrides:
         """Overlay another section's table onto this one."""
@@ -119,6 +144,9 @@ class RenderOverrides:
             math_engine=_last_set(self.math_engine, later.math_engine),
             mermaid_engine=_last_set(self.mermaid_engine, later.mermaid_engine),
             latex_delimiters=_last_set(self.latex_delimiters, later.latex_delimiters),
+            math_allow_space=_last_set(self.math_allow_space, later.math_allow_space),
+            math_allow_digits=_last_set(self.math_allow_digits, later.math_allow_digits),
+            math_double_dollar=_last_set(self.math_double_dollar, later.math_double_dollar),
         )
 
 
@@ -513,6 +541,9 @@ def effective_render(config: Config, file: str) -> RenderConfig:
         math_engine=config.render.math_engine,
         mermaid_engine=config.render.mermaid_engine,
         latex_delimiters=config.render.latex_delimiters,
+        math_allow_space=config.render.math_allow_space,
+        math_allow_digits=config.render.math_allow_digits,
+        math_double_dollar=config.render.math_double_dollar,
     )
     merged = RenderOverrides()
     for entry in matching_sections(file, config.per_file):
@@ -524,6 +555,12 @@ def effective_render(config: Config, file: str) -> RenderConfig:
         result.mermaid_engine = merged.mermaid_engine
     if merged.latex_delimiters is not None:
         result.latex_delimiters = merged.latex_delimiters
+    if merged.math_allow_space is not None:
+        result.math_allow_space = merged.math_allow_space
+    if merged.math_allow_digits is not None:
+        result.math_allow_digits = merged.math_allow_digits
+    if merged.math_double_dollar is not None:
+        result.math_double_dollar = merged.math_double_dollar
     return result
 
 
@@ -697,10 +734,23 @@ def _build_files(path: Path, global_table: dict, config: Config) -> None:
             raise ConfigError(msg)
 
 
+#: Keys of ``[global.render]`` and a per-file ``render`` table alike.
+_RENDER_KEYS = frozenset(
+    {
+        "math_engine",
+        "mermaid_engine",
+        "latex_delimiters",
+        "math_allow_space",
+        "math_allow_digits",
+        "math_double_dollar",
+    }
+)
+
+
 def _build_render(path: Path, global_table: dict, config: Config) -> None:
     """Validate and apply the [global.render] section."""
     render = _table(path, global_table, "render", "global")
-    unknown = set(render) - {"math_engine", "mermaid_engine", "latex_delimiters"}
+    unknown = set(render) - _RENDER_KEYS
     if unknown:
         msg = f"{path}: global.render: unknown keys {sorted(unknown)}"
         raise ConfigError(msg)
@@ -710,6 +760,18 @@ def _build_render(path: Path, global_table: dict, config: Config) -> None:
         config.render.mermaid_engine = _expect_bool(path, render, "mermaid_engine", "global.render")
     if "latex_delimiters" in render:
         config.render.latex_delimiters = _latex_mode(path, render, "global.render")
+    if "math_allow_space" in render:
+        config.render.math_allow_space = _expect_bool(
+            path, render, "math_allow_space", "global.render"
+        )
+    if "math_allow_digits" in render:
+        config.render.math_allow_digits = _expect_bool(
+            path, render, "math_allow_digits", "global.render"
+        )
+    if "math_double_dollar" in render:
+        config.render.math_double_dollar = _math_double_dollar_mode(
+            path, render, "math_double_dollar", "global.render"
+        )
 
 
 def _latex_mode(path: Path, table: dict, where: str) -> str:
@@ -720,6 +782,15 @@ def _latex_mode(path: Path, table: dict, where: str) -> str:
             f"{path}: {where}.latex_delimiters: {value!r} is not one of "
             f"{sorted(LATEX_DELIMITER_MODES)}"
         )
+        raise ConfigError(msg)
+    return value
+
+
+def _math_double_dollar_mode(path: Path, table: dict, key: str, where: str) -> str:
+    """Read a math_double_dollar value constrained to its two modes."""
+    value = _expect_str(path, table, key, where)
+    if value not in MATH_DOUBLE_DOLLAR_MODES:
+        msg = f"{path}: {where}.{key}: {value!r} is not one of {sorted(MATH_DOUBLE_DOLLAR_MODES)}"
         raise ConfigError(msg)
     return value
 
@@ -1165,7 +1236,7 @@ def _per_file_section(path: Path, glob: str, entry: object) -> PerFileRules:
     rules = PerFileRules()
     if "render" in entry:
         render = _table(path, entry, "render", where)
-        unknown = set(render) - {"math_engine", "mermaid_engine", "latex_delimiters"}
+        unknown = set(render) - _RENDER_KEYS
         if unknown:
             msg = f"{path}: {where}.render: unknown keys {sorted(unknown)}"
             raise ConfigError(msg)
@@ -1173,6 +1244,13 @@ def _per_file_section(path: Path, glob: str, entry: object) -> PerFileRules:
             math_engine=_optional_bool(path, render, "math_engine", f"{where}.render"),
             mermaid_engine=_optional_bool(path, render, "mermaid_engine", f"{where}.render"),
             latex_delimiters=_optional_latex_mode(path, render, f"{where}.render"),
+            math_allow_space=_optional_bool(path, render, "math_allow_space", f"{where}.render"),
+            math_allow_digits=_optional_bool(path, render, "math_allow_digits", f"{where}.render"),
+            math_double_dollar=(
+                _math_double_dollar_mode(path, render, "math_double_dollar", f"{where}.render")
+                if "math_double_dollar" in render
+                else None
+            ),
         )
     if "reference" in entry:
         reference = _table(path, entry, "reference", where)
