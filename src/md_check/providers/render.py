@@ -82,13 +82,16 @@ def _check_math_adjacency(doc: Document) -> list[Finding]:
     texmath suite behind GitHub, Obsidian, dollarmath strict) swallows such
     a pair into math. Pairs preceded by punctuation or whitespace render as
     intended math and are not flagged; lone dollars and unclosed openers
-    render literally everywhere and are not flagged either.
+    render literally everywhere and are not flagged either. The preceding
+    character is read on the math's own raw line — a ``$`` opening its
+    line has nothing before it (a soft break renders as a space, not a
+    word character).
     """
     findings: list[Finding] = []
     for located in iter_inline_math(doc):
-        content = located.block
-        pos = located.offset
-        if pos > 0 and _WORD_CHAR_RE.match(content[pos - 1]):
+        line = doc.lines[located.line - 1]
+        col = located.col - 2  # raw column just before the opening $
+        if col >= 0 and _WORD_CHAR_RE.match(line[col]):
             findings.append(
                 Finding(
                     file=str(doc.path),
@@ -97,7 +100,7 @@ def _check_math_adjacency(doc: Document) -> list[Finding]:
                     rule=RULE_MATH_ADJACENCY,
                     message=(
                         f"inline math opens inside a word "
-                        f"('{content[pos - 1]}${located.source}$') — every "
+                        f"('{line[col]}${located.source}$') — every "
                         "math-aware renderer swallows the span into math; "
                         "escape with \\$, use a code span, or reword"
                     ),

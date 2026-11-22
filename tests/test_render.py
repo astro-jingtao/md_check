@@ -101,6 +101,16 @@ class TestMathAdjacency:
     def test_second_pair_in_same_paragraph_checked(self, tmp_path):
         assert rules_for(tmp_path, "ok $a$ ok$b$c\n") == [("render.math-adjacency", 1)]
 
+    def test_math_opening_its_line_after_a_word_is_not_flagged(self, tmp_path):
+        # The preceding character is read on the math's own raw line: a
+        # word ending the previous line renders separated by the soft
+        # break's space, so the pair is not word-internal. The old check
+        # read the joined block content, where that boundary is a newline.
+        assert rules_for(tmp_path, "a word\n$x$ tail\n") == []
+
+    def test_word_internal_pair_on_later_line_flagged_there(self, tmp_path):
+        assert rules_for(tmp_path, "first\nsecond a$b$c\n") == [("render.math-adjacency", 2)]
+
 
 class TestMathDelimiterShapes:
     def test_paired_display_block_passes(self, tmp_path):

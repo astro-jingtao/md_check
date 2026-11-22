@@ -168,17 +168,14 @@ class MathBlock:
 
 @dataclass(frozen=True)
 class InlineMath:
-    """One inline math span located in its prose block's content.
+    """One inline math span with its source and 1-based raw position.
 
-    ``source`` is the math between the dollars; ``block`` is the block
-    content the offset indexes into (the adjacency rule reads the
-    character before the opening ``$`` there); ``line``/``col`` are the
-    1-based raw position of the opening ``$``.
+    ``source`` is the math between the dollars; ``line``/``col`` point at
+    the opening ``$`` on the raw lines (the adjacency rule reads the
+    character before it on that same line).
     """
 
     source: str
-    block: str
-    offset: int
     line: int
     col: int
 
@@ -1511,8 +1508,6 @@ class Document:
         self._inline_math = [
             InlineMath(
                 source,
-                unit.content,
-                start,
                 self._unit_position(unit, start)[0] + 1,
                 self._unit_position(unit, start)[1] + 1,
             )
