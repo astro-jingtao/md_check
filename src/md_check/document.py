@@ -11,8 +11,9 @@ rules read: fence and code-span pairing, setext headings, the ``$$``
 block grammar (raw-slice content, blank-line abort), the strict inline
 ``$`` pairing (including its position-zero wraparound quirk), paragraph
 interruption (``$$`` blocks and indented code never interrupt), and
-normalized link destinations. Frontmatter is an exclusion zone layered
-on top — its content parses like any other text.
+normalized link destinations. Frontmatter is an exclusion zone by
+construction — the scan starts after the block, so its body yields no
+headings, links, math, or fences.
 """
 
 from __future__ import annotations
@@ -810,8 +811,9 @@ class _Scanner:
     quotes, non-empty list items, and HTML blocks do.
     """
 
-    def __init__(self, lines: list[str]) -> None:
+    def __init__(self, lines: list[str], start: int = 0) -> None:
         self.lines = lines
+        self.start = start
         self.expanded: list[str] = []
         self.colmaps: list[list[int]] = []
         for line in lines:
@@ -870,7 +872,7 @@ class _Scanner:
     # -- main walk -----------------------------------------------------------
 
     def scan(self) -> None:
-        index = 0
+        index = self.start
         total = len(self.lines)
         while index < total:
             index = self._line(index)
@@ -1474,7 +1476,16 @@ class Document:
             self.frontmatter_opener = None
             self.frontmatter_range = None
 
-        scanner = _Scanner(self.lines)
+        # The scan runs past the frontmatter block only: a closed block is
+        # skipped whole (its body is data, not Markdown), an unclosed one
+        # still leaves the opener line behind as an unscannable line.
+        if self.frontmatter_range is None:
+            scan_start = 0
+        elif self.frontmatter_range[1] is None:
+            scan_start = 1
+        else:
+            scan_start = self.frontmatter_range[1]
+        scanner = _Scanner(self.lines, scan_start)
         scanner.scan()
         self._scanner = scanner
         self.fences = scanner.fences

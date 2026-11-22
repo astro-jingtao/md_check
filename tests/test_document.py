@@ -10,6 +10,7 @@ from md_check.document import (
     iter_links,
     latex_delimiter_positions,
     prose_line_spans,
+    prose_lines,
 )
 from tests.conftest import write_doc
 
@@ -219,12 +220,26 @@ class TestScannerSemantics:
         doc = write_doc(tmp_path, "a.md", "  $$\n  x\n  $$\n")
         assert doc.math_blocks[0].content == "\n  x\n  "
 
-    def test_frontmatter_body_parses_as_setext_heading(self, tmp_path):
-        # Replicated parser-era behavior: the frontmatter range is an
-        # exclusion zone layered on top, so a `---`-delimited body still
-        # forms a setext heading and a phantom anchor.
-        doc = write_doc(tmp_path, "a.md", "---\ntitle: T\n---\n")
-        assert [(h.level, h.text) for h in doc.headings()] == [(2, "title: T")]
+    def test_frontmatter_body_is_an_exclusion_zone(self, tmp_path):
+        # The scan starts after the block: no ghost setext heading, no
+        # phantom anchor — the body is data, not Markdown.
+        doc = write_doc(tmp_path, "a.md", "---\ntitle: T\n---\n# Real\n")
+        assert [(h.level, h.text) for h in doc.headings()] == [(1, "Real")]
+        assert doc.effective_anchors() == ["real"]
+
+    def test_frontmatter_interior_constructs_are_not_scanned(self, tmp_path):
+        # Links, math, and fences inside the body leave no trace, and a
+        # fence opened there can no longer swallow the closer line and
+        # the document beyond it.
+        doc = write_doc(
+            tmp_path,
+            "a.md",
+            "---\nlink: [x](gone.md)\nfence: |\n  ```\n---\nprose $m$ here\n",
+        )
+        assert list(iter_links(doc)) == []
+        assert len(iter_inline_math(doc)) == 1
+        assert doc.fences == []
+        assert [line.text for line in prose_lines(doc)] == ["prose $m$ here"]
 
     def test_table_cell_content_is_trimmed(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "|  a  |\n| --- |\n| b |\n")

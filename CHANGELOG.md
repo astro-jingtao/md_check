@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Frontmatter bodies no longer parse as Markdown: the document scan
+  starts after the block, so a `---`-delimited body no longer produces a
+  ghost setext H2 with a phantom anchor (cross-file fragment links used
+  to "resolve" against it), and links, math, or fences written inside
+  the body are no longer checked — a fence opened there used to swallow
+  the closer line and the whole document beyond it.
+
 - **BREAKING** — md-check's document model is a self-contained scanner;
   the markdown-it-py and mdit-py-plugins dependencies are gone. One
   block pass (container prefixes, fences, `$$` blocks, HTML blocks,
