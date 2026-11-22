@@ -3,8 +3,8 @@
 External tools do not do cross-file reference analysis: markdownlint checks
 conventions only (MD051 covers same-file fragments), and URL checkers do
 not resolve project-relative targets against the filesystem, let alone
-with Windows/Linux case awareness. Everything in this provider is built on
-the markdown-it token stream.
+with Windows/Linux case awareness. Everything in this provider is built
+on the document scan's link records.
 """
 
 from __future__ import annotations

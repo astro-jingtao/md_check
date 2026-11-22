@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Link hrefs travel as written: the document scan no longer round-trips
+  destinations through percent-encoding (mdurl-shaped normalization that
+  the reference layer immediately decoded again). Backslash escapes are
+  still resolved, author-written `%XX` escapes are still decoded at
+  reference resolution exactly as GitHub does, and finding messages now
+  quote the link's own spelling.
+
 - `all` is now the every-rule selector everywhere a rule pattern is
   accepted, not only in `select` lists: `<!-- md-check-disable all -->`
   suppresses every rule from its line on (it used to match no rule at

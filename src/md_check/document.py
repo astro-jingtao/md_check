@@ -11,7 +11,8 @@ rules read: fence and code-span pairing, setext headings, the ``$$``
 block grammar (raw-slice content, blank-line abort), the strict inline
 ``$`` pairing (including its position-zero wraparound quirk), paragraph
 interruption (``$$`` blocks and indented code never interrupt), and
-normalized link destinations. Frontmatter is an exclusion zone by
+link destinations as written (backslash escapes resolved). Frontmatter
+is an exclusion zone by
 construction — the scan starts after the block, so its body yields no
 headings, links, math, or fences.
 """
@@ -26,7 +27,7 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import tomllib
-from urllib.parse import quote, unquote
+from urllib.parse import unquote
 
 import yaml
 
@@ -319,16 +320,6 @@ def _decode_entity(text: str) -> str:
     return chr(code)
 
 
-def _normalize_href(dest: str) -> str:
-    """A normalized link destination: valid ``%XX`` decode, the rest
-    percent-encode (UTF-8), the parser's keep-set literal."""
-    return quote(unquote(dest), safe=_HREF_SAFE)
-
-
-#: Characters a normalized destination keeps literally.
-_HREF_SAFE = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$&'()*+,-./:;=?@_~`"
-
-
 @dataclass
 class _PendingBracket:
     """One open ``[`` or ``![`` in the inline pass."""
@@ -457,7 +448,7 @@ class _InlineWalker:
             if match is None:
                 continue
             label = match.group(0)[1:-1]
-            href = prefix + label if prefix else _normalize_href(label)
+            href = prefix + label if prefix else label
             self.result.links.append((href, self.pos))
             self._emit(label)
             self.pos = match.end()
@@ -608,7 +599,7 @@ def _dest_after(src: str, pos: int) -> tuple[str, int] | None:
     index = _skip_space(src, index)
     if index >= len(src) or src[index] != ")":
         return None
-    return _normalize_href(_unescape_label(destination)), index + 1
+    return _unescape_label(destination), index + 1
 
 
 def _skip_space(src: str, pos: int) -> int:
@@ -1034,7 +1025,7 @@ class _Scanner:
     def _keep_def(self, definition: tuple[str, str]) -> bool:
         """Record one definition; leading defs always peel off."""
         label, dest = definition
-        self.link_defs.setdefault(_ref_key(_unescape_label(label)), _normalize_href(dest))
+        self.link_defs.setdefault(_ref_key(_unescape_label(label)), _unescape_label(dest))
         return True
 
     # -- block starts ----------------------------------------------------------
@@ -1763,8 +1754,11 @@ def latex_delimiter_positions(doc: Document) -> list[tuple[int, int, str]]:
 def iter_links(doc: Document) -> Iterator[tuple[str, int]]:
     """Yield (href, line) for every link and image target in the document.
 
-    ``line`` is the 1-based line of the link's own opener — the ``[``,
-    ``![``, or ``<`` — not the first line of the block it sits in."""
+    ``href`` is the destination as written (backslash escapes resolved,
+    percent-escapes left to the reader — the reference layer decodes
+    them exactly as GitHub does); ``line`` is the 1-based line of the
+    link's own opener — the ``[``, ``![``, or ``<`` — not the first line
+    of the block it sits in."""
     yield from doc._links
 
 

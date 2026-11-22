@@ -40,6 +40,16 @@ class TestLinkTargets:
         (tmp_path / "docs" / "x.md").write_text("x", encoding="utf-8")
         assert rules(tmp_path, "[docs](docs)\n") == []
 
+    def test_percent_encoded_target_resolves(self, tmp_path):
+        # The href travels as written; the reference layer decodes it the
+        # way GitHub does (no encode-then-decode round trip).
+        (tmp_path / "my file.md").write_text("# F\n", encoding="utf-8")
+        assert rules(tmp_path, "[go](my%20file.md)\n") == []
+
+    def test_angle_destination_with_space_resolves(self, tmp_path):
+        (tmp_path / "my file.md").write_text("# F\n", encoding="utf-8")
+        assert rules(tmp_path, "[go](<my file.md>)\n") == []
+
 
 class TestPathCase:
     def test_case_mismatch_warns_but_resolves(self, tmp_path):
