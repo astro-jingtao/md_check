@@ -2,14 +2,21 @@
 
 Gated behind MD_CHECK_ITEST=1 — they need the runtime cache (first run
 installs ~60 MB of npm packages). The cache root comes from
-MD_CHECK_ITEST_CACHE when set, else a temp directory shared across runs.
+MD_CHECK_ITEST_CACHE when set, else a git-ignored directory inside the
+repository. That project-local default is deliberate: the runtime's
+``is_ready`` checks that the pinned packages are *present*, not that they
+are *intact*, so a cache parked in the system temp directory survives
+only until a cleanup tool prunes files inside it — a half-pruned cache
+still reads as ready and then fails at tool-run time. A cache that is
+missing entirely regenerates on the next run (``ensure_all``), so a
+suspect cache is fixed by deleting the directory, never by reinstalling
+over it.
 """
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-import tempfile
 
 import pytest
 
@@ -28,7 +35,7 @@ def cache_root() -> Path:
     env = os.environ.get("MD_CHECK_ITEST_CACHE")
     if env:
         return Path(env)
-    return Path(tempfile.gettempdir()) / "md-check-itest" / "cache"
+    return Path(__file__).resolve().parent.parent / ".md-check-itest-cache"
 
 
 @pytest.fixture(scope="session")

@@ -16,3 +16,6 @@ htmlcov/
 
 # md-check runtime cache if placed locally during experiments
 .md-check-cache/
+
+# integration-test runtime cache (npm tool packages, shared across runs)
+.md-check-itest-cache/
