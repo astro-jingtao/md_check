@@ -493,6 +493,7 @@ class TestMarkdownlintEmbed:
             "fix",
             "globs",
             "ignores",
+            "frontMatter",
             "overrides",
             "noInlineConfig",
         ):

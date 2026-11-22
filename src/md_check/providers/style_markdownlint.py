@@ -5,11 +5,12 @@ documents pass as strings keyed by caller-chosen names, the rule
 configuration passes as a plain object, and results come back under those
 same names — no generated config files, no file discovery, no formatter
 round-trip. The embedded ``[global.lint.markdownlint]`` settings (rule
-table, customRules, frontMatter, modulePaths) reach the
+table, customRules, modulePaths) reach the
 library with the semantics they always had: module references resolve
-against the ``.md-check.toml`` directory (plus ``modulePaths``),
-``frontMatter`` compiles to a RegExp, and ``config.extends`` targets parse
-as JSONC. Project-level ``.markdownlint*`` files are not read — the
+against the ``.md-check.toml`` directory (plus ``modulePaths``), and
+``config.extends`` targets parse as JSONC. Front matter needs no setting:
+the library's built-in default strips the ``---``/``+++``/``{`` block
+shapes md-check itself detects. Project-level ``.markdownlint*`` files are not read — the
 embedded settings are the lint layer's one configuration source — but files
 left behind by earlier setups are still discovered
 (:func:`discovered_configs`) and warned about, so a migration gets a

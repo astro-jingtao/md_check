@@ -192,6 +192,16 @@ class TestLintEngine:
         assert code == 0
         assert "MD040" not in out
 
+    def test_toml_frontmatter_not_linted_as_markdown(self, run):
+        # No frontMatter setting exists; markdownlint's built-in default
+        # strips the +++ block md-check detects, so its long TOML lines
+        # are never linted (MD013 would fire at line length 80) and MD041
+        # accepts the front-matter title key.
+        text = '+++\ntitle = "A very long front matter title value that far exceeds eighty columns"\n+++\n'
+        _, out = run(text)
+        assert "MD013" not in out
+        assert "MD041" not in out
+
 
 class TestMathEngine:
     def test_broken_formula_reported(self, run):

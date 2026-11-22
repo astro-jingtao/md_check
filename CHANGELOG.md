@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **BREAKING** — the `frontMatter` embedded markdownlint key is rejected.
+  It duplicated what md-check already knows: the lint run relies on
+  markdownlint's built-in default, which strips the `---`, `+++`, and
+  `{`…`}` block shapes md-check itself detects (per
+  `[global.content.frontmatter] format`), so front matter is never linted
+  as Markdown and no user-written pattern is needed. Projects carrying
+  the key delete it.
+
 - Visible HTML block lines are prose now: `<div>`-wrapped bodies and
   standalone tags are scanned by `content.forbidden-word` and
   `content.cjk-latin-spacing` (and fixed by the CJK formatter) instead

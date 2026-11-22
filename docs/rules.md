@@ -302,7 +302,7 @@ Reported as: `doc.md:3: warn: lint.MD025: Multiple top-level headings in the sam
 
 MD013 (line length, default 80) exempts what cannot wrap: the last run of non-whitespace may overrun the limit as long as it starts within it — a line with no spaces (one long token or URL) is therefore never flagged — and lines holding only a link or image are exempt too. `strict = true` removes every exemption; `stern` keeps them for spaceless lines. Per-context limits and scopes: `line_length`, `heading_line_length`, `code_block_line_length`, `code_blocks`, `headings`, `tables`.
 
-Rule settings live in `.md-check.toml` under `[global.lint.markdownlint]` — markdownlint settings, embedded verbatim: rule settings under `[global.lint.markdownlint.config]` (rule ids at that level, a rule's options nested under its id) and the other linting-semantics keys (`customRules`, `frontMatter`, `markdownItPlugins`, `modulePaths`); per-file rule settings — parameters, per-file enable/disable — live under `[per-file."<glob>".lint.markdownlint]`. The full embedded surface is expanded in [config.md](config.md#globallintmarkdownlint--embedded-markdownlint-settings).
+Rule settings live in `.md-check.toml` under `[global.lint.markdownlint]` — markdownlint settings, embedded verbatim: rule settings under `[global.lint.markdownlint.config]` (rule ids at that level, a rule's options nested under its id) and the other linting-semantics keys (`customRules`, `modulePaths`); per-file rule settings — parameters, per-file enable/disable — live under `[per-file."<glob>".lint.markdownlint]`. The full embedded surface is expanded in [config.md](config.md#globallintmarkdownlint--embedded-markdownlint-settings).
 
 ## Content layer
 

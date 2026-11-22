@@ -3,8 +3,7 @@
 // file discovery: documents arrive as strings keyed by caller-chosen names
 // and results come back under the same names.
 // input:  { "packageDir": "<npm prefix>", "anchor": "<config file's dir>",
-//           "settings": {"config"?, "customRules"?, "frontMatter"?,
-//                        "modulePaths"?},
+//           "settings": {"config"?, "customRules"?, "modulePaths"?},
 //           "overrides": {<rule table>}, "strings": {<name>: <text>},
 //           "suppress": {<name>: <lint_suppression payload>} (fix runs only),
 //           "fix": bool }
@@ -15,11 +14,12 @@
 // The option shapes mirror what markdownlint-cli2 built on top of this same
 // library (pinned versions): customRules entries are module references
 // resolved against [anchor, ...modulePaths] the way markdownlint-cli2's
-// importModule did, frontMatter is a RegExp built with the "u" flag, and
-// rule exceptions become findings (handleRuleFailures). extends references
-// inside "settings.config" are resolved with the library's extendConfig
-// against the anchor directory and parse as JSONC (a comment- and
-// trailing-comma-tolerant JSON superset).
+// importModule did, and rule exceptions become findings
+// (handleRuleFailures). Front matter needs no option: the library's
+// built-in default strips the ---/+++/{ block shapes md-check detects.
+// extends references inside "settings.config" are resolved with the
+// library's extendConfig against the anchor directory and parse as JSONC
+// (a comment- and trailing-comma-tolerant JSON superset).
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -140,7 +140,6 @@ const results = await lint({
   strings: input.strings,
   config: resolvedConfig,
   customRules,
-  frontMatter: settings.frontMatter ? new RegExp(settings.frontMatter, "u") : undefined,
   handleRuleFailures: true,
   // md-check- directives govern suppression on both flows alike; markdownlint's
   // own comments are inert content everywhere.

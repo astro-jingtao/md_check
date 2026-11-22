@@ -69,7 +69,6 @@ MARKDOWNLINT_ALLOWED_KEYS = frozenset(
     {
         "config",
         "customRules",
-        "frontMatter",
         "modulePaths",
     }
 )
@@ -77,12 +76,18 @@ MARKDOWNLINT_ALLOWED_KEYS = frozenset(
 #: Reserved markdownlint keys and the reason md-check rejects them:
 #: md-check owns which files get linted (``[global.files]``), keeps fixing
 #: under its own ``format`` command, keeps per-file rule patches in one
-#: place (``[per-file]``), and runs inline suppression through its own
-#: ``md-check-`` directives.
+#: place (``[per-file]``), runs inline suppression through its own
+#: ``md-check-`` directives, and never needs a front-matter pattern —
+#: markdownlint's built-in default strips the ``---``/``+++``/``{`` block
+#: shapes md-check itself detects, driven by
+#: ``[global.content.frontmatter] format``.
 _MARKDOWNLINT_RESERVED_REASONS = {
     "fix": "fixing belongs to mdc format ([format] markdownlint_fix)",
     "globs": "file selection belongs to md-check's [global.files] section",
     "ignores": "file selection belongs to md-check's [global.files] section",
+    "frontMatter": "front matter is not pattern-matched — markdownlint's built-in "
+    "default covers the ---/+++/{ block shapes md-check detects via "
+    "[global.content.frontmatter] format",
     "overrides": 'per-glob rule settings belong in [per-file."<glob>".lint.markdownlint]',
     "noInlineConfig": "md-check always sets it — inline suppression is the "
     "md-check- directive family, and markdownlint's own comments are inert",
@@ -322,7 +327,7 @@ class MarkdownlintConfig:
 
     ``settings`` carries a project's markdownlint settings written verbatim
     as TOML under ``[global.lint.markdownlint]`` — the linting-semantics
-    keys (``config``, ``customRules``, ``frontMatter``, ``modulePaths``)
+    keys (``config``, ``customRules``, ``modulePaths``)
     the shim translates into library options. This table is the lint
     layer's one configuration source: ``.markdownlint*`` files are not
     read, only warned about when discovered. Keys steering file discovery,
