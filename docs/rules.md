@@ -373,7 +373,7 @@ With `title = "Installation"` configured, reported as: `doc.md:1: warn: content.
 
 ### `content.forbidden-word` — built-in
 
-Flags each configured word or regular expression found in prose. Words match case-sensitively and unanchored (`TODO` also matches `TODOS`); patterns are Python `re` sources and carry their own flags inline (`['(?i)todo']`). Words and patterns run through one compiled-regex path — a word is its escaped literal. Scanned: prose lines. Excluded: fenced and indented code, HTML blocks, a closed frontmatter block, inline code spans, and math — display-math blocks and inline `$…$` spans alike.
+Flags each configured word or regular expression found in prose. Words match case-sensitively and unanchored (`TODO` also matches `TODOS`); patterns are Python `re` sources and carry their own flags inline (`['(?i)todo']`). Words and patterns run through one compiled-regex path — a word is its escaped literal. Scanned: prose lines, the visible HTML block lines included (`<div>`-wrapped bodies and standalone tags — CommonMark does not parse them, but the reader sees them). Excluded: fenced and indented code, opaque HTML blocks (script/style/textarea bodies, comments, declarations, processing instructions, CDATA), a closed frontmatter block, inline code spans, and math — display-math blocks and inline `$…$` spans alike.
 
 An entry is a plain string (one word, banned everywhere, default message) or a table: at least one of `words` (literal words) and `re` (patterns) must be present; `title` bans the group only inside the sections under headings with that text — every heading sharing the text, nested deeper sections included; `message` replaces the default finding text for every match in the group.
 
@@ -395,7 +395,7 @@ Reported as: `doc.md:1:1: warn: content.forbidden-word: forbidden word 'TODO'`; 
 
 ### `content.cjk-latin-spacing` — built-in
 
-Flags Chinese, Japanese, or Korean text meeting Latin letters or digits without exactly one space between them — none, or two or more. The CJK side is the Han, Hiragana, Katakana, and Hangul scripts (half-width katakana included; full-width Latin and digits are not Latin here); the Latin side is `[0-9A-Za-z]`. Inline code spans and inline math are protected — their interior never changes — but they are spaced as a unit at their edges. `mdc format` applies exactly the fixes this rule reports (documents with no CJK text are never touched). Off with `[global.content] cjk_latin_spacing = false`.
+Flags Chinese, Japanese, or Korean text meeting Latin letters or digits without exactly one space between them — none, or two or more. The CJK side is the Han, Hiragana, Katakana, and Hangul scripts (half-width katakana included; full-width Latin and digits are not Latin here); the Latin side is `[0-9A-Za-z]`. Inline code spans and inline math are protected — their interior never changes — but they are spaced as a unit at their edges. Visible HTML block lines are scanned like prose (a `<div>`-wrapped body is checked and fixed); opaque HTML blocks are not. `mdc format` applies exactly the fixes this rule reports (documents with no CJK text are never touched). Off with `[global.content] cjk_latin_spacing = false`.
 
 ````markdown
 中文english混合 — no space at both boundaries

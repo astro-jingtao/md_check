@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Visible HTML block lines are prose now: `<div>`-wrapped bodies and
+  standalone tags are scanned by `content.forbidden-word` and
+  `content.cjk-latin-spacing` (and fixed by the CJK formatter) instead
+  of escaping them. Opaque HTML blocks — script/style/textarea bodies,
+  comments, declarations, processing instructions, CDATA — stay
+  excluded, and the render-shape rules (`$$` delimiter counting, LaTeX
+  delimiter positions) still see only Markdown-parsed lines: a literal
+  `$$` or `\(` inside an HTML block is not a math shape to judge.
+
 - The inline `$` pairing grammar is configurable under `[global.render]`:
   `math_allow_space` and `math_allow_digits` (both default `false`, the
   strict legacy grammar) admit space-padded and digit-adjacent pairs, and

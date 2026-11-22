@@ -27,7 +27,7 @@ from md_check.document import (
     Document,
     iter_inline_math,
     latex_delimiter_positions,
-    prose_line_spans,
+    markdown_prose_lines,
 )
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
@@ -114,13 +114,16 @@ def _check_math_delimiters(doc: Document) -> list[Finding]:
     """Flag unpaired ``$$`` display-math delimiters.
 
     Display math that dollarmath consumed is already excluded (math block
-    token maps); what remains is scanned on prose lines with inline code
-    spans and inline math masked. An odd ``$$`` count flags the last
-    delimiter as unpaired.
+    token maps); what remains is scanned on the Markdown prose lines with
+    inline code spans and inline math masked — a literal ``$$`` inside an
+    HTML block is not a math shape to judge. An odd ``$$`` count flags
+    the last delimiter as unpaired.
     """
     display: list[tuple[int, int]] = []
-    for line_idx, text in prose_line_spans(doc):
-        display.extend((line_idx, match.start()) for match in _DISPLAY_DELIM_RE.finditer(text))
+    for line in markdown_prose_lines(doc):
+        display.extend(
+            (line.index, match.start()) for match in _DISPLAY_DELIM_RE.finditer(line.masked)
+        )
     if len(display) % 2 == 1:
         line_idx, col = display[-1]
         return [

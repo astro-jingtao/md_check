@@ -216,13 +216,17 @@ class ProseLine:
     ``spans`` are the 0-based ``[start, end)`` column ranges of the inline
     code spans and inline math spans on this line — the regions ``masked``
     blanks out. Rules that must see the raw line use them as protected
-    zones instead of the mask.
+    zones instead of the mask. ``html_block`` marks a visible HTML block
+    line (`<div>` wrapper content, a standalone tag): CommonMark parses
+    nothing inside it, so no inline construct exists there — text content
+    rules read it, render-shape rules (math, LaTeX delimiters) do not.
     """
 
     index: int  # 0-based document line
     text: str
     masked: str
     spans: list[tuple[int, int]]
+    html_block: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -882,7 +886,12 @@ class _Scanner:
         self.fences: list[Fence] = []
         self.math_blocks: list[MathBlock] = []
         self.code_lines: set[int] = set()
+        #: Opaque HTML block lines (script/pre/style/textarea bodies,
+        #: comments, processing instructions, declarations, CDATA) — no
+        #: rule reads them. Visible HTML block lines (blank-line-ended
+        #: types: `<div>` wrappers, standalone tags) are prose instead.
         self.html_lines: set[int] = set()
+        self.visible_html_lines: set[int] = set()
         self.headings: list[_HeadingDraft] = []
         self.units: list[_ProseUnit] = []
         self.link_defs: dict[str, str] = {}
@@ -1141,7 +1150,7 @@ class _Scanner:
         condition = self._html_start(content, interrupting=False)
         if condition is not None:
             self.leaf = ("html", {"condition": condition})
-            self.html_lines.add(index)
+            self._mark_html(index, condition)
             if self._html_closes(content.lstrip(" "), condition):
                 self.leaf = None
             return index + 1
@@ -1161,7 +1170,7 @@ class _Scanner:
             return self._math_leaf_line(index, content, column, stripped, data)
         if kind == "html":
             if stripped:
-                self.html_lines.add(index)  # the closing line is part of the block
+                self._mark_html(index, data["condition"])
             if self._html_closes(stripped, data["condition"]):
                 self.leaf = None
             return index + 1
@@ -1308,6 +1317,14 @@ class _Scanner:
         ):
             return "blank"
         return None
+
+    def _mark_html(self, index: int, condition: str) -> None:
+        """File one HTML block line under its condition: opaque lines are
+        unread, visible lines (``blank``-ended types) are prose."""
+        if condition == "blank":
+            self.visible_html_lines.add(index)
+        else:
+            self.html_lines.add(index)
 
     def _html_closes(self, stripped: str, condition: str) -> bool:
         """Whether one line satisfies an open HTML block's end condition."""
@@ -1658,7 +1675,7 @@ class Document:
         ]
 
     def _prose_excluded(self) -> set[int]:
-        """Lines no prose rule reads: code, math, HTML blocks, frontmatter."""
+        """Lines no prose rule reads: code, math, opaque HTML, frontmatter."""
         excluded = self._scanner.code_lines | self._scanner.html_lines
         if self.frontmatter_range is not None:
             excluded.add(0)
@@ -1678,6 +1695,9 @@ class Document:
         result: list[ProseLine] = []
         for index, line in enumerate(self.lines):
             if index in excluded:
+                continue
+            if index in self._scanner.visible_html_lines:
+                result.append(ProseLine(index, line, line, [], html_block=True))
                 continue
             spans = sorted(spans_by_line.get(index, []))
             masked = line
@@ -1790,13 +1810,28 @@ def href_to_pure_posix(href: str) -> PurePosixPath:
 def prose_lines(doc: Document) -> list[ProseLine]:
     """Every prose line of a document, raw and masked.
 
-    Lines inside fenced or indented code, math blocks, HTML blocks, and a
-    closed frontmatter block are dropped; on kept lines, inline code spans
-    and inline math ``$…$`` spans are blanked with spaces (columns
-    preserved) — the spans come straight from the inline scan, so every
-    mask is exact by construction.
+    Lines inside fenced or indented code, math blocks, opaque HTML blocks
+    (script/pre/style/textarea bodies, comments, processing instructions,
+    declarations, CDATA), and a closed frontmatter block are dropped.
+    Visible HTML block lines (``<div>`` wrapper content, standalone tags)
+    are kept, flagged ``html_block`` — text content rules read them;
+    render-shape rules (:func:`markdown_prose_lines`) do not. On kept
+    Markdown lines, inline code spans and inline math ``$…$`` spans are
+    blanked with spaces (columns preserved) — the spans come straight
+    from the inline scan, so every mask is exact by construction.
     """
     return list(doc._prose)
+
+
+def markdown_prose_lines(doc: Document) -> list[ProseLine]:
+    """The prose lines Markdown parses — every line except HTML blocks.
+
+    Render-shape rules (``$$`` delimiter counting, LaTeX delimiter
+    positions) read these: CommonMark parses nothing inside an HTML
+    block, so a literal ``$$`` or ``\\(`` in a ``<div>`` is not a math
+    shape to judge.
+    """
+    return [line for line in doc._prose if not line.html_block]
 
 
 def prose_line_spans(doc: Document) -> list[tuple[int, str]]:
@@ -1814,15 +1849,15 @@ def latex_delimiter_positions(doc: Document) -> list[tuple[int, int, str]]:
     A delimiter is real when its backslash run has odd length; ``\\\\(``
     is a literal backslash before a plain bracket. The column is the
     0-based index of the backslash that starts the delimiter. Positions
-    come from the masked lines, so delimiters inside code spans and
-    inline math are not seen.
+    come from the masked Markdown lines, so delimiters inside code spans,
+    inline math, and HTML blocks are not seen.
     """
     positions: list[tuple[int, int, str]] = []
-    for line_idx, text in prose_line_spans(doc):
-        for match in _LATEX_DELIM_RE.finditer(text):
+    for line in markdown_prose_lines(doc):
+        for match in _LATEX_DELIM_RE.finditer(line.masked):
             backslashes, char = match.groups()
             if len(backslashes) % 2 == 1:
-                positions.append((line_idx, match.start(), char))
+                positions.append((line.index, match.start(), char))
     return positions
 
 

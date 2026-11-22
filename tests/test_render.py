@@ -144,6 +144,16 @@ class TestMathDelimiterShapes:
         display = DollarMath(double_display=True)
         assert rules_for(tmp_path, "a$$y$$b\n", math=display) == [("render.math-adjacency", 1)]
 
+    def test_display_dollars_inside_html_block_not_counted(self, tmp_path):
+        # CommonMark parses nothing inside an HTML block: a literal $$ in
+        # a <div> is not a math shape to judge (in prose it would flag).
+        assert rules_for(tmp_path, "<div>\nshell $$ prompt\n</div>\n") == []
+        assert rules_for(tmp_path, "shell $$ prompt\n") == [("render.math-delimiters", 1)]
+
+    def test_latex_delimiter_inside_html_block_not_seen(self, tmp_path):
+        text = "<div>\n" + R"\(x\)" + "\n</div>\n"
+        assert rules_for(tmp_path, text, latex_config("forbid")) == []
+
     def test_latex_inline_pair_passes(self, tmp_path):
         assert rules_for(tmp_path, R"\(x^2\) text" + "\n", latex_config("parse")) == []
 

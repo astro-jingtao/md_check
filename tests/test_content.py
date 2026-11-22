@@ -150,9 +150,34 @@ class TestForbiddenWords:
         cfg = ContentConfig(forbidden_words=ban("title"))
         assert check(tmp_path, "---\ntitle: T\n---\n", cfg) == []
 
+    def test_word_in_visible_html_block_flagged(self, tmp_path):
+        # A <div>-wrapped body is visible authored text; content rules
+        # read it (CommonMark does not parse it, but the reader sees it).
+        cfg = ContentConfig(forbidden_words=ban("TODO"))
+        findings = check_findings(tmp_path, "<div>\nTODO inside\n</div>\n", cfg)
+        assert [(f.rule, f.line) for f in findings] == [("content.forbidden-word", 2)]
+
+    def test_word_in_opaque_html_block_ignored(self, tmp_path):
+        # script/style/textarea bodies, comments, declarations, PI, CDATA:
+        # invisible or preformatted content no rule reads.
+        cfg = ContentConfig(forbidden_words=ban("TODO"))
+        assert (
+            check(
+                tmp_path,
+                "<script>\nvar TODO = 1;\n</script>\n\n<!-- TODO -->\n\n"
+                "<style>\n.todo {}\n</style>\n",
+                cfg,
+            )
+            == []
+        )
+
     def test_multiple_occurrences_each_flagged(self, tmp_path):
         cfg = ContentConfig(forbidden_words=ban("FIXME"))
         assert len(check(tmp_path, "a FIXME b\n\nc FIXME d\n", cfg)) == 2
+
+    def test_cjk_boundary_in_visible_html_block_flagged(self, tmp_path):
+        findings = check_findings(tmp_path, "<div>\n中文a\n</div>\n")
+        assert [(f.rule, f.line) for f in findings] == [("content.cjk-latin-spacing", 2)]
 
     def test_matching_is_case_sensitive(self, tmp_path):
         cfg = ContentConfig(forbidden_words=ban("TODO"))
