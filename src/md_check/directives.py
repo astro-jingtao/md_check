@@ -4,8 +4,9 @@ Every layer — render, reference, lint, content — reads the same
 ``md-check-`` comment family: ``<!-- md-check-disable lint.MD047 -->`` stops
 the rule being reported from that line on, ``md-check-disable-next-line``
 and ``md-check-disable-line`` scope the stop to one line, ``md-check-enable``
-lifts a disable, and ``md-check-restore`` returns to the state before the
-last disable. The rule names use the select/ignore pattern grammar; a
+lifts a disable, ``md-check-restore`` returns to the state before the
+last disable, and ``md-check-disable-file`` stops the rule in the whole
+file. The rule names use the select/ignore pattern grammar; a
 directive without names means every rule. markdownlint runs with its
 own inline comments switched off (``noInlineConfig``), so a
 ``markdownlint-disable`` comment is inert content — md-check's filter is the
@@ -16,7 +17,13 @@ A comment counts only where Markdown renders it, and it must fit on one
 line — a directive is a one-line construct by grammar: comments inside
 fenced or indented code, math blocks, frontmatter, or an inline code span
 are content, not directives, and so is a directive comment split across
-lines. Suppression also gates the format flow — a suppressed finding is
+lines. The one exception is the file verb: ``md-check-disable-file`` acts
+on the whole file, so its position needs no rendered anchor — it counts
+inside fenced or indented code and math blocks too (the only place a
+document that opens with an unclosed fence can carry one), though still
+not in frontmatter or an inline span, and no ``enable`` lifts it.
+
+Suppression also gates the format flow — a suppressed finding is
 exactly an unfixed one, preserving fix as a subset of check: own
 formatters skip covered lines, and markdownlint's fixer runs over the raw
 document with its fix candidates filtered through this same suppression
@@ -40,8 +47,8 @@ from md_check.finding import Finding, rule_matches
 DIRECTIVE_PREFIX = "md-check-"
 
 #: The directive verbs, longest-first so ``disable`` never eats the front of
-#: ``disable-next-line``.
-_VERBS = ("disable-next-line", "disable-line", "disable", "enable", "restore")
+#: ``disable-next-line`` or ``disable-file``.
+_VERBS = ("disable-next-line", "disable-line", "disable-file", "disable", "enable", "restore")
 
 #: One HTML comment: opener through the first closer, possibly spanning lines.
 _COMMENT_RE = re.compile(r"<!--(.*?)-->", re.DOTALL)
@@ -53,7 +60,8 @@ class _Event:
 
     ``patterns`` is the directive's rule-pattern list (empty = every rule);
     only the block-scope verbs (``disable``/``enable``/``restore``) act as
-    state transitions — the two line-scoped verbs are self-contained.
+    state transitions — the line-scoped verbs and the file verb are
+    self-contained.
     """
 
     verb: str
@@ -68,7 +76,9 @@ class Suppression:
     effect there — block-scope disables run from their own line to the next
     ``enable``/``restore``, nestable via the restore stack — or a
     ``disable-line``/``disable-next-line`` covering it names exactly that
-    line. Lines and rules are 0-based line indexes and full rule ids.
+    line. A ``disable-file`` covering the rule suppresses it at every line,
+    above the verb's own position too, and no ``enable`` lifts it. Lines
+    and rules are 0-based line indexes and full rule ids.
     """
 
     def __init__(self, events: list[_Event]) -> None:
@@ -77,14 +87,20 @@ class Suppression:
         self._state: dict[int, tuple[bool, frozenset[str], frozenset[str]]] = {}
         self._on_line: dict[int, list[tuple[str, ...]]] = {}
         self._after_line: dict[int, list[tuple[str, ...]]] = {}
+        self._file: list[tuple[str, ...]] = []
         for event in events:
             if event.verb == "disable-line":
                 self._on_line.setdefault(event.line, []).append(event.patterns)
             elif event.verb == "disable-next-line":
                 self._after_line.setdefault(event.line, []).append(event.patterns)
+            elif event.verb == "disable-file":
+                self._file.append(event.patterns)
 
     def suppressed(self, rule: str, line: int) -> bool:
         """True when ``rule`` is not to be reported at ``line`` (0-based)."""
+        for patterns in self._file:  # disable-file, whole file
+            if self._covers(patterns, rule):
+                return True
         for patterns in self._after_line.get(line - 1, ()):  # disable-next-line
             if self._covers(patterns, rule):
                 return True
@@ -149,21 +165,28 @@ def _directive_comments(doc: Document) -> Iterator[tuple[re.Match, _Event]]:
 
     A comment counts only where Markdown renders it — not inside fenced or
     indented code, math blocks, or frontmatter, and not inside an inline
-    code or math span — and only when it fits on one line.
+    code or math span — and only when it fits on one line. The file verb
+    is the exception: ``disable-file`` needs no rendered anchor (its effect
+    is whole-file), so it counts inside code and math blocks too — but
+    still not in frontmatter or an inline span.
     """
-    excluded = _code_line_set(doc)
+    code = _code_line_set(doc)
+    frontmatter = _frontmatter_line_set(doc)
     spans = _prose_span_map(doc)
     for match in _COMMENT_RE.finditer(doc.text):
         if "\n" in match.group(0):
             continue  # a directive comment is one line; a split one is prose
         line, col = _line_col_of(doc.lines, match.start())
-        if line is None or line in excluded:
-            continue
+        if line is None or line in frontmatter:
+            continue  # frontmatter is data, never markup
         if any(start <= col < end for start, end in spans.get(line, ())):
             continue  # the comment sits inside an inline code or math span
         event = _parse(match.group(1), line)
-        if event is not None:
-            yield match, event
+        if event is None:
+            continue
+        if event.verb != "disable-file" and line in code:
+            continue
+        yield match, event
 
 
 def _parse(inner: str, line: int) -> _Event | None:
@@ -184,6 +207,14 @@ def _parse(inner: str, line: int) -> _Event | None:
                 return None
             return _Event(verb=verb, line=line, patterns=tuple(rest))
     return None
+
+
+def _frontmatter_line_set(doc: Document) -> frozenset[int]:
+    """The 0-based lines of the document's frontmatter block, if any."""
+    if doc.frontmatter_range is None:
+        return frozenset()
+    end = doc.frontmatter_range[1]
+    return frozenset(range(end if end is not None else 1))
 
 
 def _line_col_of(lines: list[str], offset: int) -> tuple[int, int] | tuple[None, None]:
@@ -252,24 +283,29 @@ def lint_suppression(doc: Document) -> dict:
     mirrors the check-side state machine verbatim, so the flows cannot
     drift: ``segments`` carries the block-scope state as
     ``[start, end, all_off, off, on]`` records over 0-based half-open
-    line spans (pattern lists sorted), and ``points`` and ``after``
-    carry the two line-scoped verbs' pattern lists keyed by their
-    directive's own 0-based line. The shim evaluates them against each
+    line spans (pattern lists sorted), ``points`` and ``after`` carry
+    the two line-scoped verbs' pattern lists keyed by their directive's
+    own 0-based line, and ``file`` carries the file verb's pattern lists
+    (empty list = every rule). The shim evaluates them against each
     error's rule name the same way
     :func:`md_check.finding.rule_matches` does.
     """
     events = [event for _, event in _directive_comments(doc)]
     points: dict[int, list[list[str]]] = {}
     after: dict[int, list[list[str]]] = {}
+    file_rules: list[list[str]] = []
     for event in events:
         if event.verb == "disable-line":
             points.setdefault(event.line, []).append(sorted(event.patterns))
         elif event.verb == "disable-next-line":
             after.setdefault(event.line, []).append(sorted(event.patterns))
+        elif event.verb == "disable-file":
+            file_rules.append(sorted(event.patterns))
     return {
         "segments": _state_segments(Suppression(events), events, len(doc.lines)),
         "points": points,
         "after": after,
+        "file": file_rules,
     }
 
 

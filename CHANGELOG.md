@@ -86,14 +86,18 @@
   references (`customRules`, `modulePaths`) resolve
   against the `.md-check.toml` directory.
 
-- `docs/rules.md` now spells out what the `md-check-` directive family
-  can suppress, and splits the exceptions into two kinds: findings whose
-  anchor no renderable comment can reach (an opening unclosed fence,
-  math block, or mermaid fence; the missing-title variant of
-  `content.required-title` in a document with frontmatter; the
-  whole-block `content.frontmatter-dialect` fix) — a closable gap — and
-  the three frontmatter rules, where no sub-file granularity exists at
-  all because the block is per-file by nature.
+- New directive verb `md-check-disable-file`: whole-file suppression of
+  the named rules (or every rule when unnamed), anchored anywhere in
+  the document except frontmatter and inline code/math spans — inside
+  fenced and indented code and math blocks it counts as a directive
+  too, the only place a document that opens with an unclosed fence can
+  carry one. No `md-check-enable` lifts it, and the
+  format flow follows: markdownlint's fixer filters through the same
+  state, and the whole-block `content.frontmatter-dialect` rewrite is
+  gated by the file verb alone. With it, every finding is suppressible
+  in-document (the one residual shape — a file that is solely an
+  unclosed frontmatter block — belongs to `[per-file]` sections); the
+  previous two-kind unsuppressible split in docs/rules.md is gone.
 
 - Inline suppression is one mechanism now: `md-check-` HTML comments
   govern every layer, `lint.` rules included — `<!-- md-check-disable

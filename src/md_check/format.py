@@ -53,8 +53,12 @@ def format_frontmatter(doc: Document, config: Config) -> str:
     declared dialect is left byte-identical (comments, key order, and
     quoting style survive). A mapping the target dialect cannot serialize
     (a TOML date into JSON) skips the repair; the finding stays for the
-    check flow to report.
+    check flow to report. A ``md-check-disable-file`` covering the rule
+    skips the repair too — the fix is whole-block, so only the file verb
+    can suppress it, and a suppressed finding is exactly an unfixed one.
     """
+    if suppression_for(doc).suppressed(content.RULE_FRONTMATTER_DIALECT, 0):
+        return doc.text
     effective = effective_content(config, str(doc.path))
     assessment = content.assess_frontmatter(doc, effective.frontmatter)
     if not assessment.findings or assessment.data is None:

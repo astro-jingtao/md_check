@@ -113,9 +113,13 @@ const covers = (patternLists, rule) =>
 // True when the md-check- directive state suppresses one error. "segments"
 // are [start, end, allOff, off[], on[]] runs over 0-based half-open line
 // spans; "points"/"after" hold the line-scoped verbs' pattern lists keyed
-// by their directive's own line (string keys — JSON objects carry them).
+// by their directive's own line (string keys — JSON objects carry them);
+// "file" holds the file verb's pattern lists (empty list = every rule).
 const lintSuppressed = (sup, line, ruleName) => {
   const rule = "lint." + ruleName;
+  if (sup.file && covers(sup.file, rule)) {
+    return true;
+  }
   if (sup.points[String(line)] && covers(sup.points[String(line)], rule)) {
     return true;
   }
