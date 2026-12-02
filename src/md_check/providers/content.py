@@ -29,9 +29,11 @@ from md_check.directives import misplaced_file_verbs
 from md_check.document import (
     Document,
     Heading,
+    ParagraphBlock,
     ProseLine,
     canonical_frontmatter_opener,
     detect_frontmatter_dialect,
+    iter_paragraphs,
     parse_frontmatter_body,
     prose_line_spans,
     prose_lines,
@@ -46,6 +48,7 @@ RULE_REQUIRED_TITLE = "content.required-title"
 RULE_FORBIDDEN_WORD = "content.forbidden-word"
 RULE_CJK_SPACING = "content.cjk-latin-spacing"
 RULE_DIRECTIVE_MISPLACED = "content.directive-misplaced"
+RULE_PARAGRAPH_MULTILINE = "content.paragraph-multiline"
 RULE_ALT_SHORT = "content.image-alt-short"
 
 
@@ -193,6 +196,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
         findings.extend(_check_forbidden_words(doc, content))
         findings.extend(_check_cjk_spacing(doc, content))
         findings.extend(_check_misplaced_directives(doc, content))
+        findings.extend(_check_paragraph_multiline(doc, content))
         findings.extend(_check_alt_length(doc, content))
     return findings
 
@@ -544,3 +548,156 @@ def _check_cjk_spacing(doc: Document, content: ContentConfig) -> list[Finding]:
             )
         )
     return findings
+
+
+# -- paragraph lines --------------------------------------------------------
+
+#: Scripts and blocks whose neighbouring characters take no space between
+#: them when two lines join: the CJK scripts of :data:`_CJK_RANGES` plus the
+#: CJK symbols and punctuation block (``、。「」`` and kin) and the full-width
+#: forms block (``，。（）`` and kin) — a wrap point between two of them
+#: replaced nothing, so the join inserts nothing.
+_JOIN_NO_SPACE_RANGES = ("　-〿", *_CJK_RANGES, "＀-￯")
+_JOIN_NO_SPACE = re.compile(f"[{''.join(_JOIN_NO_SPACE_RANGES)}]")
+
+#: The three verdicts on one line break inside a paragraph.
+_EXEMPT = "exempt"  # a hard break, or a break inside raw inline HTML: left as written
+_LITERAL = "literal"  # inside a code span or inline math: newline becomes one space
+_INTENT = "intent"  # a wrap: joined the way the author would have typed the line
+
+
+@dataclass(frozen=True)
+class ParagraphJoin:
+    """One paragraph's wrapped lines joined.
+
+    Replace the ``count`` raw lines from 0-based ``line`` with ``lines`` —
+    shorter than ``count`` by the number of breaks joined; a hard break
+    keeps its own line, marker untouched. ``joined`` counts the breaks
+    the rewrite removed.
+    """
+
+    line: int
+    count: int
+    lines: list[str]
+    joined: int
+
+
+def paragraph_joins(doc: Document) -> list[ParagraphJoin]:
+    """Every paragraph rewrite the one-paragraph-per-line rule asks for.
+
+    A paragraph written over several source lines is one paragraph to
+    every renderer — a soft line break renders as a space — so its lines
+    join. Each break is judged on its own: a hard break (two or more
+    trailing spaces, or a backslash ending the line) is the author's
+    intentional line end and keeps its line; a break inside raw inline
+    HTML is left as written (joining a comment split across lines could
+    switch a directive on); a break inside a code span or inline math
+    becomes exactly one space with the surrounding whitespace kept, so
+    the span's rendered content is unchanged; every other break is a
+    wrap point and joins the way the author would have typed the line —
+    one space, none between two CJK characters when the original carried
+    no whitespace at the break, and one space whenever it did. Lines
+    whose raw slice does not reproduce the scanned content (tabs under
+    the scan's column mapping) are left alone. The list carries only
+    paragraphs that change, so a finding is exactly a fix.
+    """
+    joins: list[ParagraphJoin] = []
+    for para in iter_paragraphs(doc):
+        raws = [doc.lines[index] for index, _ in para.lines]
+        bases = [base for _, base in para.lines]
+        pieces = [raw[base:] for raw, base in zip(raws, bases, strict=True)]
+        if len(raws) < 2 or pieces != para.content.split("\n"):
+            continue
+        lines = _join_lines(raws, bases, _classify_breaks(para, raws))
+        if len(lines) < len(raws):
+            joins.append(
+                ParagraphJoin(
+                    line=para.lines[0][0],
+                    count=len(raws),
+                    lines=lines,
+                    joined=len(raws) - len(lines),
+                )
+            )
+    return joins
+
+
+def _classify_breaks(para: ParagraphBlock, raws: list[str]) -> list[str]:
+    """The verdict on every line break of one paragraph, in order."""
+    verdicts: list[str] = []
+    offset = 0
+    for raw, text in zip(raws[:-1], para.content.split("\n")[:-1], strict=True):
+        offset += len(text)
+        verdicts.append(_break_verdict(offset, para, raw))
+        offset += 1
+    return verdicts
+
+
+def _break_verdict(offset: int, para: ParagraphBlock, raw: str) -> str:
+    """One break at content offset ``offset`` (its newline), ``raw`` the line
+    it ends."""
+    if any(start < offset < end for start, end in para.html):
+        return _EXEMPT
+    if any(start < offset < end for start, end in para.protected):
+        return _LITERAL
+    return _EXEMPT if _is_hard_break(raw) else _INTENT
+
+
+def _is_hard_break(line: str) -> bool:
+    """A hard line break ends ``line``: two or more trailing spaces, or a
+    backslash run of odd length (``\\\\`` is an escaped backslash, not a
+    break)."""
+    if len(line) - len(line.rstrip(" ")) >= 2:
+        return True
+    backslashes = len(line) - len(line.rstrip("\\"))
+    return backslashes % 2 == 1
+
+
+def _join_lines(raws: list[str], bases: list[int], breaks: list[str]) -> list[str]:
+    """The paragraph's raw lines with every joinable break closed."""
+    runs: list[list[int]] = [[0]]
+    for index, break_ in enumerate(breaks):
+        if break_ is _EXEMPT:
+            runs.append([index + 1])
+        else:
+            runs[-1].append(index + 1)
+    lines: list[str] = []
+    for run in runs:
+        piece = raws[run[0]][bases[run[0]] :]
+        for index in run[1:]:
+            following = raws[index][bases[index] :]
+            if breaks[index - 1] is _LITERAL:
+                piece = piece + " " + following
+                continue
+            left = piece.rstrip(" \t")
+            right = following.lstrip(" \t")
+            padded = left != piece or right != following
+            no_space = (
+                not padded
+                and left
+                and right
+                and _JOIN_NO_SPACE.match(left[-1])
+                and _JOIN_NO_SPACE.match(right[0])
+            )
+            piece = left + ("" if no_space else " ") + right
+        lines.append(raws[run[0]][: bases[run[0]]] + piece)
+    return lines
+
+
+def _check_paragraph_multiline(doc: Document, content: ContentConfig) -> list[Finding]:
+    """Flag paragraphs written over more than one source line."""
+    if not content.paragraph_multiline:
+        return []
+    return [
+        Finding(
+            file=str(doc.path),
+            line=join.line + 1,
+            severity=Severity.WARN,
+            rule=RULE_PARAGRAPH_MULTILINE,
+            message=(
+                f"paragraph spans {join.count} source lines; a soft line break renders "
+                "as a space — put one paragraph on one line (two trailing spaces or a "
+                "backslash end a line intentionally)"
+            ),
+        )
+        for join in paragraph_joins(doc)
+    ]

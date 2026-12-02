@@ -132,6 +132,24 @@ class TestContentSection:
         with pytest.raises(ConfigError, match="directive_misplaced must be a boolean"):
             load(tmp_path, "[global.content]\ndirective_misplaced = 1\n")
 
+    def test_paragraph_multiline_defaults_off(self, tmp_path):
+        config = load(tmp_path, "")
+        assert config.content.paragraph_multiline is False
+        assert effective_content(config, "a.md").paragraph_multiline is False
+
+    def test_paragraph_multiline_global_and_per_file(self, tmp_path):
+        config = load(
+            tmp_path,
+            "[global.content]\nparagraph_multiline = true\n"
+            '[per-file."legacy/*.md".content]\nparagraph_multiline = false\n',
+        )
+        assert effective_content(config, "docs/a.md").paragraph_multiline is True
+        assert effective_content(config, "legacy/a.md").paragraph_multiline is False
+
+    def test_paragraph_multiline_must_be_bool(self, tmp_path):
+        with pytest.raises(ConfigError, match="paragraph_multiline must be a boolean"):
+            load(tmp_path, '[global.content]\nparagraph_multiline = "yes"\n')
+
 
 class TestFormatSection:
     def test_markdownlint_fix_can_be_disabled(self, tmp_path):

@@ -311,6 +311,69 @@ class TestMisplacedDirective:
         assert content.check_documents([doc], make_context(tmp_path, config=config)) == []
 
 
+class TestParagraphMultiline:
+    """One paragraph per line: a paragraph over several source lines is flagged."""
+
+    ON = ContentConfig(paragraph_multiline=True)
+
+    def wrapped(self, tmp_path, text: str) -> list[Finding]:
+        return check_findings(tmp_path, text, self.ON)
+
+    def test_off_by_default(self, tmp_path):
+        assert check(tmp_path, "one line\nand another\n") == []
+
+    def test_wrapped_paragraph_flagged_at_its_first_line(self, tmp_path):
+        findings = self.wrapped(tmp_path, "intro\n\nfirst line\nsecond line\nthird line\n")
+        assert [(f.rule, f.line, f.severity) for f in findings] == [
+            ("content.paragraph-multiline", 3, Severity.WARN)
+        ]
+        assert "spans 3 source lines" in findings[0].message
+
+    def test_single_line_paragraph_passes(self, tmp_path):
+        assert self.wrapped(tmp_path, "# T\n\none paragraph\n\nanother\n") == []
+
+    def test_hard_breaks_are_the_authors_line_ends(self, tmp_path):
+        assert self.wrapped(tmp_path, "two spaces  \nend the line\n") == []
+        assert self.wrapped(tmp_path, "a backslash\\\nends the line\n") == []
+        assert self.wrapped(tmp_path, "a hard break  \nthen a wrap\njoined\n") != []
+
+    def test_escaped_backslash_is_not_a_break(self, tmp_path):
+        assert self.wrapped(tmp_path, "literal backslash\\\\\nthen a wrap\n") != []
+
+    def test_headings_tables_and_code_are_not_paragraphs(self, tmp_path):
+        text = "Setext heading\nover two lines\n=====\n\n| a |\n| --- |\n| c |\n\n```\nfence\n```\n\n    indented code\n"
+        assert self.wrapped(tmp_path, text) == []
+
+    def test_container_text_is_paragraph_text(self, tmp_path):
+        assert [f.line for f in self.wrapped(tmp_path, "- one\n  two\n")] == [1]
+        assert [f.line for f in self.wrapped(tmp_path, "> one\n> two\n")] == [1]
+        assert [f.line for f in self.wrapped(tmp_path, "> - one\n>   two\n")] == [1]
+        assert [f.line for f in self.wrapped(tmp_path, "> one\nlazy two\n")] == [1]
+
+    def test_break_inside_inline_html_is_left_alone(self, tmp_path):
+        # Joining a comment split across lines could switch a directive on.
+        assert self.wrapped(tmp_path, "text <!-- a\nb --> more\n") == []
+        assert self.wrapped(tmp_path, '<img\nsrc="x"> tail\n') == []
+
+    def test_break_inside_a_code_span_or_math_is_a_wrap(self, tmp_path):
+        assert self.wrapped(tmp_path, "see `code\nspan` here\n") != []
+        assert self.wrapped(tmp_path, "math $a\nb$ here\n") != []
+
+    def test_lines_the_scan_cannot_map_are_left_alone(self, tmp_path):
+        # A tab under the scan's column mapping: the raw slice does not
+        # reproduce the scanned content, so nothing is judged or joined.
+        assert self.wrapped(tmp_path, "text\n\ttabbed continuation\n") == []
+
+    def test_switched_off_per_file(self, tmp_path):
+        config = Config()
+        config.content = self.ON
+        config.per_file = {
+            "*a.md": PerFileRules(content=ContentOverrides(paragraph_multiline=False))
+        }
+        doc = write_doc(tmp_path, "a.md", "one\ntwo\n")
+        assert content.check_documents([doc], make_context(tmp_path, config=config)) == []
+
+
 class TestPerFileContent:
     def _run(self, tmp_path, name: str, text: str, per_file: dict) -> list[Finding]:
         config = Config()

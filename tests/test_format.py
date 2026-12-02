@@ -11,6 +11,7 @@ import pytest
 
 from md_check.cli import main
 from md_check.config import Config, FormatConfig, LintConfig, LintOverrides, PerFileRules
+from md_check.document import Document
 import md_check.format
 from md_check.format import dead_would_format
 
@@ -437,3 +438,127 @@ class TestFixSelection:
         capsys.readouterr()
         assert code == 0
         assert doc.read_text(encoding="utf-8") == "中文english\n"
+
+
+PARAGRAPHS_ON = ENGINES_OFF + "[global.content]\nparagraph_multiline = true\n"
+
+
+class TestParagraphFormat:
+    """format puts each wrapped paragraph on one line; a hard break keeps
+    its line."""
+
+    def fix(self, tmp_path, capsys, doc_text: str, config_text: str = PARAGRAPHS_ON) -> str:
+        doc = tmp_path / "doc.md"
+        doc.write_text(doc_text, encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(config_text, encoding="utf-8")
+        code = main(["format", "--config", str(config), str(doc)])
+        capsys.readouterr()
+        assert code == 0
+        return doc.read_text(encoding="utf-8")
+
+    def test_wrapped_lines_join_with_one_space(self, tmp_path, capsys):
+        assert self.fix(tmp_path, capsys, "one\ntwo\nthree\n") == "one two three\n"
+        assert (
+            self.fix(tmp_path, capsys, "para\n\none\ntwo\n\npara\n") == "para\n\none two\n\npara\n"
+        )
+
+    def test_separator_follows_the_original_break(self, tmp_path, capsys):
+        # Clean CJK break: nothing inserted. Padded break (trailing or
+        # leading whitespace): one space. Latin anywhere: one space.
+        assert self.fix(tmp_path, capsys, "中文第一行\n中文第二行\n") == "中文第一行中文第二行\n"
+        assert self.fix(tmp_path, capsys, "中文第一行 \n中文第二行\n") == "中文第一行 中文第二行\n"
+        assert self.fix(tmp_path, capsys, "中文第一行\n  中文第二行\n") == "中文第一行 中文第二行\n"
+        assert self.fix(tmp_path, capsys, "中文\nEnglish\n") == "中文 English\n"
+        assert self.fix(tmp_path, capsys, "中文。\n下一句\n") == "中文。下一句\n"
+
+    def test_hard_breaks_keep_their_line_and_marker(self, tmp_path, capsys):
+        assert self.fix(tmp_path, capsys, "a\nb  \nc\nd\n") == "a b  \nc d\n"
+        assert self.fix(tmp_path, capsys, "a\nb\\\nc\nd\n") == "a b\\\nc d\n"
+        assert self.fix(tmp_path, capsys, "only  \nbreaks\n") == "only  \nbreaks\n"
+
+    def test_code_span_and_math_breaks_become_one_space(self, tmp_path, capsys):
+        # The span's own content is kept byte for byte around the break.
+        assert self.fix(tmp_path, capsys, "see `code\nspan` here\n") == "see `code span` here\n"
+        assert self.fix(tmp_path, capsys, "see `code \nspan` here\n") == "see `code  span` here\n"
+        assert self.fix(tmp_path, capsys, "math $a\nb$ here\n") == "math $a b$ here\n"
+
+    def test_break_inside_inline_html_is_left_as_written(self, tmp_path, capsys):
+        text = "text <!-- a\nb --> more\n"
+        assert self.fix(tmp_path, capsys, text) == text
+
+    def test_container_prefixes_survive(self, tmp_path, capsys):
+        assert self.fix(tmp_path, capsys, "- one\n  two\n") == "- one two\n"
+        assert self.fix(tmp_path, capsys, "> one\n> two\n") == "> one two\n"
+        assert self.fix(tmp_path, capsys, "> - one\n>   two\n") == "> - one two\n"
+        assert self.fix(tmp_path, capsys, "> one\nlazy two\n") == "> one lazy two\n"
+        assert self.fix(tmp_path, capsys, "a\nb  \n> quote\n") == "a b  \n> quote\n"
+
+    def test_final_newline_and_crlf_preserved(self, tmp_path, capsys):
+        assert self.fix(tmp_path, capsys, "one\ntwo") == "one two"
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"one\r\ntwo\r\n")
+        config = tmp_path / "test.toml"
+        config.write_text(PARAGRAPHS_ON, encoding="utf-8")
+        code = main(["format", "--config", str(config), str(doc)])
+        capsys.readouterr()
+        assert code == 0
+        assert doc.read_bytes() == b"one two\r\n"
+
+    def test_rendered_text_is_unchanged(self, tmp_path, capsys):
+        # The scan's own rendering model (a soft break is a space) reads
+        # the same before and after the join, for every non-CJK case.
+        for text in (
+            "one [link\ntext](url) and **bold\ntext**\n",
+            "see `code\nspan` and [a\nb](url) here\n",
+            "- one\n  two\n",
+            "> one\n> two\n",
+            "a\nb  \nc\n",
+        ):
+            before = Document(tmp_path / "a.md", text)
+            after = Document(before.path, self.fix(tmp_path, capsys, text))
+            assert _rendered(before) == _rendered(after), text
+
+    def test_check_and_format_agree(self, tmp_path, capsys):
+        # A finding is exactly a fix: the document format leaves alone is
+        # the document check reports nothing for.
+        text = "one\ntwo\n\nthree  \nfour\n\n> quoted\n> wrapped\n"
+        fixed = self.fix(tmp_path, capsys, text)
+        assert fixed == "one two\n\nthree  \nfour\n\n> quoted wrapped\n"
+        assert self.fix(tmp_path, capsys, fixed) == fixed
+
+    def test_suppressed_paragraph_is_left_as_written(self, tmp_path, capsys):
+        text = (
+            "<!-- md-check-disable-next-line content.paragraph-multiline -->\n"
+            "kept one\nkept two\n\njoined one\njoined two\n"
+        )
+        assert self.fix(tmp_path, capsys, text) == text.replace(
+            "joined one\njoined two", "joined one joined two"
+        )
+
+    def test_rule_off_leaves_the_document_alone(self, tmp_path, capsys):
+        assert self.fix(tmp_path, capsys, "one\ntwo\n", ENGINES_OFF) == "one\ntwo\n"
+
+    def test_not_format_vetoes_the_fix_only(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_text("one\ntwo\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            PARAGRAPHS_ON.replace(
+                "markdownlint_fix = false",
+                'markdownlint_fix = false\nnot_format = ["content.paragraph-multiline"]',
+            ),
+            encoding="utf-8",
+        )
+        code = main(["--config", str(config), str(doc)])
+        assert "content.paragraph-multiline" in capsys.readouterr().out
+        assert code == 0
+        code = main(["format", "--config", str(config), str(doc)])
+        capsys.readouterr()
+        assert code == 0
+        assert doc.read_text(encoding="utf-8") == "one\ntwo\n"
+
+
+def _rendered(doc: Document) -> list[str]:
+    """The inline pass's rendered text of every paragraph, in order."""
+    return [doc._inline[id(unit)].text for unit in doc._scanner.units if unit.kind == "paragraph"]

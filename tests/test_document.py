@@ -9,6 +9,7 @@ from md_check.document import (
     href_to_pure_posix,
     iter_inline_math,
     iter_links,
+    iter_paragraphs,
     latex_delimiter_positions,
     prose_line_spans,
     prose_lines,
@@ -258,6 +259,45 @@ class TestScannerSemantics:
         units = [unit.content for unit in doc._scanner.units]
         assert "a" in units
         assert "b" in units
+
+    def test_blockquote_lines_are_one_paragraph(self, tmp_path):
+        # The quote marker of the paragraph's own container is not a new
+        # block: the content after it decides, and it starts nothing.
+        doc = write_doc(tmp_path, "a.md", "> quote one\n> quote two\n")
+        assert [p.content for p in iter_paragraphs(doc)] == ["quote one\nquote two"]
+
+    def test_nested_list_continuation_fits_its_item(self, tmp_path):
+        # A nested item's content column is absolute (past every marker
+        # above it); its continuation line must be judged against that.
+        doc = write_doc(tmp_path, "a.md", "- - a\n    b\n")
+        assert [p.lines for p in iter_paragraphs(doc)] == [[(0, 4), (1, 4)]]
+        doc = write_doc(tmp_path, "b.md", "> - a\n>   b\n")
+        assert [p.lines for p in iter_paragraphs(doc)] == [[(0, 4), (1, 4)]]
+
+
+class TestParagraphBlocks:
+    """Paragraph leaf blocks mapped onto raw lines: what is one and what is not."""
+
+    def blocks(self, tmp_path, text: str) -> list[list[tuple[int, int]]]:
+        return [p.lines for p in iter_paragraphs(write_doc(tmp_path, "a.md", text))]
+
+    def test_headings_and_cells_are_not_paragraphs(self, tmp_path):
+        text = "# ATX\n\nTitle\ncontinues\n=====\n\n| a |\n| --- |\n| c |\n\npara\n"
+        assert self.blocks(tmp_path, text) == [[(10, 0)]]
+
+    def test_list_item_lines_start_past_the_marker(self, tmp_path):
+        # The first line's base sits past "- ", a continuation's past the
+        # item's content indent; the lazy line has no prefix at all.
+        assert self.blocks(tmp_path, "- one\n  two\n") == [[(0, 2), (1, 2)]]
+        assert self.blocks(tmp_path, "> one\nlazy\n") == [[(0, 2), (1, 0)]]
+        assert self.blocks(tmp_path, "    indented\n") == []
+
+    def test_spans_come_in_content_offsets(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "a `code\nspan` and $x\ny$ and <!-- c\nd -->\n")
+        (para,) = iter_paragraphs(doc)
+        assert para.content == "a `code\nspan` and $x\ny$ and <!-- c\nd -->"
+        assert para.protected == [(2, 13), (18, 23)]
+        assert para.html == [(28, 40)]
 
 
 class TestDollarMath:

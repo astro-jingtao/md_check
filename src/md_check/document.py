@@ -228,6 +228,27 @@ class ProseLine:
     html_block: bool = False
 
 
+@dataclass(frozen=True)
+class ParagraphBlock:
+    """One paragraph leaf block mapped onto its raw source lines.
+
+    ``lines`` carries one ``(raw line index, raw base column)`` per source
+    line, in order — the base is where the line's content starts after
+    its container prefixes (list marker, quote markers), so
+    ``raw[:base]`` is the prefix and ``raw[base:]`` the content as
+    written. ``content`` is the newline-joined content the inline pass
+    walked; ``protected`` and ``html`` are its inline code-span and
+    inline-math spans, and its raw inline HTML spans, as 0-based
+    ``[start, end)`` content offsets — a line break inside one of them
+    is not a wrap point of prose (:func:`md_check.providers.content.paragraph_joins`).
+    """
+
+    lines: list[tuple[int, int]]
+    content: str
+    protected: list[tuple[int, int]]
+    html: list[tuple[int, int]]
+
+
 # ---------------------------------------------------------------------------
 # Inline pass
 # ---------------------------------------------------------------------------
@@ -397,6 +418,7 @@ class _InlineResult:
     math: list[tuple[int, int, str, bool]] = field(
         default_factory=list
     )  # (start, end, source, display)
+    html_spans: list[tuple[int, int]] = field(default_factory=list)  # raw inline HTML
     links: list[tuple[str, int]] = field(default_factory=list)  # (href, own-text offset)
     images: list[tuple[str, int]] = field(default_factory=list)  # (rendered alt, ![ offset)
     text: str = ""
@@ -526,6 +548,7 @@ class _InlineWalker:
             return
         skipped = _skip_html(self.src, self.pos)
         if skipped is not None:
+            self.result.html_spans.append((self.pos, skipped))
             self.pos = skipped
             return
         self._emit("<")
@@ -843,11 +866,15 @@ class _ProseUnit:
     entry of ``lines`` is ``(raw line index, raw base column, colmap)``
     for one content line; a colmap (table cells only) maps each content
     column to its raw column, other lines map linearly from the base.
+    ``kind`` names the block the unit is: a paragraph (the default), a
+    heading (ATX, or a paragraph a setext underline turned into one), or
+    a table cell.
     """
 
     content: str
     first_line: int
     lines: list[tuple[int, int, list[int] | None]] = field(default_factory=list)
+    kind: str = "paragraph"
 
 
 @dataclass
@@ -913,7 +940,10 @@ class _Scanner:
 
         None when the line does not fit the innermost container — the
         caller either lazily continues a paragraph with it or pops
-        containers until it fits.
+        containers until it fits. A list item's indent is the absolute
+        visual column its content starts at (set past the markers of
+        every container above it), so the line must carry the spaces
+        still missing at the column reached so far.
         """
         line = self.expanded[index]
         column = 0
@@ -926,8 +956,9 @@ class _Scanner:
             else:
                 rest = line[column:]
                 spaces = len(rest) - len(rest.lstrip(" "))
-                if spaces >= indent or not rest.strip():
-                    column += min(spaces, indent)
+                wanted = indent - column
+                if spaces >= wanted or not rest.strip():
+                    column += min(spaces, wanted)
                 else:
                     return None
         return line[column:], column
@@ -1038,7 +1069,13 @@ class _Scanner:
     # -- paragraphs ----------------------------------------------------------
 
     def _para_line(self, index: int, content: str, column: int) -> int | None:
-        """Handle one line arriving while a paragraph is open."""
+        """Handle one line arriving while a paragraph is open.
+
+        The line already fits the open containers (the caller stripped
+        their prefixes), so its content decides whether a block starts:
+        a ``>`` in it opens a nested quote, while the same marker in the
+        raw line is the quote the paragraph already sits in.
+        """
         if (match := _SETEXT_RE.match(content)) is not None and not self._para_is_defs():
             level = 1 if match.group(1)[0] == "=" else 2
             self._register_setext(level, index)
@@ -1050,7 +1087,7 @@ class _Scanner:
             and _table_shape_matches(self.para.content, content)
         ):
             return self._make_table(index)
-        if self._is_interrupt(self.lines[index]):
+        if self._is_interrupt(content):
             self._close_para()
             return index  # re-dispatch the same line as a block start
         return None
@@ -1058,6 +1095,7 @@ class _Scanner:
     def _register_setext(self, level: int, index: int) -> None:
         """The closed paragraph becomes a heading; its unit stays prose."""
         assert self.para is not None
+        self.para.kind = "heading"
         self.headings.append(_HeadingDraft(level, self.para.first_line + 1, id(self.para)))
 
     def _para_is_defs(self) -> bool:
@@ -1368,7 +1406,7 @@ class _Scanner:
             text = ""
         leading = len(rest) - len(rest.lstrip(" \t"))
         base = self._raw_at(index, column + match.end(1) + leading)
-        unit = _ProseUnit(text, index, [(index, base, None)])
+        unit = _ProseUnit(text, index, [(index, base, None)], kind="heading")
         self.units.append(unit)
         self.headings.append(_HeadingDraft(level, index + 1, id(unit)))
 
@@ -1424,7 +1462,9 @@ class _Scanner:
             content = cell_text[lead : len(cell_text) - trail]
             trimmed = colmap[lead : len(colmap) - trail] if colmap else []
             base = trimmed[0] if trimmed else cell_base
-            self.units.append(_ProseUnit(content, index, [(index, base, trimmed or None)]))
+            self.units.append(
+                _ProseUnit(content, index, [(index, base, trimmed or None)], kind="cell")
+            )
 
 
 def _split_table_cells(body: str, raw_base: int) -> list[tuple[str, int, list[int]]]:
@@ -1874,3 +1914,27 @@ def iter_links(doc: Document) -> Iterator[tuple[str, int]]:
 def iter_inline_math(doc: Document) -> list[InlineMath]:
     """Locate every inline math span with its source position."""
     return list(doc._inline_math)
+
+
+def iter_paragraphs(doc: Document) -> list[ParagraphBlock]:
+    """Every paragraph leaf block in document order, with its raw line map.
+
+    Headings (ATX and setext alike), table cells, and blocks that were
+    only link reference definitions are not paragraphs; list-item text
+    and blockquote text are, with each line's base column placed past its
+    container prefixes.
+    """
+    blocks: list[ParagraphBlock] = []
+    for unit in doc._scanner.units:
+        if unit.kind != "paragraph" or not unit.lines:
+            continue
+        inline = doc._inline[id(unit)]
+        blocks.append(
+            ParagraphBlock(
+                lines=[(index, base) for index, base, _ in unit.lines],
+                content=unit.content,
+                protected=[*inline.code_spans, *(span[:2] for span in inline.math)],
+                html=list(inline.html_spans),
+            )
+        )
+    return blocks

@@ -56,6 +56,7 @@ forbidden_words = [
 alt_min_length = 0                    # 0 disables the alt-length check
 cjk_latin_spacing = true              # one space between CJK and Latin text
 directive_misplaced = true            # flag a rendered md-check-disable-file below the body top
+paragraph_multiline = false           # one paragraph per line: flag (and format joins) wrapped paragraphs
 
 [global.content.frontmatter]
 format = "yaml"             # yaml (--- fences) | toml (+++ fences) | json

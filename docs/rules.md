@@ -25,13 +25,13 @@ The complete configuration reference — every section and key, the embedded mar
 
 - **Engines** — `[global.render] math_engine`, `[global.render] mermaid_engine`, `[global.reference] url_check` are booleans; `false` stops that engine's rules only, the built-in rules of the layer keep running. `[global.lint] enabled = false` stops markdownlint entirely.
 - **Layers** — `--no-render` / `--no-reference` / `--no-lint` / `--no-content`, or `--layers render,reference`.
-- **Content data** — the content rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, `directive_misplaced = false` stops the misplaced-directive rule, an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles.
+- **Content data** — the content rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, `directive_misplaced = false` stops the misplaced-directive rule, `paragraph_multiline = true` turns on the one-paragraph-per-line rule (off by default), an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles.
 
 ## Check and format
 
 Format is the write side of check: what `mdc format` fixes is a subset of what `mdc check` reports, never more. A rule the effective check selection filters out — `enabled`, `select`, `ignore`, per-file sections included — is never fixed. Two families of fixers run:
 
-- **Own formatters** — md-check's deterministic rewrites, each the write side of one content rule: `content.frontmatter-dialect` and `content.cjk-latin-spacing`.
+- **Own formatters** — md-check's deterministic rewrites, each the write side of one content rule: `content.frontmatter-dialect`, `content.cjk-latin-spacing`, and `content.paragraph-multiline`.
 - **markdownlint's fixers** — the library's `applyFixes` pass, covering 33 of its 53 rules. Fixes are partial by design: a rule's remaining violations stay the check flow's findings.
 
 What fixes by default: both own formatters and every markdownlint fixer except MD010, MD014, and MD044 — three fixers that rewrite content by design, off until `[format] would_format` names them. `[format] not_format` vetoes any fix while the check keeps reporting; the `[format]` keys are documented in [config.md](config.md#format--format-flow). A `would_format` entry that cannot deliver — the named rule's fix is off anyway — prints a warning when format starts.
@@ -317,6 +317,7 @@ Content asks whether project rules on the document's content are satisfied. Each
 | `content.forbidden-word` | configured words and patterns in prose | on when `forbidden_words` is non-empty | — |
 | `content.cjk-latin-spacing` | CJK and Latin text meeting without exactly one space between | on | yes — own formatter inserts or collapses the space |
 | `content.directive-misplaced` | a rendered `md-check-disable-file` comment below the top of the document body | on | — |
+| `content.paragraph-multiline` | a paragraph written over more than one source line | off — `paragraph_multiline = true` turns it on | yes — own formatter joins the lines, hard breaks kept |
 | `content.image-alt-short` | image alt text shorter than `alt_min_length` | on when `alt_min_length > 0` | — |
 
 ### `content.frontmatter-invalid` — built-in
@@ -418,6 +419,22 @@ Body.
 ````
 
 Reported as: `doc.md:3:1: warn: content.directive-misplaced: md-check-disable-file counts only at the top of the document body; here it is an ordinary comment and suppresses nothing`. The fix is to move the comment to the body's top (above the heading, or right after the frontmatter).
+
+### `content.paragraph-multiline` — built-in
+
+Flags a paragraph written over more than one source line. Every CommonMark renderer joins a paragraph's lines — a soft line break renders as a space — so a wrap inside a paragraph is source layout only, and the rule asks for one paragraph on one line. It is a writing style, so it is off by default: `[global.content] paragraph_multiline = true` turns it on, and it contradicts markdownlint's MD013 (a single-line paragraph over 80 columns cannot satisfy both) — turn MD013 off when this is on.
+
+A line the author ends on purpose keeps its line and is not flagged: two or more trailing spaces, or a backslash, at the end of a line is a hard line break under CommonMark (rendered `<br>`; the two-space form is the older, wider convention — Python-Markdown honors it too — the backslash form is CommonMark's), and `mdc format` leaves that line as written, marker untouched, while joining the other breaks around it. Three more break positions are not wrap points: inside raw inline HTML (a comment or tag spanning lines) the paragraph is left as written — joining a comment split across lines could switch a directive on; inside a code span or inline math the break becomes exactly one space with the surrounding whitespace kept, so the span's content is unchanged; and lines the scan cannot map back to the raw text (tabs under its column mapping) are left alone.
+
+`mdc format` joins what the rule flags, the way the author would have typed the line: one space between the lines, none between two CJK characters when the original carried no whitespace at the break, one space whenever it did (a trailing space or continuation indentation is padding). Container prefixes survive — a list item's or a blockquote's wrapped paragraph joins inside its container — and so does the paragraph's own indentation.
+
+````markdown
+The quick brown fox jumps over
+the lazy dog; the pack runs on
+into the night.
+````
+
+Reported as: `doc.md:1: warn: content.paragraph-multiline: paragraph spans 3 source lines; a soft line break renders as a space — put one paragraph on one line (two trailing spaces or a backslash end a line intentionally)`. `mdc format` rewrites the three lines as `The quick brown fox jumps over the lazy dog; the pack runs on into the night.`
 
 ### `content.image-alt-short` — built-in
 

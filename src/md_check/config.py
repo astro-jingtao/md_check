@@ -294,6 +294,7 @@ class ContentConfig:
     alt_min_length: int = 0  # 0 disables the alt-length check
     cjk_latin_spacing: bool = True
     directive_misplaced: bool = True
+    paragraph_multiline: bool = False
     frontmatter: FrontmatterConfig = field(default_factory=FrontmatterConfig)
     required_titles: list[RequiredTitle] = field(default_factory=list)
 
@@ -309,6 +310,7 @@ class ContentOverrides:
     alt_min_length: int | None = None
     cjk_latin_spacing: bool | None = None
     directive_misplaced: bool | None = None
+    paragraph_multiline: bool | None = None
     frontmatter_format: str | None = None
     frontmatter_required: list[str] | None = None
     required_titles: list[RequiredTitle] | None = None
@@ -320,6 +322,7 @@ class ContentOverrides:
             alt_min_length=_last_set(self.alt_min_length, later.alt_min_length),
             cjk_latin_spacing=_last_set(self.cjk_latin_spacing, later.cjk_latin_spacing),
             directive_misplaced=_last_set(self.directive_misplaced, later.directive_misplaced),
+            paragraph_multiline=_last_set(self.paragraph_multiline, later.paragraph_multiline),
             frontmatter_format=_last_set(self.frontmatter_format, later.frontmatter_format),
             frontmatter_required=_last_set(self.frontmatter_required, later.frontmatter_required),
             required_titles=_last_set(self.required_titles, later.required_titles),
@@ -612,6 +615,9 @@ def effective_content(config: Config, file: str) -> ContentConfig:
         directive_misplaced=base.directive_misplaced
         if merged.directive_misplaced is None
         else merged.directive_misplaced,
+        paragraph_multiline=base.paragraph_multiline
+        if merged.paragraph_multiline is None
+        else merged.paragraph_multiline,
         frontmatter=FrontmatterConfig(
             format=base.frontmatter.format
             if merged.frontmatter_format is None
@@ -870,6 +876,9 @@ def _build_content(path: Path, global_table: dict, config: Config) -> None:
         directive_misplaced=overrides.directive_misplaced
         if overrides.directive_misplaced is not None
         else True,
+        paragraph_multiline=overrides.paragraph_multiline
+        if overrides.paragraph_multiline is not None
+        else False,
         frontmatter=FrontmatterConfig(
             format=overrides.frontmatter_format or "yaml",
             required=overrides.frontmatter_required or [],
@@ -890,6 +899,7 @@ def _content_overrides(path: Path, table: dict, where: str) -> ContentOverrides:
         "alt_min_length",
         "cjk_latin_spacing",
         "directive_misplaced",
+        "paragraph_multiline",
         "frontmatter",
         "required_titles",
     }
@@ -908,6 +918,8 @@ def _content_overrides(path: Path, table: dict, where: str) -> ContentOverrides:
         overrides.cjk_latin_spacing = _expect_bool(path, table, "cjk_latin_spacing", where)
     if "directive_misplaced" in table:
         overrides.directive_misplaced = _expect_bool(path, table, "directive_misplaced", where)
+    if "paragraph_multiline" in table:
+        overrides.paragraph_multiline = _expect_bool(path, table, "paragraph_multiline", where)
     if "frontmatter" in table:
         overrides.frontmatter_format, overrides.frontmatter_required = _frontmatter_overrides(
             path, table, where

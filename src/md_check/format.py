@@ -32,6 +32,7 @@ from md_check.document import Document, discover
 from md_check.finding import rule_admitted
 from md_check.providers import content, style_markdownlint
 from md_check.providers.base import CheckContext
+from md_check.providers.content import paragraph_joins
 from md_check.report import emit
 
 #: One own formatter: full document text in, full text out (identical when
@@ -102,8 +103,38 @@ def format_cjk_spacing(doc: Document, config: Config) -> str:
     return text + "\n" if doc.text.endswith("\n") else text
 
 
+def format_paragraphs(doc: Document, config: Config) -> str:
+    """Put each wrapped paragraph on one line, per the check rule.
+
+    The rewrites come from the rule's own list (:func:`md_check.providers.content.paragraph_joins`),
+    so what format fixes is exactly what check reports; an intentional
+    line end (a hard break) keeps its line, marker untouched. A paragraph
+    whose finding a suppression directive covers — anchored at its first
+    line — is left as written, exactly as the check flow stops reporting it.
+    """
+    if not effective_content(config, str(doc.path)).paragraph_multiline:
+        return doc.text
+    joins = paragraph_joins(doc)
+    if not joins:
+        return doc.text
+    suppression = suppression_for(doc)
+    joins = [
+        join
+        for join in joins
+        if not suppression.suppressed(content.RULE_PARAGRAPH_MULTILINE, join.line)
+    ]
+    if not joins:
+        return doc.text
+    lines = list(doc.lines)
+    for join in sorted(joins, key=lambda j: j.line, reverse=True):
+        lines[join.line : join.line + join.count] = join.lines
+    text = "\n".join(lines)
+    return text + "\n" if doc.text.endswith("\n") else text
+
+
 OWN_FORMATTERS.append(("content.frontmatter-dialect", format_frontmatter))
 OWN_FORMATTERS.append(("content.cjk-latin-spacing", format_cjk_spacing))
+OWN_FORMATTERS.append((content.RULE_PARAGRAPH_MULTILINE, format_paragraphs))
 
 
 def _fix_admits(config: Config, doc: Document, rule: str) -> bool:

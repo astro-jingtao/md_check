@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- New rule `content.paragraph-multiline` (off by default, `[global.content]
+  paragraph_multiline = true`, warn): a paragraph written over more than
+  one source line is flagged — every CommonMark renderer joins a
+  paragraph's lines, so a wrap inside it is source layout only, and the
+  rule asks for one paragraph on one line. A line the author ends on
+  purpose keeps its line and is not flagged: two or more trailing spaces
+  or a backslash at the end of a line is a hard line break, and `mdc
+  format` leaves that line as written, marker untouched, while joining
+  the other breaks. A break inside raw inline HTML is left as written
+  (joining a comment split across lines could switch a directive on);
+  inside a code span or inline math it becomes exactly one space, so the
+  span's content is unchanged. The join inserts one space, none between
+  two CJK characters when the original carried no whitespace at the
+  break, and keeps every container prefix (list markers, quote markers,
+  indentation). A writing style that contradicts MD013 — turn MD013 off
+  when it is on.
+
+- The document scan reads container text as the paragraphs it is. A
+  blockquote's second line used to close the paragraph — its `>` marker
+  was judged on the raw line, where it is the quote the paragraph already
+  sits in, instead of on the content after it — and a list item nested
+  in another list or in a blockquote rejected its own continuation lines
+  (the item's content column is absolute, the fit check read it as a
+  width), so `> a\n> b` and `- - a\n    b` scanned as two paragraphs
+  each. Text rules were unaffected (every line was still prose); the
+  paragraph-level rule above is what needs one paragraph to be one unit.
+
 - The test suite runs the real engines on every `pytest` — KaTeX,
   Mermaid, and markdownlint paths are no longer behind `MD_CHECK_ITEST=1`
   (the variable is gone). The npm packages install into

@@ -468,6 +468,15 @@ class TestDiscoveredConfigPolicy:
             "# Title\n\nsome text\n\n```\n\ttabbed code\n```\n"
         )
 
+    def test_paragraph_join_then_markdownlint_fix_compose(self, run_format, tmp_path):
+        # The own formatter joins the wrapped paragraph first; markdownlint's
+        # MD009 then trims the trailing spaces the joined line carries.
+        config = tmp_path / "paragraphs.toml"
+        config.write_text("[global.content]\nparagraph_multiline = true\n", encoding="utf-8")
+        code, _, _ = run_format("# Title\n\none\ntwo   \n", extra_args=["--config", str(config)])
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\none two\n"
+
     def test_would_format_enables_content_rewriting_rule(self, run_format, tmp_path):
         config = tmp_path / "would.toml"
         config.write_text('[format]\nwould_format = ["MD010"]\n', encoding="utf-8")
