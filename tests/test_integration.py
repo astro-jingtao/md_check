@@ -214,6 +214,17 @@ class TestMathEngine:
         _, out = run("good $\\frac{1}{2}$ here\n")
         assert "math-katex" not in out
 
+    def test_inline_double_dollar_compiles_whole_by_default(self, run):
+        # Default math_inline_double_dollar = "display": the whole $$…$$
+        # span is one formula handed to KaTeX. Under the legacy single
+        # decode the dollars paired singly and no broken span reached
+        # the engine.
+        code, out = run("broken $$\\frac{$$ here\n")
+        assert "render.math-katex" in out
+        assert code == 1
+        _, out = run("good $$\\frac{1}{2}$$ here\n")
+        assert "math-katex" not in out
+
     def test_display_block_and_math_fence_checked(self, run):
         code, out = run("$$\n\\sqrt{\n$$\n\n```math\n\\begin{nope}\n```\n")
         assert out.count("render.math-katex") == 2

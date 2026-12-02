@@ -289,12 +289,14 @@ class TestDollarMath:
 
     def test_double_dollar_single_mode_leaves_literal_dollars(self, tmp_path):
         # The legacy decode: $$x$$ is a literal $, the math x, another $.
-        doc = write_doc(tmp_path, "a.md", "a $$x$$ b\n")
+        doc = self.doc_with(tmp_path, "a $$x$$ b\n", double_display=False)
         assert [(m.source, m.display) for m in iter_inline_math(doc)] == [("x", False)]
         assert dict(prose_line_spans(doc)) == {0: "a $   $ b"}
 
-    def test_double_dollar_display_mode_takes_the_whole_span(self, tmp_path):
-        doc = self.doc_with(tmp_path, "a $$x$$ b\n", double_display=True)
+    def test_double_dollar_display_mode_is_the_default(self, tmp_path):
+        # No grammar given: the whole $$x$$ is one display-math span,
+        # masked whole — no literal dollars survive for the $$ count.
+        doc = write_doc(tmp_path, "a.md", "a $$x$$ b\n")
         assert [(m.source, m.display) for m in iter_inline_math(doc)] == [("x", True)]
         assert dict(prose_line_spans(doc)) == {0: "a       b"}
 

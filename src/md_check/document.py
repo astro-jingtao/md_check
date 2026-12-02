@@ -171,17 +171,16 @@ class MathBlock:
 class DollarMath:
     """The inline ``$`` pairing grammar, as configured for a document.
 
-    Defaults are the strict legacy grammar: whitespace against either
-    delimiter fails the pair, and so does a digit touching one.
-    ``double_display`` changes how an inline ``$$…$$`` decodes: False
-    pairs single dollars (``$$x$$`` is a literal ``$``, the math ``x``,
-    and another literal ``$`` — the parser-era plugin's behavior), True
-    takes the whole ``$$…$$`` as one display-math span.
+    Defaults are the strict grammar — whitespace against either delimiter
+    fails the pair, and so does a digit touching one — with an inline
+    ``$$…$$`` taken as one display-math span (``double_display``). False
+    pairs single dollars instead (``$$x$$`` is a literal ``$``, the math
+    ``x``, and another literal ``$`` — the parser-era plugin's behavior).
     """
 
     allow_space: bool = False
     allow_digits: bool = False
-    double_display: bool = False
+    double_display: bool = True
 
 
 @dataclass(frozen=True)
@@ -1537,8 +1536,8 @@ class Document:
         other caller reads the real file.
     math : DollarMath, optional
         The inline ``$`` pairing grammar this document scans under
-        (None = the strict default; the effective render settings
-        produce one per file).
+        (None = the default grammar, ``$$…$$`` as display math; the
+        effective render settings produce one per file).
     """
 
     def __init__(self, path: Path, text: str | None = None, math: DollarMath | None = None) -> None:

@@ -70,18 +70,32 @@ class TestRenderSection:
         config = load(
             tmp_path,
             "[global.render]\nmath_allow_space = true\n"
-            'math_allow_digits = true\nmath_double_dollar = "display"\n',
+            'math_allow_digits = true\nmath_inline_double_dollar = "single"\n',
         )
         assert config.render.math_allow_space is True
         assert config.render.math_allow_digits is True
-        assert config.render.math_double_dollar == "display"
+        assert config.render.math_inline_double_dollar == "single"
         assert config.render.dollar_math() == DollarMath(
-            allow_space=True, allow_digits=True, double_display=True
+            allow_space=True, allow_digits=True, double_display=False
         )
 
-    def test_math_double_dollar_rejects_unknown_mode(self, tmp_path):
-        with pytest.raises(ConfigError, match=r"math_double_dollar.*not one of"):
-            load(tmp_path, '[global.render]\nmath_double_dollar = "both"\n')
+    def test_inline_double_dollar_defaults_to_display(self, tmp_path):
+        # No render section at all: $$x$$ is one display span, not a
+        # literal-dollar sandwich around single-dollar math.
+        assert load(tmp_path, "").render.dollar_math() == DollarMath(double_display=True)
+
+    def test_math_inline_double_dollar_rejects_unknown_mode(self, tmp_path):
+        with pytest.raises(ConfigError, match=r"math_inline_double_dollar.*not one of"):
+            load(tmp_path, '[global.render]\nmath_inline_double_dollar = "both"\n')
+
+    def test_retired_math_double_dollar_spelling_names_its_replacement(self, tmp_path):
+        # The key was renamed before any release; a config still carrying
+        # the old spelling is told the new one, in the global and the
+        # per-file table alike.
+        with pytest.raises(ConfigError, match=r"math_double_dollar -> math_inline_double_dollar"):
+            load(tmp_path, '[global.render]\nmath_double_dollar = "single"\n')
+        with pytest.raises(ConfigError, match=r"math_double_dollar -> math_inline_double_dollar"):
+            load(tmp_path, '[per-file."docs/*.md".render]\nmath_double_dollar = "single"\n')
 
     def test_math_keys_must_be_bools(self, tmp_path):
         with pytest.raises(ConfigError, match="math_allow_space must be a boolean"):
@@ -90,12 +104,12 @@ class TestRenderSection:
     def test_math_grammar_keys_per_file(self, tmp_path):
         config = load(
             tmp_path,
-            '[per-file."docs/*.md".render]\nmath_double_dollar = "display"\n'
+            '[per-file."docs/*.md".render]\nmath_inline_double_dollar = "single"\n'
             "math_allow_digits = true\n",
         )
         effective = effective_render(config, "docs/a.md")
         other = effective_render(config, "other.md")
-        assert effective.dollar_math() == DollarMath(allow_digits=True, double_display=True)
+        assert effective.dollar_math() == DollarMath(allow_digits=True, double_display=False)
         assert other.dollar_math() == DollarMath()
 
 

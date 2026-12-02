@@ -21,7 +21,7 @@ exclude = ["inbox"]
 [global.render]
 math_engine = true           # false stops the KaTeX engine only
 mermaid_engine = true        # false stops the Mermaid engine only
-math_double_dollar = "single" # how an inline $$…$$ decodes: single | display
+math_inline_double_dollar = "display" # how an inline $$…$$ decodes: display | single
 
 [global.reference]
 url_check = true             # false stops URL reachability checks
@@ -94,7 +94,7 @@ Three keys shape the inline `$` pairing grammar:
 
 - `math_allow_space` (boolean, default `false`) — when false, whitespace right after an opening `$` or right before a closing `$` fails the pair (the pair renders as literal dollars). `true` admits space-padded pairs.
 - `math_allow_digits` (boolean, default `false`) — when false, a digit touching either delimiter fails the pair (currency like `5$` and `$3` never starts math). `true` admits digit-adjacent pairs.
-- `math_double_dollar` (`single` | `display`, default `single`) — how an inline `$$…$$` decodes. `single` (the legacy strict grammar) pairs single dollars, so `$$x$$` is a literal `$`, the math `x`, and another literal `$`; `display` takes the whole `$$…$$` as one display-math formula — compiled by KaTeX in display mode, masked whole, and invisible to the `$$` delimiter count.
+- `math_inline_double_dollar` (`display` | `single`, default `display`) — how an inline `$$…$$` decodes. `display` takes the whole `$$…$$` as one display-math formula — compiled by KaTeX in display mode, masked whole, and invisible to the `$$` delimiter count; `single` pairs single dollars instead, so `$$x$$` is a literal `$`, the math `x`, and another literal `$`. Under either mode a double pair that fails the grammar falls back to the single-dollar attempt.
 
 ## `[global.reference]` — URL checks
 

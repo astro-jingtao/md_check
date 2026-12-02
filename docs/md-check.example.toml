@@ -33,7 +33,7 @@ mermaid_engine = true        # false stops the Mermaid engine only
 latex_delimiters = "forbid"  # parse | ignore | forbid — \( /\[ handling
 math_allow_space = false     # true admits space-padded $ pairs
 math_allow_digits = false    # true admits digit-adjacent $ pairs ($3, 5$)
-math_double_dollar = "single" # single | display — how an inline $$…$$ decodes
+math_inline_double_dollar = "display" # display | single — how an inline $$…$$ decodes
 
 [global.reference]
 url_check = true             # false stops http(s) reachability checks

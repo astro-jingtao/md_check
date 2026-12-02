@@ -37,12 +37,16 @@ GLOBAL_SECTION_NAMES = frozenset({"files", "render", "reference", "content", "li
 #: ``ignore`` treats them as plain text, ``forbid`` flags every occurrence.
 LATEX_DELIMITER_MODES = frozenset({"parse", "ignore", "forbid"})
 
-#: Values of ``[global.render] math_double_dollar``: how an inline
-#: ``$$…$$`` decodes. ``single`` (the legacy strict grammar) pairs single
+#: Values of ``[global.render] math_inline_double_dollar``: how an inline
+#: ``$$…$$`` decodes. ``display`` (the default) takes the whole span as one
+#: display-math formula; ``single`` (the legacy strict grammar) pairs single
 #: dollars — ``$$x$$`` is a literal ``$``, the math ``x``, and another
-#: literal ``$``; ``display`` takes the whole span as one display-math
-#: formula.
+#: literal ``$``.
 MATH_DOUBLE_DOLLAR_MODES = frozenset({"single", "display"})
+
+#: A retired spelling of a render key and the key it now goes by; a config
+#: carrying one is rejected naming the replacement, not a bare unknown key.
+_RENAMED_RENDER_KEYS = {"math_double_dollar": "math_inline_double_dollar"}
 
 #: Values of ``[global.content.frontmatter] format``: the dialect a
 #: project's frontmatter blocks are written in. ``yaml`` and ``json`` open
@@ -110,7 +114,7 @@ class RenderConfig:
     (see :data:`LATEX_DELIMITER_MODES`). The three ``math_*`` keys shape
     the inline ``$`` pairing grammar (strict by default: whitespace
     against a delimiter or a digit touching one fails the pair;
-    ``math_double_dollar`` picks how an inline ``$$…$$`` decodes).
+    ``math_inline_double_dollar`` picks how an inline ``$$…$$`` decodes).
     """
 
     math_engine: bool = True
@@ -118,14 +122,14 @@ class RenderConfig:
     latex_delimiters: str = "forbid"
     math_allow_space: bool = False
     math_allow_digits: bool = False
-    math_double_dollar: str = "single"
+    math_inline_double_dollar: str = "display"
 
     def dollar_math(self) -> DollarMath:
         """The inline ``$`` pairing grammar these settings spell."""
         return DollarMath(
             allow_space=self.math_allow_space,
             allow_digits=self.math_allow_digits,
-            double_display=self.math_double_dollar == "display",
+            double_display=self.math_inline_double_dollar == "display",
         )
 
 
@@ -141,7 +145,7 @@ class RenderOverrides:
     latex_delimiters: str | None = None
     math_allow_space: bool | None = None
     math_allow_digits: bool | None = None
-    math_double_dollar: str | None = None
+    math_inline_double_dollar: str | None = None
 
     def merged(self, later: RenderOverrides) -> RenderOverrides:
         """Overlay another section's table onto this one."""
@@ -151,7 +155,9 @@ class RenderOverrides:
             latex_delimiters=_last_set(self.latex_delimiters, later.latex_delimiters),
             math_allow_space=_last_set(self.math_allow_space, later.math_allow_space),
             math_allow_digits=_last_set(self.math_allow_digits, later.math_allow_digits),
-            math_double_dollar=_last_set(self.math_double_dollar, later.math_double_dollar),
+            math_inline_double_dollar=_last_set(
+                self.math_inline_double_dollar, later.math_inline_double_dollar
+            ),
         )
 
 
@@ -548,7 +554,7 @@ def effective_render(config: Config, file: str) -> RenderConfig:
         latex_delimiters=config.render.latex_delimiters,
         math_allow_space=config.render.math_allow_space,
         math_allow_digits=config.render.math_allow_digits,
-        math_double_dollar=config.render.math_double_dollar,
+        math_inline_double_dollar=config.render.math_inline_double_dollar,
     )
     merged = RenderOverrides()
     for entry in matching_sections(file, config.per_file):
@@ -564,8 +570,8 @@ def effective_render(config: Config, file: str) -> RenderConfig:
         result.math_allow_space = merged.math_allow_space
     if merged.math_allow_digits is not None:
         result.math_allow_digits = merged.math_allow_digits
-    if merged.math_double_dollar is not None:
-        result.math_double_dollar = merged.math_double_dollar
+    if merged.math_inline_double_dollar is not None:
+        result.math_inline_double_dollar = merged.math_inline_double_dollar
     return result
 
 
@@ -747,18 +753,29 @@ _RENDER_KEYS = frozenset(
         "latex_delimiters",
         "math_allow_space",
         "math_allow_digits",
-        "math_double_dollar",
+        "math_inline_double_dollar",
     }
 )
+
+
+def _check_render_keys(path: Path, render: dict, where: str) -> None:
+    """Reject unknown render keys, naming the replacement of a retired one."""
+    unknown = set(render) - _RENDER_KEYS
+    if not unknown:
+        return
+    renamed = sorted(unknown & set(_RENAMED_RENDER_KEYS))
+    if renamed:
+        hints = ", ".join(f"{old} -> {_RENAMED_RENDER_KEYS[old]}" for old in renamed)
+        msg = f"{path}: {where}: renamed keys ({hints}); unknown keys {sorted(unknown)}"
+        raise ConfigError(msg)
+    msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
+    raise ConfigError(msg)
 
 
 def _build_render(path: Path, global_table: dict, config: Config) -> None:
     """Validate and apply the [global.render] section."""
     render = _table(path, global_table, "render", "global")
-    unknown = set(render) - _RENDER_KEYS
-    if unknown:
-        msg = f"{path}: global.render: unknown keys {sorted(unknown)}"
-        raise ConfigError(msg)
+    _check_render_keys(path, render, "global.render")
     if "math_engine" in render:
         config.render.math_engine = _expect_bool(path, render, "math_engine", "global.render")
     if "mermaid_engine" in render:
@@ -773,9 +790,9 @@ def _build_render(path: Path, global_table: dict, config: Config) -> None:
         config.render.math_allow_digits = _expect_bool(
             path, render, "math_allow_digits", "global.render"
         )
-    if "math_double_dollar" in render:
-        config.render.math_double_dollar = _math_double_dollar_mode(
-            path, render, "math_double_dollar", "global.render"
+    if "math_inline_double_dollar" in render:
+        config.render.math_inline_double_dollar = _math_double_dollar_mode(
+            path, render, "math_inline_double_dollar", "global.render"
         )
 
 
@@ -792,7 +809,7 @@ def _latex_mode(path: Path, table: dict, where: str) -> str:
 
 
 def _math_double_dollar_mode(path: Path, table: dict, key: str, where: str) -> str:
-    """Read a math_double_dollar value constrained to its two modes."""
+    """Read a math_inline_double_dollar value constrained to its two modes."""
     value = _expect_str(path, table, key, where)
     if value not in MATH_DOUBLE_DOLLAR_MODES:
         msg = f"{path}: {where}.{key}: {value!r} is not one of {sorted(MATH_DOUBLE_DOLLAR_MODES)}"
@@ -1241,19 +1258,18 @@ def _per_file_section(path: Path, glob: str, entry: object) -> PerFileRules:
     rules = PerFileRules()
     if "render" in entry:
         render = _table(path, entry, "render", where)
-        unknown = set(render) - _RENDER_KEYS
-        if unknown:
-            msg = f"{path}: {where}.render: unknown keys {sorted(unknown)}"
-            raise ConfigError(msg)
+        _check_render_keys(path, render, f"{where}.render")
         rules.render = RenderOverrides(
             math_engine=_optional_bool(path, render, "math_engine", f"{where}.render"),
             mermaid_engine=_optional_bool(path, render, "mermaid_engine", f"{where}.render"),
             latex_delimiters=_optional_latex_mode(path, render, f"{where}.render"),
             math_allow_space=_optional_bool(path, render, "math_allow_space", f"{where}.render"),
             math_allow_digits=_optional_bool(path, render, "math_allow_digits", f"{where}.render"),
-            math_double_dollar=(
-                _math_double_dollar_mode(path, render, "math_double_dollar", f"{where}.render")
-                if "math_double_dollar" in render
+            math_inline_double_dollar=(
+                _math_double_dollar_mode(
+                    path, render, "math_inline_double_dollar", f"{where}.render"
+                )
+                if "math_inline_double_dollar" in render
                 else None
             ),
         )
