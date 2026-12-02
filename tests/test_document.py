@@ -274,6 +274,19 @@ class TestScannerSemantics:
         doc = write_doc(tmp_path, "b.md", "> - a\n>   b\n")
         assert [p.lines for p in iter_paragraphs(doc)] == [[(0, 4), (1, 4)]]
 
+    def test_emphasis_opening_a_line_is_not_a_bullet(self, tmp_path):
+        # A marker is one only with a space after it (or an empty item):
+        # `**bold**` continuing a paragraph is emphasis, not a list item.
+        doc = write_doc(tmp_path, "a.md", "see the reference:\n**[docs](docs/)**.\n")
+        assert [p.content for p in iter_paragraphs(doc)] == [
+            "see the reference:\n**[docs](docs/)**."
+        ]
+        doc = write_doc(tmp_path, "b.md", "para\n*item without space\n")
+        assert [p.content for p in iter_paragraphs(doc)] == ["para\n*item without space"]
+        doc = write_doc(tmp_path, "c.md", "para\n* item\n")
+        # a real bullet interrupts: the item's text is its own paragraph
+        assert [p.content for p in iter_paragraphs(doc)] == ["para", "item"]
+
 
 class TestParagraphBlocks:
     """Paragraph leaf blocks mapped onto raw lines: what is one and what is not."""

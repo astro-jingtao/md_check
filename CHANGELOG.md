@@ -26,8 +26,11 @@
   in another list or in a blockquote rejected its own continuation lines
   (the item's content column is absolute, the fit check read it as a
   width), so `> a\n> b` and `- - a\n    b` scanned as two paragraphs
-  each. Text rules were unaffected (every line was still prose); the
-  paragraph-level rule above is what needs one paragraph to be one unit.
+  each. A marker followed by no space at all (`**bold**` opening a line)
+  used to interrupt a paragraph as a bullet list item; a list marker is
+  one only when a space follows it or the item is empty. Text rules were
+  unaffected (every line was still prose); the paragraph-level rule above
+  is what needs one paragraph to be one unit.
 
 - The test suite runs the real engines on every `pytest` — KaTeX,
   Mermaid, and markdownlint paths are no longer behind `MD_CHECK_ITEST=1`

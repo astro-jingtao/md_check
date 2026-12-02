@@ -766,6 +766,21 @@ _SETEXT_RE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 _FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _QUOTE_PREFIX_RE = re.compile(r" {0,3}> ?")
 _LIST_MARKER_RE = re.compile(r"^(\d{1,9}[.)]|[-+*])([ \t]*)")
+
+
+def _list_marker(stripped: str) -> re.Match | None:
+    """The list marker a stripped line opens with, or None.
+
+    A marker is one only when a space or tab follows it, or when the line
+    ends right after it (an empty item): ``**bold**`` opening a line is
+    emphasis continuing the paragraph, not a bullet.
+    """
+    match = _LIST_MARKER_RE.match(stripped)
+    if match is None or (not match.group(2) and stripped[match.end() :].strip()):
+        return None
+    return match
+
+
 _TYPE1_TAGS = ("script", "pre", "style", "textarea")
 
 _HTML_BLOCK_TAGS = frozenset(
@@ -1033,7 +1048,7 @@ class _Scanner:
             or _ATX_RE.match(line) is not None
             or _THEMATIC_RE.match(line) is not None
             or _QUOTE_PREFIX_RE.match(line) is not None
-            or _LIST_MARKER_RE.match(stripped) is not None
+            or _list_marker(stripped) is not None
             or _MATH_OPEN_RE.match(stripped) is not None
             or self._html_start(line, interrupting=False) is not None
         )
@@ -1058,7 +1073,7 @@ class _Scanner:
     @staticmethod
     def _is_list_interrupt(stripped: str) -> bool:
         """An empty list item never interrupts; an ordered one must be "1."."""
-        marker = _LIST_MARKER_RE.match(stripped)
+        marker = _list_marker(stripped)
         if marker is None:
             return False
         ordered = marker.group(1)[0].isdigit()
@@ -1155,7 +1170,7 @@ class _Scanner:
             self.containers.append(("quote", 0))
             return index  # re-dispatch under the new container
 
-        if (marker := _LIST_MARKER_RE.match(stripped)) is not None:
+        if (marker := _list_marker(stripped)) is not None:
             self._open_list_item(index, content, column, marker)
             return index + 1
 
