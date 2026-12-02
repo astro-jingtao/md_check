@@ -2,62 +2,15 @@
 
 ## Unreleased
 
-- The shipped Claude Agent Skill describes the package as it is: the
-  file verb with its body-top position and `content.directive-misplaced`,
-  `content.paragraph-multiline`, every configuration key the skill's map
-  lacked (the render math grammar and `latex_delimiters`, the `[format]`
-  section, the content keys `cjk_latin_spacing`, `directive_misplaced`,
-  `paragraph_multiline`, and `frontmatter.format`), and an `mdc format`
-  workflow step; its `meta.yaml` note names markdownlint, not the retired
-  markdownlint-cli2.
+- The shipped Claude Agent Skill describes the package as it is: the file verb with its body-top position and `content.directive-misplaced`, `content.paragraph-multiline`, every configuration key the skill's map lacked (the render math grammar and `latex_delimiters`, the `[format]` section, the content keys `cjk_latin_spacing`, `directive_misplaced`, `paragraph_multiline`, and `frontmatter.format`), and an `mdc format` workflow step; its `meta.yaml` note names markdownlint, not the retired markdownlint-cli2.
 
-- New rule `content.paragraph-multiline` (off by default, `[global.content]
-  paragraph_multiline = true`, warn): a paragraph written over more than
-  one source line is flagged — every CommonMark renderer joins a
-  paragraph's lines, so a wrap inside it is source layout only, and the
-  rule asks for one paragraph on one line. A line the author ends on
-  purpose keeps its line and is not flagged: two or more trailing spaces
-  or a backslash at the end of a line is a hard line break, and `mdc
-  format` leaves that line as written, marker untouched, while joining
-  the other breaks. A break inside raw inline HTML is left as written
-  (joining a comment split across lines could switch a directive on);
-  inside a code span or inline math it becomes exactly one space, so the
-  span's content is unchanged. The join inserts one space, none between
-  two CJK characters when the original carried no whitespace at the
-  break, and keeps every container prefix (list markers, quote markers,
-  indentation). A writing style that contradicts MD013 — turn MD013 off
-  when it is on.
+- New rule `content.paragraph-multiline` (off by default, `[global.content] paragraph_multiline = true`, warn): a paragraph written over more than one source line is flagged — every CommonMark renderer joins a paragraph's lines, so a wrap inside it is source layout only, and the rule asks for one paragraph on one line. A line the author ends on purpose keeps its line and is not flagged: two or more trailing spaces or a backslash at the end of a line is a hard line break, and `mdc format` leaves that line as written, marker untouched, while joining the other breaks. A break inside raw inline HTML is left as written (joining a comment split across lines could switch a directive on); inside a code span or inline math it becomes exactly one space, so the span's content is unchanged. The join inserts one space, none between two CJK characters when the original carried no whitespace at the break, and keeps every container prefix (list markers, quote markers, indentation). A writing style that contradicts MD013 — turn MD013 off when it is on.
 
-- The document scan reads container text as the paragraphs it is. A
-  blockquote's second line used to close the paragraph — its `>` marker
-  was judged on the raw line, where it is the quote the paragraph already
-  sits in, instead of on the content after it — and a list item nested
-  in another list or in a blockquote rejected its own continuation lines
-  (the item's content column is absolute, the fit check read it as a
-  width), so `> a\n> b` and `- - a\n    b` scanned as two paragraphs
-  each. A marker followed by no space at all (`**bold**` opening a line)
-  used to interrupt a paragraph as a bullet list item; a list marker is
-  one only when a space follows it or the item is empty. Text rules were
-  unaffected (every line was still prose); the paragraph-level rule above
-  is what needs one paragraph to be one unit.
+- The document scan reads container text as the paragraphs it is. A blockquote's second line used to close the paragraph — its `>` marker was judged on the raw line, where it is the quote the paragraph already sits in, instead of on the content after it — and a list item nested in another list or in a blockquote rejected its own continuation lines (the item's content column is absolute, the fit check read it as a width), so `> a\n> b` and `- - a\n    b` scanned as two paragraphs each. A marker followed by no space at all (`**bold**` opening a line) used to interrupt a paragraph as a bullet list item; a list marker is one only when a space follows it or the item is empty. Text rules were unaffected (every line was still prose); the paragraph-level rule above is what needs one paragraph to be one unit.
 
-- The test suite runs the real engines on every `pytest` — KaTeX,
-  Mermaid, and markdownlint paths are no longer behind `MD_CHECK_ITEST=1`
-  (the variable is gone). The npm packages install into
-  `.md-check-itest-cache` on the first run, and a missing cache with no
-  network fails the run instead of skipping it;
-  `--ignore=tests/test_integration.py` is the node-free fast loop.
+- The test suite runs the real engines on every `pytest` — KaTeX, Mermaid, and markdownlint paths are no longer behind `MD_CHECK_ITEST=1` (the variable is gone). The npm packages install into `.md-check-itest-cache` on the first run, and a missing cache with no network fails the run instead of skipping it; `--ignore=tests/test_integration.py` is the node-free fast loop.
 
-- New rule `content.directive-misplaced` (default on, `[global.content]
-  directive_misplaced = false` to stop it, warn): a `md-check-disable-file`
-  comment that Markdown renders anywhere but the top of the document body is
-  reported where it sits — there it suppresses nothing, and the author who
-  wrote it expects it to act. Only a rendered comment is flagged; the verb
-  inside a fence, indented code, a math block, frontmatter, or an inline
-  code span stays content. With it, the body's first non-blank line being
-  code (an indented or fenced block) ends the opening run like any other
-  block does — an indented file verb on line 1 is an indented code block,
-  neither a verb nor a finding.
+- New rule `content.directive-misplaced` (default on, `[global.content] directive_misplaced = false` to stop it, warn): a `md-check-disable-file` comment that Markdown renders anywhere but the top of the document body is reported where it sits — there it suppresses nothing, and the author who wrote it expects it to act. Only a rendered comment is flagged; the verb inside a fence, indented code, a math block, frontmatter, or an inline code span stays content. With it, the body's first non-blank line being code (an indented or fenced block) ends the opening run like any other block does — an indented file verb on line 1 is an indented code block, neither a verb nor a finding.
 
 - **BREAKING** — the `frontMatter` embedded markdownlint key is rejected.
   It duplicated what md-check already knows: the lint run relies on
