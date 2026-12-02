@@ -44,10 +44,6 @@ LATEX_DELIMITER_MODES = frozenset({"parse", "ignore", "forbid"})
 #: literal ``$``.
 MATH_DOUBLE_DOLLAR_MODES = frozenset({"single", "display"})
 
-#: A retired spelling of a render key and the key it now goes by; a config
-#: carrying one is rejected naming the replacement, not a bare unknown key.
-_RENAMED_RENDER_KEYS = {"math_double_dollar": "math_inline_double_dollar"}
-
 #: Values of ``[global.content.frontmatter] format``: the dialect a
 #: project's frontmatter blocks are written in. ``yaml`` and ``json`` open
 #: with ``---``, ``toml`` opens with ``+++``.
@@ -759,17 +755,11 @@ _RENDER_KEYS = frozenset(
 
 
 def _check_render_keys(path: Path, render: dict, where: str) -> None:
-    """Reject unknown render keys, naming the replacement of a retired one."""
+    """Reject unknown render keys."""
     unknown = set(render) - _RENDER_KEYS
-    if not unknown:
-        return
-    renamed = sorted(unknown & set(_RENAMED_RENDER_KEYS))
-    if renamed:
-        hints = ", ".join(f"{old} -> {_RENAMED_RENDER_KEYS[old]}" for old in renamed)
-        msg = f"{path}: {where}: renamed keys ({hints}); unknown keys {sorted(unknown)}"
+    if unknown:
+        msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
         raise ConfigError(msg)
-    msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
-    raise ConfigError(msg)
 
 
 def _build_render(path: Path, global_table: dict, config: Config) -> None:

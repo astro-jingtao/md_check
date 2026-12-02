@@ -88,13 +88,12 @@ class TestRenderSection:
         with pytest.raises(ConfigError, match=r"math_inline_double_dollar.*not one of"):
             load(tmp_path, '[global.render]\nmath_inline_double_dollar = "both"\n')
 
-    def test_retired_math_double_dollar_spelling_names_its_replacement(self, tmp_path):
-        # The key was renamed before any release; a config still carrying
-        # the old spelling is told the new one, in the global and the
-        # per-file table alike.
-        with pytest.raises(ConfigError, match=r"math_double_dollar -> math_inline_double_dollar"):
+    def test_pre_rename_spelling_is_a_plain_unknown_key(self, tmp_path):
+        # No key was ever released, so no spelling gets a rename hint: the
+        # old name is rejected as unknown like any typo, globally and per-file.
+        with pytest.raises(ConfigError, match=r"unknown keys \['math_double_dollar'\]"):
             load(tmp_path, '[global.render]\nmath_double_dollar = "single"\n')
-        with pytest.raises(ConfigError, match=r"math_double_dollar -> math_inline_double_dollar"):
+        with pytest.raises(ConfigError, match=r"unknown keys \['math_double_dollar'\]"):
             load(tmp_path, '[per-file."docs/*.md".render]\nmath_double_dollar = "single"\n')
 
     def test_math_keys_must_be_bools(self, tmp_path):
