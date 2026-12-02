@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The shipped Claude Agent Skill describes the package as it is: the
+  file verb with its body-top position and `content.directive-misplaced`,
+  `content.paragraph-multiline`, every configuration key the skill's map
+  lacked (the render math grammar and `latex_delimiters`, the `[format]`
+  section, the content keys `cjk_latin_spacing`, `directive_misplaced`,
+  `paragraph_multiline`, and `frontmatter.format`), and an `mdc format`
+  workflow step; its `meta.yaml` note names markdownlint, not the retired
+  markdownlint-cli2.
+
 - New rule `content.paragraph-multiline` (off by default, `[global.content]
   paragraph_multiline = true`, warn): a paragraph written over more than
   one source line is flagged — every CommonMark renderer joins a

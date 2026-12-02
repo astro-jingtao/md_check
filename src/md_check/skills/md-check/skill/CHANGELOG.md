@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02
+
+- Added — the file verb: `<!-- md-check-disable-file [rules] -->` suppresses in the whole file and counts only at the top of the document body (the first non-blank line, or the first after the frontmatter; further file verbs right behind it count too; no `md-check-enable` lifts it). Rendered anywhere else it suppresses nothing and `content.directive-misplaced` reports it at its position.
+- Added — `content.paragraph-multiline` (off by default, `[global.content] paragraph_multiline = true`): a paragraph written over several source lines is flagged and `mdc format` puts it on one line; a line ended on purpose (two trailing spaces or a backslash — a hard line break) keeps its line. Pairs with turning MD013 off.
+- Added — configuration map rows the map lacked: the render math grammar (`latex_delimiters`, `math_allow_space`, `math_allow_digits`, `math_inline_double_dollar`), the content keys (`cjk_latin_spacing`, `directive_misplaced`, `paragraph_multiline`, `frontmatter.format`), and the `[format]` section (`markdownlint_fix`, `would_format`, `not_format`).
+- Added — workflow step for `mdc format` (`--check`, `--diff`): own formatters first, markdownlint's rendering-preserving fixers after, under the selection the check reports.
+- Changed — `meta.yaml` note names markdownlint (the library); markdownlint-cli2 is retired from md-check.
+
 ## 2026-11-18
 
 - Changed — the lint tool named throughout is markdownlint (the library, driven directly); markdownlint-cli2 is retired from md-check. `.markdownlint*` files are read by neither flow: the embedded `[global.lint.markdownlint]` settings are the lint layer's one configuration source, and a leftover file earns one warning pointing at that section and `[per-file]` as the migration path.
