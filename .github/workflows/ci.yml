@@ -25,17 +25,14 @@ jobs:
         run: |
           ruff check .
           ruff format --check .
-      - name: Unit tests
-        run: pytest -q
       - name: Runtime cache
         uses: actions/cache@v5
         with:
           path: .md-check-cache
           key: md-check-runtime-${{ runner.os }}-${{ hashFiles('src/md_check/runtime/npmpkg.py') }}
-      - name: Integration tests (real node toolchain)
-        run: pytest tests/test_integration.py -q
+      - name: Tests (real node toolchain)
+        run: pytest -q
         env:
-          MD_CHECK_ITEST: "1"
           MD_CHECK_ITEST_CACHE: ${{ github.workspace }}/.md-check-cache
       - name: Self-check (mdc on its own docs)
         run: mdc check --no-color

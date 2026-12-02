@@ -8,7 +8,6 @@
 
 ## Verification
 
-- Unit tests: `python -m pytest tests -q --ignore=tests/test_integration.py` (fast, no node needed).
-- Integration tests: `$env:MD_CHECK_ITEST = '1'; python -m pytest tests/test_integration.py -q` (real node runtime).
+- Tests: `python -m pytest tests -q` — the whole suite, the real engines (KaTeX, Mermaid, markdownlint) included; a first run installs the npm packages into `.md-check-itest-cache` (git-ignored, needs network once). `--ignore=tests/test_integration.py` is the node-free fast loop.
 - Lint gates: `python -m ruff check .` and `python -m ruff format --check .`.
 - Dogfood: `mdc check .` and `mdc format --check .` over this repository must be clean.

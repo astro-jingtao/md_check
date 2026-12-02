@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The test suite runs the real engines on every `pytest` — KaTeX,
+  Mermaid, and markdownlint paths are no longer behind `MD_CHECK_ITEST=1`
+  (the variable is gone). The npm packages install into
+  `.md-check-itest-cache` on the first run, and a missing cache with no
+  network fails the run instead of skipping it;
+  `--ignore=tests/test_integration.py` is the node-free fast loop.
+
 - New rule `content.directive-misplaced` (default on, `[global.content]
   directive_misplaced = false` to stop it, warn): a `md-check-disable-file`
   comment that Markdown renders anywhere but the top of the document body is

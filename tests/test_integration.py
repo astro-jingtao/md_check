@@ -1,16 +1,21 @@
 """Integration tests: real node, real npm packages, golden fixtures.
 
-Gated behind MD_CHECK_ITEST=1 — they need the runtime cache (first run
-installs ~60 MB of npm packages). The cache root comes from
-MD_CHECK_ITEST_CACHE when set, else a git-ignored directory inside the
-repository. That project-local default is deliberate: the runtime's
-``is_ready`` checks that the pinned packages are *present*, not that they
-are *intact*, so a cache parked in the system temp directory survives
-only until a cleanup tool prunes files inside it — a half-pruned cache
-still reads as ready and then fails at tool-run time. A cache that is
-missing entirely regenerates on the next run (``ensure_all``), so a
-suspect cache is fixed by deleting the directory, never by reinstalling
-over it.
+These run with the rest of the suite — the engine paths (KaTeX, Mermaid,
+markdownlint) are covered on every `pytest`, not behind a switch. The npm
+packages live in a runtime cache: `MD_CHECK_ITEST_CACHE` names its root
+when set, else a git-ignored directory inside the repository. A first run
+installs the ~60 MB of packages there (network); a missing cache with no
+network fails the run loudly rather than skipping — a silently skipped
+engine test is the coverage hole this layout exists to prevent. The
+node-free fast loop is `pytest --ignore=tests/test_integration.py`.
+
+That project-local default is deliberate: the runtime's ``is_ready``
+checks that the pinned packages are *present*, not that they are
+*intact*, so a cache parked in the system temp directory survives only
+until a cleanup tool prunes files inside it — a half-pruned cache still
+reads as ready and then fails at tool-run time. A cache that is missing
+entirely regenerates on the next run (``ensure_all``), so a suspect cache
+is fixed by deleting the directory, never by reinstalling over it.
 """
 
 from __future__ import annotations
@@ -23,11 +28,6 @@ import pytest
 from md_check.cli import main
 from md_check.config import RuntimeConfig
 from md_check.runtime import ensure_all, is_ready
-
-pytestmark = pytest.mark.skipif(
-    os.environ.get("MD_CHECK_ITEST") != "1",
-    reason="set MD_CHECK_ITEST=1 to run integration tests",
-)
 
 
 def cache_root() -> Path:

@@ -182,10 +182,15 @@ reason to fall back to a built-in check.
 
 ```console
 pip install -e ".[dev]"
-pytest                       # unit tests, no network
-MD_CHECK_ITEST=1 pytest      # integration tests over the real toolchain
+pytest                       # whole suite, real engines included
 ruff check . && ruff format --check .
 ```
+
+`pytest` runs the real engines (KaTeX, Mermaid, markdownlint) on every
+run: the npm packages install into `.md-check-itest-cache` on first use
+(git-ignored; move it with `MD_CHECK_ITEST_CACHE`), and a missing cache
+with no network fails the run rather than skipping it.
+`pytest --ignore=tests/test_integration.py` is the node-free fast loop.
 
 ## Status
 
