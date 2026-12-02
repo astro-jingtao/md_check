@@ -267,18 +267,20 @@ class TestAnchorReach:
 
 
 class TestFileVerb:
-    """md-check-disable-file: whole-file scope, anchored anywhere but frontmatter."""
+    """md-check-disable-file: whole-file scope, only at the top of the body."""
 
     def finding(self, doc, rule: str, line: int = 1) -> Finding:
         return Finding(
             file=str(doc.path), line=line, severity=Severity.WARN, rule=rule, message="x"
         )
 
-    def test_covers_every_line_including_above_the_verb(self, tmp_path):
-        doc = write_doc(tmp_path, "a.md", "WIP\n\n<!-- md-check-disable-file -->\nmore\n")
+    def test_first_line_covers_every_line(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "<!-- md-check-disable-file -->\nmore\n\nWIP\n")
         sup = suppression_for(doc)
-        assert is_suppressed(sup, RULE, 0)
-        assert is_suppressed(sup, RULE, 2)
+        assert all(is_suppressed(sup, RULE, line) for line in (0, 1, 3))
+
+    def test_blank_lines_may_precede_it(self, tmp_path):
+        sup = suppression(tmp_path, "\n\n<!-- md-check-disable-file -->\ntext\n")
         assert is_suppressed(sup, RULE, 3)
 
     def test_named_file_verb_covers_only_its_rules(self, tmp_path):
@@ -294,36 +296,78 @@ class TestFileVerb:
         )
         assert is_suppressed(sup, RULE, 2)
 
-    def test_counts_inside_a_fence(self, tmp_path):
-        # The one rendered-position-free document shape: a file that opens
-        # with an unclosed fence has nowhere else to carry the comment.
+    def test_stacked_file_verbs_all_count(self, tmp_path):
+        # An opening run of file verbs: each one acts, blank lines between
+        # them allowed.
+        text = (
+            "<!-- md-check-disable-file content -->\n\n"
+            "<!-- md-check-disable-file render.fence-unclosed -->\n# T\n"
+        )
+        sup = suppression(tmp_path, text)
+        assert is_suppressed(sup, RULE, 3)
+        assert is_suppressed(sup, "render.fence-unclosed", 3)
+        assert not is_suppressed(sup, "lint.MD013", 3)
+
+    def test_after_the_frontmatter_is_the_body_top(self, tmp_path):
+        # The body opens after the closing delimiter; the verb sits at its
+        # top and reaches the line-1 anchors the other verbs cannot.
+        titled = write_doc(
+            tmp_path,
+            "c.md",
+            "---\ntitle: x\n---\n\n<!-- md-check-disable-file content.required-title -->\n"
+            "# Guide\n",
+        )
+        assert apply([self.finding(titled, "content.required-title")], [titled]) == []
+
+    def test_below_a_heading_is_an_ordinary_comment(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "# T\n\n<!-- md-check-disable-file -->\nWIP\n")
+        sup = suppression_for(doc)
+        assert not is_suppressed(sup, RULE, 3)
+        assert not is_suppressed(sup, RULE, 0)
+
+    def test_after_an_ordinary_comment_is_inert(self, tmp_path):
+        # Any other block before it ends the opening run.
+        sup = suppression(tmp_path, "<!-- note -->\n<!-- md-check-disable-file -->\nWIP\n")
+        assert not is_suppressed(sup, RULE, 2)
+
+    def test_inside_a_fence_is_content(self, tmp_path):
+        # A document opening with an unclosed fence has no body-top comment
+        # position at all: the fence's opening line is the first non-blank
+        # line, and everything after it is fence content.
         doc = write_doc(
             tmp_path, "a.md", "```\n<!-- md-check-disable-file render.fence-unclosed -->\n"
         )
-        assert apply([self.finding(doc, "render.fence-unclosed")], [doc]) == []
+        assert apply([self.finding(doc, "render.fence-unclosed")], [doc]) != []
+
+    def test_inside_a_closed_fence_is_content(self, tmp_path):
+        sup = suppression(tmp_path, "```\n<!-- md-check-disable-file -->\n```\nWIP\n")
+        assert not is_suppressed(sup, RULE, 3)
 
     def test_inside_frontmatter_is_data(self, tmp_path):
         sup = suppression(tmp_path, "---\n<!-- md-check-disable-file -->\n---\ntext\n")
         assert not is_suppressed(sup, RULE, 3)
 
+    def test_before_a_delimiter_block_still_counts(self, tmp_path):
+        # A comment ahead of the ``---`` lines means the document has no
+        # frontmatter at all (the block must open the file for every
+        # renderer): the verb is the body's first line and counts, and the
+        # ``---`` lines parse as a setext heading underline, not data.
+        doc = write_doc(
+            tmp_path, "a.md", "<!-- md-check-disable-file -->\n---\ntitle: x\n---\nWIP\n"
+        )
+        assert doc.frontmatter_range is None
+        assert is_suppressed(suppression_for(doc), RULE, 4)
+
+    def test_unclosed_frontmatter_opener_is_skipped_not_the_body(self, tmp_path):
+        # An unclosed block leaves only its opener line excluded; the
+        # lines after it are ordinary Markdown, so a verb there is the
+        # body's top and counts.
+        sup = suppression(tmp_path, "---\n<!-- md-check-disable-file -->\ntitle: x\n")
+        assert is_suppressed(sup, RULE, 2)
+
     def test_inside_an_inline_code_span_is_content(self, tmp_path):
         sup = suppression(tmp_path, "note `<!-- md-check-disable-file -->` here\nWIP\n")
         assert not is_suppressed(sup, RULE, 1)
-
-    def test_reaches_line_one_anchors(self, tmp_path):
-        # The anchors TestAnchorReach pins as out of the line/block verbs'
-        # reach: a document-opening unclosed fence and the missing-title
-        # variant with frontmatter.
-        fenced = write_doc(
-            tmp_path, "b.md", "```\ncode\n<!-- md-check-disable-file render.fence-unclosed -->\n"
-        )
-        assert apply([self.finding(fenced, "render.fence-unclosed")], [fenced]) == []
-        titled = write_doc(
-            tmp_path,
-            "c.md",
-            "---\ntitle: x\n---\n<!-- md-check-disable-file content.required-title -->\n# Guide\n",
-        )
-        assert apply([self.finding(titled, "content.required-title")], [titled]) == []
 
     def test_payload_carries_the_file_pattern_lists(self, tmp_path):
         payload = lint_suppression(
@@ -331,6 +375,13 @@ class TestFileVerb:
         )
         assert payload["file"] == [["lint.MD010"]]
         assert payload["segments"] == []
+
+    def test_payload_omits_a_misplaced_file_verb(self, tmp_path):
+        # The fix-side filter sees exactly the verbs the check side does.
+        payload = lint_suppression(
+            write_doc(tmp_path, "a.md", "# T\n<!-- md-check-disable-file lint.MD010 -->\n")
+        )
+        assert payload["file"] == []
 
 
 class TestLintSuppression:
@@ -462,9 +513,17 @@ class TestFormatGating:
         assert result == "中文 a\n<!-- md-check-disable content.cjk-latin-spacing -->\n中文b\n"
 
     def test_file_verb_stops_cjk_fixing_whole_file(self, tmp_path, capsys):
-        text = "中文a\n<!-- md-check-disable-file content.cjk-latin-spacing -->\n中文b\n"
+        text = "<!-- md-check-disable-file content.cjk-latin-spacing -->\n中文a\n中文b\n"
         result = self._run_format(tmp_path, capsys, text)
         assert result == text
+
+    def test_misplaced_file_verb_leaves_cjk_fixing_on(self, tmp_path, capsys):
+        # Below the body's top the comment is ordinary: the fix runs.
+        text = "中文a\n<!-- md-check-disable-file content.cjk-latin-spacing -->\n中文b\n"
+        result = self._run_format(tmp_path, capsys, text)
+        assert (
+            result == "中文 a\n<!-- md-check-disable-file content.cjk-latin-spacing -->\n中文 b\n"
+        )
 
     def test_file_verb_skips_the_frontmatter_rewrite(self, tmp_path, capsys):
         # The whole-block fix has no per-line scale; only the file verb

@@ -105,17 +105,19 @@
   against the `.md-check.toml` directory.
 
 - New directive verb `md-check-disable-file`: whole-file suppression of
-  the named rules (or every rule when unnamed), anchored anywhere in
-  the document except frontmatter and inline code/math spans — inside
-  fenced and indented code and math blocks it counts as a directive
-  too, the only place a document that opens with an unclosed fence can
-  carry one. No `md-check-enable` lifts it, and the
-  format flow follows: markdownlint's fixer filters through the same
-  state, and the whole-block `content.frontmatter-dialect` rewrite is
-  gated by the file verb alone. With it, every finding is suppressible
-  in-document (the one residual shape — a file that is solely an
-  unclosed frontmatter block — belongs to `[per-file]` sections); the
-  previous two-kind unsuppressible split in docs/rules.md is gone.
+  the named rules (or every rule when unnamed). It counts only at the
+  top of the document body — the first non-blank line of the file or of
+  the part after the frontmatter, and further file verbs right behind
+  it, blank lines between them allowed. Anywhere below (under a heading,
+  after an ordinary comment, inside a fence) it is an ordinary comment,
+  and no `md-check-enable` lifts it. The format flow follows:
+  markdownlint's fixer filters through the same state, and the
+  whole-block `content.frontmatter-dialect` rewrite is gated by the file
+  verb alone. With it, the line-1 findings of a frontmatter document
+  are suppressible in-document; two shapes stay `[per-file]` territory —
+  a file that is solely an unclosed frontmatter block, and a file whose
+  first line opens an unclosed code fence (no body-top comment position
+  exists there).
 
 - Inline suppression is one mechanism now: `md-check-` HTML comments
   govern every layer, `lint.` rules included — `<!-- md-check-disable

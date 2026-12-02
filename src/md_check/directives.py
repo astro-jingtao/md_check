@@ -17,11 +17,11 @@ A comment counts only where Markdown renders it, and it must fit on one
 line — a directive is a one-line construct by grammar: comments inside
 fenced or indented code, math blocks, frontmatter, or an inline code span
 are content, not directives, and so is a directive comment split across
-lines. The one exception is the file verb: ``md-check-disable-file`` acts
-on the whole file, so its position needs no rendered anchor — it counts
-inside fenced or indented code and math blocks too (the only place a
-document that opens with an unclosed fence can carry one), though still
-not in frontmatter or an inline span, and no ``enable`` lifts it.
+lines. The file verb is held to a position instead of an anchor:
+``md-check-disable-file`` counts only at the top of the document body —
+the first non-blank line after the frontmatter (or of the file), and any
+further file verb right behind it — and no ``enable`` lifts it. Anywhere
+else it is an ordinary comment.
 
 Suppression also gates the format flow — a suppressed finding is
 exactly an unfixed one, preserving fix as a subset of check: own
@@ -77,8 +77,8 @@ class Suppression:
     ``enable``/``restore``, nestable via the restore stack — or a
     ``disable-line``/``disable-next-line`` covering it names exactly that
     line. A ``disable-file`` covering the rule suppresses it at every line,
-    above the verb's own position too, and no ``enable`` lifts it. Lines
-    and rules are 0-based line indexes and full rule ids.
+    and no ``enable`` lifts it. Lines and rules are 0-based line indexes
+    and full rule ids.
     """
 
     def __init__(self, events: list[_Event]) -> None:
@@ -166,13 +166,14 @@ def _directive_comments(doc: Document) -> Iterator[tuple[re.Match, _Event]]:
     A comment counts only where Markdown renders it — not inside fenced or
     indented code, math blocks, or frontmatter, and not inside an inline
     code or math span — and only when it fits on one line. The file verb
-    is the exception: ``disable-file`` needs no rendered anchor (its effect
-    is whole-file), so it counts inside code and math blocks too — but
-    still not in frontmatter or an inline span.
+    is held to a stricter position instead: ``disable-file`` counts only
+    in the opening run of file verbs at the top of the document body
+    (:func:`_file_verb_opening`).
     """
     code = _code_line_set(doc)
     frontmatter = _frontmatter_line_set(doc)
     spans = _prose_span_map(doc)
+    file_verbs = _file_verb_opening(doc)
     for match in _COMMENT_RE.finditer(doc.text):
         if "\n" in match.group(0):
             continue  # a directive comment is one line; a split one is prose
@@ -184,9 +185,47 @@ def _directive_comments(doc: Document) -> Iterator[tuple[re.Match, _Event]]:
         event = _parse(match.group(1), line)
         if event is None:
             continue
-        if event.verb != "disable-file" and line in code:
+        if event.verb == "disable-file":
+            if match.start() not in file_verbs:
+                continue  # misplaced: an ordinary comment, no effect
+        elif line in code:
             continue
         yield match, event
+
+
+def _body_start(doc: Document) -> int:
+    """The 0-based line the document body opens on: past a closed
+    frontmatter block, past the opener of an unclosed one, else line 0."""
+    if doc.frontmatter_range is None:
+        return 0
+    end = doc.frontmatter_range[1]
+    return end if end is not None else 1
+
+
+def _file_verb_opening(doc: Document) -> frozenset[int]:
+    """Text offsets where a file verb counts: the opening run of the body.
+
+    The body's first non-blank line must be a one-line ``disable-file``
+    comment; each further such comment counts too, blank lines between
+    them allowed, until the first line that is anything else. A comment
+    anywhere later in the document — below a heading, inside a fence,
+    before the frontmatter — is an ordinary comment.
+    """
+    start = _body_start(doc)
+    position = sum(len(line) + 1 for line in doc.lines[:start])
+    offsets: set[int] = set()
+    for raw in doc.lines[start:]:
+        stripped = raw.lstrip(" ")
+        if not stripped:
+            position += len(raw) + 1
+            continue
+        match = _COMMENT_RE.fullmatch(stripped)
+        event = _parse(match.group(1), 0) if match is not None else None
+        if event is None or event.verb != "disable-file":
+            break
+        offsets.add(position + len(raw) - len(stripped))
+        position += len(raw) + 1
+    return frozenset(offsets)
 
 
 def _parse(inner: str, line: int) -> _Event | None:
