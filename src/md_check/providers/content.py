@@ -1,8 +1,8 @@
 """Content layer: project rules markdownlint does not cover.
 
 Frontmatter content, forbidden words and patterns in prose, image alt
-length, and required titles are content rules; markdownlint stops at
-conventions.
+length, required titles, and misplaced suppression directives are content
+rules; markdownlint stops at conventions.
 required_titles covers what markdownlint's MD043 cannot express: MD043
 matches a document's whole heading sequence against a template, never an
 order-free "must contain this title" with level and nesting constraints.
@@ -25,6 +25,7 @@ import tomli_w
 import yaml
 
 from md_check.config import ContentConfig, FrontmatterConfig, RequiredTitle, effective_content
+from md_check.directives import misplaced_file_verbs
 from md_check.document import (
     Document,
     Heading,
@@ -44,6 +45,7 @@ RULE_FRONTMATTER_DIALECT = "content.frontmatter-dialect"
 RULE_REQUIRED_TITLE = "content.required-title"
 RULE_FORBIDDEN_WORD = "content.forbidden-word"
 RULE_CJK_SPACING = "content.cjk-latin-spacing"
+RULE_DIRECTIVE_MISPLACED = "content.directive-misplaced"
 RULE_ALT_SHORT = "content.image-alt-short"
 
 
@@ -190,6 +192,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
         findings.extend(_check_required_titles(doc, content))
         findings.extend(_check_forbidden_words(doc, content))
         findings.extend(_check_cjk_spacing(doc, content))
+        findings.extend(_check_misplaced_directives(doc, content))
         findings.extend(_check_alt_length(doc, content))
     return findings
 
@@ -357,6 +360,31 @@ def _title_scopes(doc: Document) -> list[frozenset[str]]:
         for line_idx in range(heading.line - 1, min(end, len(doc.lines))):
             scopes[line_idx].add(heading.text)
     return [frozenset(texts) for texts in scopes]
+
+
+def _check_misplaced_directives(doc: Document, content: ContentConfig) -> list[Finding]:
+    """Flag a rendered ``md-check-disable-file`` comment outside the body top.
+
+    Such a comment suppresses nothing (the file verb counts only in the
+    opening run of the document body), and the author who wrote it expects
+    it to act — so the silent no-op is reported, where it sits.
+    """
+    if not content.directive_misplaced:
+        return []
+    return [
+        Finding(
+            file=str(doc.path),
+            line=line + 1,
+            severity=Severity.WARN,
+            rule=RULE_DIRECTIVE_MISPLACED,
+            message=(
+                "md-check-disable-file counts only at the top of the document body; "
+                "here it is an ordinary comment and suppresses nothing"
+            ),
+            col=col + 1,
+        )
+        for line, col in misplaced_file_verbs(doc)
+    ]
 
 
 def _check_alt_length(doc: Document, content: ContentConfig) -> list[Finding]:

@@ -11,7 +11,7 @@ from md_check.config import (
     PerFileRules,
     RequiredTitle,
 )
-from md_check.finding import Finding
+from md_check.finding import Finding, Severity
 from md_check.providers import content
 from tests.conftest import make_context, write_doc
 
@@ -283,6 +283,32 @@ class TestAltLength:
     def test_zero_disables(self, tmp_path):
         cfg = ContentConfig(alt_min_length=0)
         assert check(tmp_path, "![x](y.png)\n", cfg) == []
+
+
+class TestMisplacedDirective:
+    def test_on_by_default_with_position(self, tmp_path):
+        findings = check_findings(tmp_path, "# T\n\n<!-- md-check-disable-file -->\n")
+        assert [(f.rule, f.line, f.col, f.severity) for f in findings] == [
+            ("content.directive-misplaced", 3, 1, Severity.WARN)
+        ]
+
+    def test_switched_off(self, tmp_path):
+        assert (
+            check(
+                tmp_path,
+                "# T\n<!-- md-check-disable-file -->\n",
+                ContentConfig(directive_misplaced=False),
+            )
+            == []
+        )
+
+    def test_per_file_switch(self, tmp_path):
+        config = Config()
+        config.per_file = {
+            "*a.md": PerFileRules(content=ContentOverrides(directive_misplaced=False))
+        }
+        doc = write_doc(tmp_path, "a.md", "# T\n<!-- md-check-disable-file -->\n")
+        assert content.check_documents([doc], make_context(tmp_path, config=config)) == []
 
 
 class TestPerFileContent:

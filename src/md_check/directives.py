@@ -20,8 +20,10 @@ are content, not directives, and so is a directive comment split across
 lines. The file verb is held to a position instead of an anchor:
 ``md-check-disable-file`` counts only at the top of the document body —
 the first non-blank line after the frontmatter (or of the file), and any
-further file verb right behind it — and no ``enable`` lifts it. Anywhere
-else it is an ordinary comment.
+further file verb right behind it — and no ``enable`` lifts it. A file
+verb rendered anywhere else is an ordinary comment that suppresses
+nothing, and the content layer reports it (:func:`misplaced_file_verbs`,
+rule ``content.directive-misplaced``).
 
 Suppression also gates the format flow — a suppressed finding is
 exactly an unfixed one, preserving fix as a subset of check: own
@@ -46,8 +48,9 @@ from md_check.finding import Finding, rule_matches
 #: not the ``mdc`` command word — a comment is read by humans first.
 DIRECTIVE_PREFIX = "md-check-"
 
-#: The directive verbs, longest-first so ``disable`` never eats the front of
-#: ``disable-next-line`` or ``disable-file``.
+#: The directive verbs. Order carries no meaning: a verb matches only when
+#: whitespace or the comment's end follows it, so ``disable`` can never eat
+#: the front of ``disable-line`` or ``disable-file``.
 _VERBS = ("disable-next-line", "disable-line", "disable-file", "disable", "enable", "restore")
 
 #: One HTML comment: opener through the first closer, possibly spanning lines.
@@ -161,34 +164,55 @@ def suppression_for(doc: Document) -> Suppression:
 
 
 def _directive_comments(doc: Document) -> Iterator[tuple[re.Match, _Event]]:
-    """Yield each directive comment of ``doc`` with its parsed event.
+    """Yield each effective directive comment of ``doc`` with its parsed event.
 
     A comment counts only where Markdown renders it — not inside fenced or
     indented code, math blocks, or frontmatter, and not inside an inline
     code or math span — and only when it fits on one line. The file verb
     is held to a stricter position instead: ``disable-file`` counts only
     in the opening run of file verbs at the top of the document body
-    (:func:`_file_verb_opening`).
+    (:func:`_file_verb_opening`); elsewhere it is dropped here and
+    reported by :func:`misplaced_file_verbs`.
     """
+    file_verbs = _file_verb_opening(doc)
+    for match, event in _rendered_directives(doc):
+        if event.verb == "disable-file" and match.start() not in file_verbs:
+            continue  # misplaced: an ordinary comment, no effect
+        yield match, event
+
+
+def misplaced_file_verbs(doc: Document) -> list[tuple[int, int]]:
+    """Every rendered ``disable-file`` comment outside the body's opening
+    run, as 0-based ``(line, column)`` pairs pointing at the comment.
+
+    Only a comment Markdown renders is reported — a file verb inside a
+    fence, indented code, a math block, frontmatter, or an inline code
+    span is content (documentation showing the verb), and so is one split
+    across lines.
+    """
+    file_verbs = _file_verb_opening(doc)
+    return [
+        _line_col_of(doc.lines, match.start())
+        for match, event in _rendered_directives(doc)
+        if event.verb == "disable-file" and match.start() not in file_verbs
+    ]
+
+
+def _rendered_directives(doc: Document) -> Iterator[tuple[re.Match, _Event]]:
+    """Every one-line directive comment Markdown renders, parsed."""
     code = _code_line_set(doc)
     frontmatter = _frontmatter_line_set(doc)
     spans = _prose_span_map(doc)
-    file_verbs = _file_verb_opening(doc)
     for match in _COMMENT_RE.finditer(doc.text):
         if "\n" in match.group(0):
             continue  # a directive comment is one line; a split one is prose
         line, col = _line_col_of(doc.lines, match.start())
-        if line is None or line in frontmatter:
-            continue  # frontmatter is data, never markup
+        if line is None or line in frontmatter or line in code:
+            continue  # frontmatter is data, code is content — never markup
         if any(start <= col < end for start, end in spans.get(line, ())):
             continue  # the comment sits inside an inline code or math span
         event = _parse(match.group(1), line)
         if event is None:
-            continue
-        if event.verb == "disable-file":
-            if match.start() not in file_verbs:
-                continue  # misplaced: an ordinary comment, no effect
-        elif line in code:
             continue
         yield match, event
 
@@ -207,18 +231,22 @@ def _file_verb_opening(doc: Document) -> frozenset[int]:
 
     The body's first non-blank line must be a one-line ``disable-file``
     comment; each further such comment counts too, blank lines between
-    them allowed, until the first line that is anything else. A comment
-    anywhere later in the document — below a heading, inside a fence,
-    before the frontmatter — is an ordinary comment.
+    them allowed, until the first line that is anything else — a line of
+    code included (an indented or fenced block renders no comment). A
+    comment anywhere later in the document — below a heading, inside a
+    fence, before the frontmatter — is an ordinary comment.
     """
     start = _body_start(doc)
+    code = _code_line_set(doc)
     position = sum(len(line) + 1 for line in doc.lines[:start])
     offsets: set[int] = set()
-    for raw in doc.lines[start:]:
+    for index, raw in enumerate(doc.lines[start:], start=start):
         stripped = raw.lstrip(" ")
         if not stripped:
             position += len(raw) + 1
             continue
+        if index in code:
+            break
         match = _COMMENT_RE.fullmatch(stripped)
         event = _parse(match.group(1), 0) if match is not None else None
         if event is None or event.verb != "disable-file":

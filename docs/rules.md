@@ -25,7 +25,7 @@ The complete configuration reference — every section and key, the embedded mar
 
 - **Engines** — `[global.render] math_engine`, `[global.render] mermaid_engine`, `[global.reference] url_check` are booleans; `false` stops that engine's rules only, the built-in rules of the layer keep running. `[global.lint] enabled = false` stops markdownlint entirely.
 - **Layers** — `--no-render` / `--no-reference` / `--no-lint` / `--no-content`, or `--layers render,reference`.
-- **Content data** — the content rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles.
+- **Content data** — the content rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, `directive_misplaced = false` stops the misplaced-directive rule, an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles.
 
 ## Check and format
 
@@ -57,7 +57,7 @@ HTML comments inside a document suppress findings per rule and per line — one 
 
 The rule names use the [global.lint] pattern grammar — exact ids (`content.forbidden-word`, `lint.MD013`), bare names (`MD013`), layer prefixes (`content`, `lint`), and the reserved every-rule selector `all`; an unnamed directive means every rule. Disables nest: `md-check-restore` unwinds one `md-check-disable`, and a named `md-check-enable` re-enables its rules even under a layer-level or unnamed disable. A suppressed finding is exactly one `mdc format` leaves unfixed — own formatters skip covered lines, and markdownlint's fix candidates are filtered through the same directive state, so a covered line is never rewritten by either family of fixers.
 
-A directive comment is one line, and it counts only where Markdown renders it: inside fenced or indented code, math blocks, frontmatter, or an inline code span it is content, not a directive, and a comment split across lines is ordinary prose. The file verb is held to a position instead of an anchor: `md-check-disable-file` counts only at the top of the document body — the first non-blank line of the file, or the first non-blank line after the frontmatter's closing delimiter — and further file verbs right behind it count too, blank lines between them allowed; any other block before it (an ordinary comment included) ends that opening run, and below it the comment is an ordinary one. No `md-check-enable` lifts it. markdownlint's own `markdownlint-disable` family is inert under md-check — both flows run it with inline comments off (`noInlineConfig`), so a `markdownlint-` comment can be written anywhere, code spans and fences included, without acting.
+A directive comment is one line, and it counts only where Markdown renders it: inside fenced or indented code, math blocks, frontmatter, or an inline code span it is content, not a directive, and a comment split across lines is ordinary prose. The file verb is held to a position instead of an anchor: `md-check-disable-file` counts only at the top of the document body — the first non-blank line of the file, or the first non-blank line after the frontmatter's closing delimiter — and further file verbs right behind it count too, blank lines between them allowed; any other block before it (an ordinary comment included) ends that opening run, and below it the comment is an ordinary one that `content.directive-misplaced` reports. No `md-check-enable` lifts it. markdownlint's own `markdownlint-disable` family is inert under md-check — both flows run it with inline comments off (`noInlineConfig`), so a `markdownlint-` comment can be written anywhere, code spans and fences included, without acting.
 
 ### What directives can suppress
 
@@ -316,6 +316,7 @@ Content asks whether project rules on the document's content are satisfied. Each
 | `content.required-title` | a configured title no heading satisfies | on when `required_titles` is non-empty | — |
 | `content.forbidden-word` | configured words and patterns in prose | on when `forbidden_words` is non-empty | — |
 | `content.cjk-latin-spacing` | CJK and Latin text meeting without exactly one space between | on | yes — own formatter inserts or collapses the space |
+| `content.directive-misplaced` | a rendered `md-check-disable-file` comment below the top of the document body | on | — |
 | `content.image-alt-short` | image alt text shorter than `alt_min_length` | on when `alt_min_length > 0` | — |
 
 ### `content.frontmatter-invalid` — built-in
@@ -403,6 +404,20 @@ Flags Chinese, Japanese, or Korean text meeting Latin letters or digits without 
 ````
 
 Reported as: `doc.md:3:5: warn: content.cjk-latin-spacing: no space between CJK and Latin text; want exactly one`.
+
+### `content.directive-misplaced` — built-in
+
+Flags a `md-check-disable-file` comment that Markdown renders anywhere but the top of the document body. The file verb counts only in the opening run — the body's first non-blank line and the file verbs right behind it ([Inline directives](#inline-directives)) — so below a heading, after an ordinary comment, or after a paragraph it suppresses nothing; the author who wrote it expects it to act, and the silent no-op is reported where it sits. Only a rendered comment is flagged: the verb inside a fence, indented code, a math block, frontmatter, or an inline code span is content (documentation showing the verb), and so is a comment split across lines. Off with `[global.content] directive_misplaced = false`.
+
+````markdown
+# Title
+
+<!-- md-check-disable-file lint.MD013 -->
+
+Body.
+````
+
+Reported as: `doc.md:3:1: warn: content.directive-misplaced: md-check-disable-file counts only at the top of the document body; here it is an ordinary comment and suppresses nothing`. The fix is to move the comment to the body's top (above the heading, or right after the frontmatter).
 
 ### `content.image-alt-short` — built-in
 

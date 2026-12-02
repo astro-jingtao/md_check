@@ -112,6 +112,27 @@ class TestRenderSection:
         assert other.dollar_math() == DollarMath()
 
 
+class TestContentSection:
+    def test_directive_misplaced_defaults_on(self, tmp_path):
+        config = load(tmp_path, "")
+        assert config.content.directive_misplaced is True
+        assert effective_content(config, "a.md").directive_misplaced is True
+
+    def test_directive_misplaced_global_and_per_file(self, tmp_path):
+        config = load(
+            tmp_path,
+            "[global.content]\ndirective_misplaced = false\n"
+            '[per-file."docs/*.md".content]\ndirective_misplaced = true\n',
+        )
+        assert config.content.directive_misplaced is False
+        assert effective_content(config, "docs/a.md").directive_misplaced is True
+        assert effective_content(config, "other.md").directive_misplaced is False
+
+    def test_directive_misplaced_must_be_bool(self, tmp_path):
+        with pytest.raises(ConfigError, match="directive_misplaced must be a boolean"):
+            load(tmp_path, "[global.content]\ndirective_misplaced = 1\n")
+
+
 class TestFormatSection:
     def test_markdownlint_fix_can_be_disabled(self, tmp_path):
         config = load(tmp_path, "[format]\nmarkdownlint_fix = false\n")

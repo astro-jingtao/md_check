@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- New rule `content.directive-misplaced` (default on, `[global.content]
+  directive_misplaced = false` to stop it, warn): a `md-check-disable-file`
+  comment that Markdown renders anywhere but the top of the document body is
+  reported where it sits — there it suppresses nothing, and the author who
+  wrote it expects it to act. Only a rendered comment is flagged; the verb
+  inside a fence, indented code, a math block, frontmatter, or an inline
+  code span stays content. With it, the body's first non-blank line being
+  code (an indented or fenced block) ends the opening run like any other
+  block does — an indented file verb on line 1 is an indented code block,
+  neither a verb nor a finding.
+
 - **BREAKING** — the `frontMatter` embedded markdownlint key is rejected.
   It duplicated what md-check already knows: the lint run relies on
   markdownlint's built-in default, which strips the `---`, `+++`, and

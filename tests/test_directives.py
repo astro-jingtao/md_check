@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from md_check.cli import main
 from md_check.config import Config, ContentConfig, ForbiddenWordGroup
-from md_check.directives import apply, lint_suppression, suppression_for
+from md_check.directives import apply, lint_suppression, misplaced_file_verbs, suppression_for
 from md_check.finding import Finding, Severity
 from md_check.providers import content
 from tests.conftest import make_context, write_doc
@@ -384,6 +384,65 @@ class TestFileVerb:
         assert payload["file"] == []
 
 
+class TestMisplacedFileVerb:
+    """A rendered file verb outside the body top is reported, never honored."""
+
+    def misplaced(self, tmp_path, text: str) -> list[tuple[int, int]]:
+        return misplaced_file_verbs(write_doc(tmp_path, "a.md", text))
+
+    def test_below_a_heading_is_reported_at_its_position(self, tmp_path):
+        assert self.misplaced(tmp_path, "# T\n\ntext <!-- md-check-disable-file lint -->\n") == [
+            (2, 5)
+        ]
+
+    def test_after_an_ordinary_comment_is_reported(self, tmp_path):
+        assert self.misplaced(tmp_path, "<!-- note -->\n<!-- md-check-disable-file -->\n") == [
+            (1, 0)
+        ]
+
+    def test_verb_at_the_body_top_is_not_reported(self, tmp_path):
+        assert self.misplaced(tmp_path, "<!-- md-check-disable-file -->\n\n# T\n\nx\n") == []
+
+    def test_stacked_verbs_at_the_body_top_are_not_reported(self, tmp_path):
+        text = "<!-- md-check-disable-file content -->\n\n<!-- md-check-disable-file -->\nx\n"
+        assert self.misplaced(tmp_path, text) == []
+
+    def test_verb_after_the_frontmatter_is_not_reported(self, tmp_path):
+        assert (
+            self.misplaced(tmp_path, "---\ntitle: x\n---\n<!-- md-check-disable-file -->\n") == []
+        )
+
+    def test_verb_inside_a_fence_is_content_not_reported(self, tmp_path):
+        # Documentation shows the verb in code fences; it is not a directive.
+        assert self.misplaced(tmp_path, "# T\n\n```\n<!-- md-check-disable-file -->\n```\n") == []
+
+    def test_verb_inside_indented_code_is_content_not_reported(self, tmp_path):
+        assert self.misplaced(tmp_path, "# T\n\n    <!-- md-check-disable-file -->\n") == []
+
+    def test_verb_inside_an_inline_code_span_is_not_reported(self, tmp_path):
+        assert self.misplaced(tmp_path, "use `<!-- md-check-disable-file -->` here\n") == []
+
+    def test_verb_inside_frontmatter_is_not_reported(self, tmp_path):
+        assert self.misplaced(tmp_path, "---\n<!-- md-check-disable-file -->\n---\nx\n") == []
+
+    def test_verb_split_across_lines_is_not_reported(self, tmp_path):
+        assert self.misplaced(tmp_path, "# T\n<!--\nmd-check-disable-file\n-->\n") == []
+
+    def test_indented_verb_on_line_one_is_code_neither_verb_nor_finding(self, tmp_path):
+        # Four spaces of indent make an indented code block: the comment is
+        # not rendered, so it is content — it neither acts nor is reported.
+        doc = write_doc(tmp_path, "a.md", "    <!-- md-check-disable-file -->\nWIP\n")
+        assert not is_suppressed(suppression_for(doc), RULE, 1)
+        assert misplaced_file_verbs(doc) == []
+
+    def test_indented_code_on_line_one_ends_the_opening_run(self, tmp_path):
+        # The body's first non-blank line is code, not a file verb: the verb
+        # after it is outside the opening run — inert and reported.
+        doc = write_doc(tmp_path, "a.md", "    code\n<!-- md-check-disable-file -->\nWIP\n")
+        assert not is_suppressed(suppression_for(doc), RULE, 2)
+        assert misplaced_file_verbs(doc) == [(1, 0)]
+
+
 class TestLintSuppression:
     """The fixer-side filter payload: the check state, JSON-shaped.
 
@@ -482,6 +541,30 @@ class TestCheckEndToEnd:
         code, out = run_check(tmp_path, capsys, "WIP\n")
         assert code == 0
         assert "forbidden word 'WIP'" in out
+
+    def test_misplaced_file_verb_is_reported_and_inert(self, tmp_path, capsys):
+        code, out = run_check(tmp_path, capsys, "WIP\n<!-- md-check-disable-file -->\nWIP\n")
+        assert code == 0
+        assert out.count("forbidden word 'WIP'") == 2  # the misplaced verb suppresses nothing
+        reported = [line for line in out.splitlines() if "content.directive-misplaced" in line]
+        assert len(reported) == 1
+        assert ":2:" in reported[0]
+
+    def test_misplaced_file_verb_report_switches_off(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n<!-- md-check-disable-file -->\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            ENGINES_OFF.replace(
+                'forbidden_words = ["WIP"]',
+                'forbidden_words = ["WIP"]\ndirective_misplaced = false',
+            ),
+            encoding="utf-8",
+        )
+        code = main(["check", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 0
+        assert "directive-misplaced" not in out
 
 
 class TestFormatGating:
