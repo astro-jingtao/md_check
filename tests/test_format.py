@@ -11,9 +11,10 @@ import pytest
 
 from md_check.cli import main
 from md_check.config import Config, FormatConfig, LintConfig, LintOverrides, PerFileRules
-from md_check.document import Document
+from md_check.document import Document, iter_links
 import md_check.format
 from md_check.format import dead_would_format
+from md_check.providers.content import paragraph_joins
 
 ENGINES_OFF = """
 [global.render]
@@ -598,3 +599,196 @@ class TestParagraphFormat:
 def _rendered(doc: Document) -> list[str]:
     """The inline pass's rendered text of every paragraph, in order."""
     return [doc._inline[id(unit)].text for unit in doc._scanner.units if unit.kind == "paragraph"]
+
+
+class TestParagraphFormatEdgeCases:
+    """Exhaustive soft-break repair matrix: hard breaks, CJK boundaries,
+    containers, inline spans, directives, composition, and invariants."""
+
+    def fix(self, tmp_path, capsys, doc_text: str, config_text: str = PARAGRAPHS_ON) -> str:
+        doc = tmp_path / "doc.md"
+        doc.write_text(doc_text, encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(config_text, encoding="utf-8")
+        code = main(["format", "--config", str(config), str(doc)])
+        capsys.readouterr()
+        assert code == 0
+        return doc.read_text(encoding="utf-8")
+
+    @pytest.mark.parametrize(
+        ("src", "expected"),
+        [
+            # Hard break vs soft break markers
+            ("one \ntwo\n", "one two\n"),
+            ("one   \ntwo\n", "one   \ntwo\n"),
+            ("one\\\\\ntwo\n", "one\\\\ two\n"),
+            ("one\\\\\\\ntwo\n", "one\\\\\\\ntwo\n"),
+            ("one\\\\\\\\\ntwo\n", "one\\\\\\\\ two\n"),
+            ("one\\ \ntwo\n", "one\\ two\n"),
+            ("a\n\\\nb\n", "a \\\nb\n"),
+            ("a\\\\\n\\\nb\n", "a\\\\ \\\nb\n"),
+            ("a\nb  \n", "a b  \n"),
+            ("a\nb\\\n", "a b\\\n"),
+            ("a  \n\nb\n", "a  \n\nb\n"),
+            ("a\nb  \nc\nd\\\ne\nf\n", "a b  \nc d\\\ne f\n"),
+            # CJK and mixed-script boundaries
+            ("你好，\n世界。\n", "你好，世界。\n"),
+            ("中文（\n内容）\n", "中文（内容）\n"),
+            ("中文(\n内容)\n", "中文( 内容)\n"),
+            ("这是**加粗\n文字**结束\n", "这是**加粗文字**结束\n"),
+            ("これは\n日本語\n한국어\n문장\n", "これは日本語한국어문장\n"),
+            ("中文　\n中文\n", "中文　中文\n"),
+            ("第\n1\n章\n", "第 1 章\n"),
+            ("English\n中文\n", "English 中文\n"),
+            ("查看\n`foo`\n结束\n", "查看 `foo` 结束\n"),
+            ("中文  \n中文\n", "中文  \n中文\n"),
+            ("中文\\\n中文\n", "中文\\\n中文\n"),
+            # Containers, nesting, and indentation
+            ("10. one\n    two\n", "10. one two\n"),
+            ("1) one\n   two\n", "1) one two\n"),
+            ("- [ ] task one\n  continues\n", "- [ ] task one continues\n"),
+            ("- one\n   two\n", "- one two\n"),
+            ("- p1\n  p1b\n\n  p2\n  p2b\n", "- p1 p1b\n\n  p2 p2b\n"),
+            ("- - a\n    b\n", "- - a b\n"),
+            ("- 1. a\n     b\n", "- 1. a b\n"),
+            (">a\n>b\n", ">a b\n"),
+            ("> a\n>b\n", "> a b\n"),
+            ("   > a\n   > b\n", "   > a b\n"),
+            ("  - a\n    b\n", "  - a b\n"),
+            ("> > a\n> > b\n", "> > a b\n"),
+            ("- a\n  > b\n  > c\n", "- a\n  > b c\n"),
+            ("> > - a\n> >   b\n", "> > - a b\n"),
+            ("  one\n  two\n", "  one two\n"),
+            ("  one  \n  two\n  three\n", "  one  \n  two three\n"),
+            ("> one  \n> two\n> three\n", "> one  \n> two three\n"),
+            ("- one  \n  two\n  three\n", "- one  \n  two three\n"),
+            ("- one\\\n  two\n  three\n", "- one\\\n  two three\n"),
+            ("> one\ntwo  \nthree\nfour\n", "> one two  \nthree four\n"),
+            # Lazy continuations and non-interrupting lines
+            ("> a\nb\nc\n> d\n", "> a b c d\n"),
+            ("> > a\nb\n> c\n", "> > a b c\n"),
+            ("> - a\nb\n>   c\n", "> - a b c\n"),
+            ("> a\n    b\n", "> a b\n"),
+            ("> a\nb\n---\n", "> a b\n---\n"),
+            ("> a\nb\n===\n", "> a b ===\n"),
+            ("> a\nb\n> ---\n", "> a\nb\n> ---\n"),
+            ("- a\nb\n  c\n", "- a b c\n"),
+            ("para\n2. not interrupting\n", "para 2. not interrupting\n"),
+            ("para\n*\n", "para *\n"),
+            ("para\n+\n", "para +\n"),
+            ("para\n1.\n", "para 1.\n"),
+            ("para\n    still para\n", "para still para\n"),
+            ("para\n**bold** tail\n", "para **bold** tail\n"),
+            ("para\n<span>inline</span>\n", "para <span>inline</span>\n"),
+            ("para\n[a]: https://example.com\n", "para [a]: https://example.com\n"),
+            (
+                "[a]: https://example.com\nfirst\nsecond\n",
+                "[a]: https://example.com\nfirst second\n",
+            ),
+            # Inline spans across line breaks
+            ("see `code\n  span` here\n", "see `code   span` here\n"),
+            ("see `code  \nspan` here\n", "see `code   span` here\n"),
+            ("see `foo\\\nbar` here\n", "see `foo\\ bar` here\n"),
+            ("see `\ncode ` and `code\n` here\n", "see ` code ` and `code ` here\n"),
+            ("see ``a ` b\nc`` end\n", "see ``a ` b c`` end\n"),
+            ("> see `code\n> span` here\n", "> see `code span` here\n"),
+            ("- - see `code\n    span` end\n", "- - see `code span` end\n"),
+            ("see $$a +\nb$$ here\n", "see $$a + b$$ here\n"),
+            ("see $a\\\\\nb$ here\n", "see $a\\\\ b$ here\n"),
+            ("a  \n`c\nd`\ne\\\nf\ng\n", "a  \n`c d` e\\\nf g\n"),
+            ("see [multi\nline](a.md) link\n", "see [multi line](a.md) link\n"),
+            ('see [a](b.md\n"title") end\n', 'see [a](b.md "title") end\n'),
+            ("see ![multi\nline](a.png) end\n", "see ![multi line](a.png) end\n"),
+            # Inline HTML and tab guards
+            ('first\n<img\nsrc="x">\nlast\n', 'first <img\nsrc="x"> last\n'),
+            ("中文\nfoo <!-- a\nb -->\n中文\n", "中文 foo <!-- a\nb --> 中文\n"),
+            ("a <br\n/> b\n", "a <br\n/> b\n"),
+            ("one\t\ntwo\n", "one\t\ntwo\n"),
+            ("a\tb\nc\n", "a\tb\nc\n"),
+            ("-\ta\n\tb\n", "-\ta\n\tb\n"),
+        ],
+    )
+    def test_matrix_exact_idempotent_and_clean(self, tmp_path, capsys, src: str, expected: str):
+        fixed = self.fix(tmp_path, capsys, src)
+        assert fixed == expected
+        assert self.fix(tmp_path, capsys, fixed) == fixed
+        assert paragraph_joins(Document(tmp_path / "after.md", fixed)) == []
+
+    def test_directive_verbs_scope_paragraph_suppression(self, tmp_path, capsys):
+        file_disabled = "<!-- md-check-disable-file content.paragraph-multiline -->\n\none\ntwo\n"
+        assert self.fix(tmp_path, capsys, file_disabled) == file_disabled
+
+        block_scoped = (
+            "a\nb\n\n"
+            "<!-- md-check-disable content.paragraph-multiline -->\n"
+            "kept1\nkept2\n\n"
+            "<!-- md-check-enable content.paragraph-multiline -->\n"
+            "c\nd\n\n"
+            "<!-- md-check-disable content.paragraph-multiline -->\n"
+            "kept3\nkept4\n\n"
+            "<!-- md-check-restore -->\n"
+            "e\nf\n"
+        )
+        assert self.fix(tmp_path, capsys, block_scoped) == (
+            "a b\n\n"
+            "<!-- md-check-disable content.paragraph-multiline -->\n"
+            "kept1\nkept2\n\n"
+            "<!-- md-check-enable content.paragraph-multiline -->\n"
+            "c d\n\n"
+            "<!-- md-check-disable content.paragraph-multiline -->\n"
+            "kept3\nkept4\n\n"
+            "<!-- md-check-restore -->\n"
+            "e f\n"
+        )
+
+    def test_inline_directive_keeps_forbidden_word_suppressed_after_format(self, tmp_path, capsys):
+        config = tmp_path / "cfg.toml"
+        config.write_text(
+            PARAGRAPHS_ON + 'forbidden_words = ["TODO"]\n',
+            encoding="utf-8",
+        )
+        doc = tmp_path / "doc.md"
+        original = "note <!-- md-check-disable-next-line content.forbidden-word -->\nTODO\n"
+        doc.write_text(original, encoding="utf-8")
+        assert main(["format", "--config", str(config), str(doc)]) == 0
+        capsys.readouterr()
+        assert doc.read_text(encoding="utf-8") == original
+        assert main(["check", "--config", str(config), str(doc)]) == 0
+        assert "content.forbidden-word" not in capsys.readouterr().out
+
+    def test_composes_with_frontmatter_and_cjk_formatters(self, tmp_path, capsys):
+        # All three own formatters run in one pass: frontmatter dialect repair,
+        # CJK-Latin spacing (including multiline code-span edges), and paragraph join.
+        src = '+++\ntitle = "T"\n+++\n\n中文a\n中文b\n\n见`code\nspan`例\n'
+        fixed = self.fix(tmp_path, capsys, src)
+        assert fixed == "---\ntitle: T\n---\n\n中文 a 中文 b\n\n见 `code span` 例\n"
+        assert self.fix(tmp_path, capsys, fixed) == fixed
+        assert (
+            main(["check", "--config", str(tmp_path / "test.toml"), str(tmp_path / "doc.md")]) == 0
+        )
+        assert capsys.readouterr().out.strip() == "0 errors"
+
+    def test_complex_document_preserves_structure_and_links(self, tmp_path, capsys):
+        src = (
+            "---\ntitle: Doc\n---\n\n"
+            "# Heading\n\n"
+            "First\nparagraph with [a\nlink](other.md) and **strong\ntext**.\n\n"
+            "- item one\n  continues\n"
+            "- item two  \n  after hard break\n  joins here\n\n"
+            "> quote\n> continues\n\n"
+            "Before table\nsecond line\n| k | v |\n| --- | --- |\n| 1 | 2 |\n\n"
+            "```python\nx = 1\ny = 2\n```\n\n"
+            "$$\na + b\n$$\n"
+        )
+        before = Document(tmp_path / "doc.md", src)
+        fixed = self.fix(tmp_path, capsys, src)
+        after = Document(tmp_path / "doc.md", fixed)
+        assert before.headings() == after.headings()
+        assert [(f.info, f.content, f.closed) for f in before.fences] == [
+            (f.info, f.content, f.closed) for f in after.fences
+        ]
+        assert [m.content for m in before.math_blocks] == [m.content for m in after.math_blocks]
+        assert [href for href, _ in iter_links(before)] == [href for href, _ in iter_links(after)]
+        assert _rendered(before) == _rendered(after)
+        assert paragraph_joins(after) == []
+        assert self.fix(tmp_path, capsys, fixed) == fixed

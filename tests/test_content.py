@@ -394,6 +394,71 @@ class TestParagraphMultiline:
         doc = write_doc(tmp_path, "a.md", "one\ntwo\n")
         assert content.check_documents([doc], make_context(tmp_path, config=config)) == []
 
+    def test_hard_break_and_backslash_parity(self, tmp_path):
+        # 2+ spaces or odd backslash run = hard break (exempt); 1 space, even
+        # backslash run, or backslash-then-space = soft break (flagged).
+        assert self.wrapped(tmp_path, "three spaces   \nnext\n") == []
+        assert self.wrapped(tmp_path, "triple\\\\\\\nnext\n") == []
+        assert self.wrapped(tmp_path, "中文  \n中文\n") == []
+        assert self.wrapped(tmp_path, "中文\\\n中文\n") == []
+        assert self.wrapped(tmp_path, "hard  \n\nnext para\n") == []
+        assert len(self.wrapped(tmp_path, "one space \nnext\n")) == 1
+        assert len(self.wrapped(tmp_path, "quad\\\\\\\\\nnext\n")) == 1
+        assert len(self.wrapped(tmp_path, "bs space\\ \nnext\n")) == 1
+        assert len(self.wrapped(tmp_path, "wrap\nlast line hard  \n")) == 1
+        assert len(self.wrapped(tmp_path, "wrap\nlast line bs\\\n")) == 1
+
+    def test_non_paragraph_blocks_are_never_flagged(self, tmp_path):
+        text = (
+            "---\ntitle: T\n---\n\n"
+            "# ATX\n\n"
+            "Setext\nover two lines\n---\n\n"
+            "~~~~python\nx = 1\ny = 2\n~~~~\n\n"
+            "````markdown\n```\ninner\n```\n````\n\n"
+            "$$\na = 1\nb = 2\n$$\n\n"
+            "<div>\nhtml line 1\nhtml line 2\n</div>\n\n"
+            "<!--\nblock comment\n-->\n\n"
+            "[ref]: https://example.com\n\n"
+            "para\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n"
+            "> | c | d |\n> | --- | --- |\n> | 3 | 4 |\n> | 5 | 6 |\n\n"
+            "- | e | f |\n  | --- | --- |\n  | 7 | 8 |\n"
+        )
+        assert self.wrapped(tmp_path, text) == []
+
+    def test_containers_lazy_continuations_and_non_interrupting_lines(self, tmp_path):
+        assert [f.line for f in self.wrapped(tmp_path, "10. one\n    two\n")] == [1]
+        assert [f.line for f in self.wrapped(tmp_path, "1) one\n   two\n")] == [1]
+        assert [f.line for f in self.wrapped(tmp_path, "- [ ] task\n  more\n")] == [1]
+        assert [f.line for f in self.wrapped(tmp_path, "- p1\n  p1b\n\n  p2\n  p2b\n")] == [1, 4]
+        assert [f.line for f in self.wrapped(tmp_path, "- a\n  > b\n  > c\n")] == [2]
+        assert [f.line for f in self.wrapped(tmp_path, "> > a\n> b\n> > c\n")] == [1]
+        assert [f.line for f in self.wrapped(tmp_path, "> a\nb\n---\n")] == [1]
+        assert [f.line for f in self.wrapped(tmp_path, "> a\nb\n===\n")] == [1]
+        assert [f.line for f in self.wrapped(tmp_path, "para\n2. not interrupting\n")] == [1]
+        assert [f.line for f in self.wrapped(tmp_path, "para\n*\n")] == [1]
+        assert [f.line for f in self.wrapped(tmp_path, "para\n    still para\n")] == [1]
+        assert [f.line for f in self.wrapped(tmp_path, "para\n<span>inline</span>\n")] == [1]
+        assert [f.line for f in self.wrapped(tmp_path, "para\n[a]: https://example.com\n")] == [1]
+
+    def test_tabs_and_multiline_inline_html_exempt(self, tmp_path):
+        assert self.wrapped(tmp_path, "one\t\ntwo\n") == []
+        assert self.wrapped(tmp_path, "a\tb\nc\n") == []
+        assert self.wrapped(tmp_path, "-\ta\n\tb\n") == []
+        assert self.wrapped(tmp_path, "a <br\n/> b\n") == []
+        assert self.wrapped(tmp_path, 'a <span\nid="x"\nclass="y">b</span>\n') == []
+
+    def test_inline_double_dollar_and_double_backtick_wraps_flagged(self, tmp_path):
+        assert len(self.wrapped(tmp_path, "see $$a +\nb$$ here\n")) == 1
+        assert len(self.wrapped(tmp_path, "see ``a ` b\nc`` here\n")) == 1
+
+    def test_multiple_wrapped_paragraphs_report_exact_lines_and_counts(self, tmp_path):
+        text = "# H\n\na\nb\n\nok\n\nc\nd\ne\nf\n"
+        findings = self.wrapped(tmp_path, text)
+        assert [(f.line, f.message.split(";")[0]) for f in findings] == [
+            (3, "paragraph spans 2 source lines"),
+            (8, "paragraph spans 4 source lines"),
+        ]
+
 
 class TestPerFileContent:
     def _run(self, tmp_path, name: str, text: str, per_file: dict) -> list[Finding]:
@@ -565,6 +630,13 @@ class TestCjkLatinSpacing:
         # Interior 文a is inside the span; the edges against 见 and 例 gain spaces.
         result = check(tmp_path, "见`中文a`例\n")
         assert [r for r, _ in result] == ["content.cjk-latin-spacing"] * 2
+
+    def test_code_span_and_math_with_one_space_pass_and_two_spaces_collapse(self, tmp_path):
+        assert check(tmp_path, "见 `code` 例\n") == []
+        assert check(tmp_path, "价格 $x$ 是多少\n") == []
+        result = check(tmp_path, "见  `code`  例\n")
+        assert [r for r, _ in result] == ["content.cjk-latin-spacing"] * 2
+        assert all("2 spaces" in msg for _, msg in result)
 
     def test_inline_math_spaced_at_edge(self, tmp_path):
         result = check(tmp_path, "价格$x$是多少\n")

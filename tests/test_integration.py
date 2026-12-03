@@ -498,6 +498,55 @@ class TestDiscoveredConfigPolicy:
         assert main(["check", "--no-color", "--config", str(config), str(doc)]) == 0
         assert "render.math-katex" not in capsys.readouterr().out
 
+    def test_paragraph_format_with_markdownlint_preserves_hard_breaks(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        config = tmp_path / "paragraphs.toml"
+        config.write_text(
+            "[global.content]\nparagraph_multiline = true\n"
+            "[global.lint.markdownlint.config]\nMD013 = false\n",
+            encoding="utf-8",
+        )
+        doc = tmp_path / "doc.md"
+        doc.write_text("# Title\n\na\nb  \nc\nd\\\ne\nf\n", encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        assert main(["format", "--config", str(config), str(doc)]) == 0
+        capsys.readouterr()
+        expected = "# Title\n\na b  \nc d\\\ne f\n"
+        assert doc.read_text(encoding="utf-8") == expected
+        assert main(["format", "--check", "--config", str(config), str(doc)]) == 0
+        capsys.readouterr()
+        assert main(["check", "--no-color", "--config", str(config), str(doc)]) == 0
+        out = capsys.readouterr().out
+        assert "content.paragraph-multiline" not in out
+        assert "MD009" not in out
+
+    def test_paragraph_format_joins_multiline_math_still_valid_in_katex(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        config = tmp_path / "paragraphs.toml"
+        config.write_text(
+            "[global.content]\nparagraph_multiline = true\n"
+            "[global.lint.markdownlint.config]\nMD013 = false\n",
+            encoding="utf-8",
+        )
+        doc = tmp_path / "doc.md"
+        doc.write_text(
+            "# Title\n\ninline $\\frac{1}{2} +\nx$ and display $$a^2 +\nb^2$$ end\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        assert main(["format", "--config", str(config), str(doc)]) == 0
+        capsys.readouterr()
+        assert (
+            doc.read_text(encoding="utf-8")
+            == "# Title\n\ninline $\\frac{1}{2} + x$ and display $$a^2 + b^2$$ end\n"
+        )
+        assert main(["check", "--no-color", "--config", str(config), str(doc)]) == 0
+        out = capsys.readouterr().out
+        assert "render.math-katex" not in out
+        assert "content.paragraph-multiline" not in out
+
     def test_would_format_enables_content_rewriting_rule(self, run_format, tmp_path):
         config = tmp_path / "would.toml"
         config.write_text('[format]\nwould_format = ["MD010"]\n', encoding="utf-8")
