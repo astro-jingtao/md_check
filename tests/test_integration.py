@@ -327,6 +327,15 @@ class TestFormatEngine:
         assert code == 0
         assert doc.read_bytes() == b"# Title\r\n\r\nsome text\r\n"
 
+    def test_engine_fix_preserves_utf8_bom(self, monkeypatch, runtime_cache, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"\xef\xbb\xbf# Title\n\nsome text   \n")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["format", str(doc)])
+        capsys.readouterr()
+        assert code == 0
+        assert doc.read_bytes() == b"\xef\xbb\xbf# Title\n\nsome text\n"
+
     def test_check_clean_file_exits_zero(self, run_format):
         code, out, _ = run_format("# Title\n\ntext\n", extra_args=["--check"])
         assert code == 0

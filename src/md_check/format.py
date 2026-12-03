@@ -266,11 +266,16 @@ def _reparse_if_changed(doc: Document, text: str) -> Document:
     return Document(doc.path, text, math=doc.math)
 
 
+_UTF8_BOM = b"\xef\xbb\xbf"
+
+
 def _write(path: Path, text: str, original: bytes) -> None:
-    """Write formatted text, keeping the original file's dominant line ending."""
+    """Write formatted text, keeping the original file's BOM and line ending."""
     data = text.encode("utf-8")
     if b"\r\n" in original:
         data = data.replace(b"\n", b"\r\n")
+    if original.startswith(_UTF8_BOM):
+        data = _UTF8_BOM + data
     path.write_bytes(data)
 
 

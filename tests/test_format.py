@@ -81,6 +81,47 @@ class TestWriteMode:
         assert code == 0
         assert doc.read_bytes() == b"# T\r\n\r\nbody\r\n<formatted>\r\n"
 
+    def test_utf8_bom_preserved_across_cjk_format(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"\xef\xbb\xbf" + "中文a\n".encode())
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--config", str(config), str(doc)])
+        capsys.readouterr()
+        assert code == 0
+        assert doc.read_bytes() == b"\xef\xbb\xbf" + "中文 a\n".encode()
+
+    def test_utf8_bom_preserved_across_frontmatter_and_paragraph_format(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"\xef\xbb\xbf" + b'+++\ntitle = "T"\n+++\n\none\ntwo\n')
+        config = tmp_path / "test.toml"
+        config.write_text(PARAGRAPHS_ON, encoding="utf-8")
+        code = main(["format", "--config", str(config), str(doc)])
+        capsys.readouterr()
+        assert code == 0
+        assert doc.read_bytes() == b"\xef\xbb\xbf---\ntitle: T\n---\n\none two\n"
+
+    def test_utf8_bom_and_crlf_both_preserved(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"\xef\xbb\xbf" + "中文a\r\n中文b\r\n".encode())
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--config", str(config), str(doc)])
+        capsys.readouterr()
+        assert code == 0
+        assert doc.read_bytes() == b"\xef\xbb\xbf" + "中文 a\r\n中文 b\r\n".encode()
+
+    def test_clean_bom_file_not_rewritten_and_check_exits_zero(self, tmp_path, capsys):
+        original = b"\xef\xbb\xbf# T\n\nbody\n"
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(original)
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--check", "--config", str(config), str(doc)])
+        assert code == 0
+        assert capsys.readouterr().out == ""
+        assert doc.read_bytes() == original
+
 
 class TestPreviewModes:
     def test_check_reports_and_keeps_file(self, tmp_path, capsys, monkeypatch):

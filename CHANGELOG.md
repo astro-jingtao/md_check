@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `mdc format` now preserves a leading UTF-8 BOM (`EF BB BF`) when rewriting files, across both md-check's own formatters and markdownlint's fixers (matching existing CRLF preservation).
+
 - Fixed two rule and directive edge cases: `md-check-disable` (named, layer, or bare) now clears matching rules previously added by `md-check-enable` so a rule can be re-disabled later in the same file, and `content.cjk-latin-spacing` no longer flags a single space before an inline code or math span (`见 \`code\``) as a spacing violation.
 
 - Hardened the document scanner and `content.paragraph-multiline` around tables, lazy continuations, link definitions, inline math comments, and inline directives: a GFM table immediately after a paragraph (no blank line) now interrupts the paragraph instead of being flattened into prose, a table inside a blockquote keeps all body rows, a table starting on a list-item marker line scans without crashing, a pipe-less line before a delimiter row is no longer misread as a table, lazy continuation keeps its open containers alive so `> a\nb\n> c` scans as one paragraph (and `> a\nb\n---` stays a thematic break rather than a Setext heading), only leading link definitions peel off a paragraph, and `paragraph-multiline` leaves breaks after an unescaped LaTeX `%` comment inside inline math or adjacent to a rendered `md-check-` directive untouched.

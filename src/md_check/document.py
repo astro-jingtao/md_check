@@ -1624,7 +1624,7 @@ class Document:
         self.math = math if math is not None else DollarMath()
         if text is None:
             text = path.read_text(encoding="utf-8", errors="replace")
-        self.text = text.lstrip("﻿")
+        self.text = text.removeprefix(chr(0xFEFF))
         self.lines = self.text.splitlines()
         self.frontmatter_opener = self.lines[0].strip() if self.lines else ""
         if self.frontmatter_opener in ("---", "+++"):
