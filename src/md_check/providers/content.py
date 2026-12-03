@@ -505,15 +505,17 @@ def _span_edge_edits(prose: ProseLine) -> list[CjkSpacingEdit]:
     for start, end in prose.spans:
         left = _walk_spaces(text, start - 1, -1)
         if left >= 0 and _CJK_CHAR.match(text[left]):
-            if start - left > 1:
-                edits.append(CjkSpacingEdit(prose.index, left + 1, start - left - 1, " "))
-            elif start - left == 1:
+            spaces = start - left - 1
+            if spaces > 1:
+                edits.append(CjkSpacingEdit(prose.index, left + 1, spaces, " "))
+            elif spaces == 0:
                 edits.append(CjkSpacingEdit(prose.index, start, 0, " "))
         right = _walk_spaces(text, end, 1)
         if right < len(text) and _CJK_CHAR.match(text[right]):
-            if right - end > 1:
-                edits.append(CjkSpacingEdit(prose.index, end, right - end, " "))
-            elif right == end:
+            spaces = right - end
+            if spaces > 1:
+                edits.append(CjkSpacingEdit(prose.index, end, spaces, " "))
+            elif spaces == 0:
                 edits.append(CjkSpacingEdit(prose.index, end, 0, " "))
     return edits
 

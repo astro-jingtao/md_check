@@ -98,6 +98,39 @@ class TestBlockScope:
         sup = suppression(tmp_path, "<!-- md-check-restore -->\nWIP\n")
         assert not is_suppressed(sup, RULE, 1)
 
+    def test_disable_after_named_enable_re_disables_the_rule(self, tmp_path):
+        text = (
+            f"<!-- md-check-disable {RULE} -->\n"
+            f"<!-- md-check-enable {RULE} -->\n"
+            "WIP\n"
+            f"<!-- md-check-disable {RULE} -->\n"
+            "WIP\n"
+            "<!-- md-check-restore -->\n"
+            "WIP\n"
+        )
+        sup = suppression(tmp_path, text)
+        assert not is_suppressed(sup, RULE, 2)
+        assert is_suppressed(sup, RULE, 4)
+        assert not is_suppressed(sup, RULE, 6)
+
+    def test_bare_disable_and_layer_disable_override_prior_named_enable(self, tmp_path):
+        text = (
+            "<!-- md-check-disable content -->\n"
+            f"<!-- md-check-enable {RULE} -->\n"
+            "WIP\n"
+            "<!-- md-check-disable content -->\n"
+            "WIP\n"
+            "<!-- md-check-restore -->\n"
+            "WIP\n"
+            "<!-- md-check-disable -->\n"
+            "WIP\n"
+        )
+        sup = suppression(tmp_path, text)
+        assert not is_suppressed(sup, RULE, 2)
+        assert is_suppressed(sup, RULE, 4)
+        assert not is_suppressed(sup, RULE, 6)
+        assert is_suppressed(sup, RULE, 8)
+
 
 class TestLineScope:
     def test_disable_next_line_scopes_one_line(self, tmp_path):

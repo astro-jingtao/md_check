@@ -138,12 +138,19 @@ class Suppression:
                 stack.append((all_off, off, on))
                 if event.patterns:
                     off = off | frozenset(event.patterns)
+                    on = frozenset(
+                        p for p in on if not any(rule_matches(pat, p) for pat in event.patterns)
+                    )
                 else:
                     all_off = True
+                    on = frozenset()
             elif event.verb == "enable":
                 if event.patterns:
-                    off = off - frozenset(event.patterns)
-                    on = on | frozenset(event.patterns)
+                    off = frozenset(
+                        p for p in off if not any(rule_matches(pat, p) for pat in event.patterns)
+                    )
+                    if all_off or off:
+                        on = on | frozenset(event.patterns)
                 else:
                     all_off, off, on = False, frozenset(), frozenset()
             elif event.verb == "restore" and stack:
