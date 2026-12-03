@@ -2,44 +2,22 @@
 
 [![CI](https://github.com/astro-jingtao/md_check/actions/workflows/ci.yml/badge.svg)](https://github.com/astro-jingtao/md_check/actions/workflows/ci.yml)
 
-Markdown QA for authors, reviewers, and agents. md-check examines whether a
-finished Markdown delivery has defects: can the target renderer accept it
-(**render**), do references point at real targets (**reference**), does the
-writing follow Markdown conventions (**lint**), and are project content
-rules satisfied (**content**) — not whether the prose reads well.
+Markdown QA for authors, reviewers, and agents. md-check examines whether a finished Markdown delivery has defects: can the target renderer accept it (**render**), do references point at real targets (**reference**), does the writing follow Markdown conventions (**lint**), and are project content rules satisfied (**content**) — not whether the prose reads well.
 
-Not another Markdown linter. Lint is delegated to
-[markdownlint](https://github.com/DavidAnson/markdownlint) — the library,
-driven directly — math is
-compiled by [KaTeX](https://katex.org/) (the renderer GitHub uses), and
-Mermaid diagrams are parsed by real [Mermaid](https://mermaid.js.org/).
-Built-in checks exist only where external tools genuinely do not cover the
-ground — and when an external engine is enabled but unavailable, md-check
-fails loudly with exit code 2 instead of silently degrading to a built-in
-substitute.
+Not another Markdown linter. Lint is delegated to [markdownlint](https://github.com/DavidAnson/markdownlint) — the library, driven directly — math is compiled by [KaTeX](https://katex.org/) (the renderer GitHub uses), and Mermaid diagrams are parsed by real [Mermaid](https://mermaid.js.org/). Built-in checks exist only where external tools genuinely do not cover the ground — and when an external engine is enabled but unavailable, md-check fails loudly with exit code 2 instead of silently degrading to a built-in substitute.
 
 ## Install
 
-md-check installs as a standalone tool with [uv](https://docs.astral.sh/uv/),
-isolated from any Python environment you have active:
+md-check installs as a standalone tool with [uv](https://docs.astral.sh/uv/), isolated from any Python environment you have active:
 
 ```console
 uv tool install git+https://github.com/astro-jingtao/md_check
 uvx --from git+https://github.com/astro-jingtao/md_check mdc --version
 ```
 
-The first command installs the tool permanently (`mdc` on PATH); the
-second runs it once without installing anything. Once md-check is published
-to PyPI, both shorten to `uv tool install md-check` / `uvx --from md-check mdc`.
+The first command installs the tool permanently (`mdc` on PATH); the second runs it once without installing anything. Once md-check is published to PyPI, both shorten to `uv tool install md-check` / `uvx --from md-check mdc`.
 
-Node.js arrives with the Python package (via the
-[nodejs-wheel](https://pypi.org/project/nodejs-wheel-binaries/) wheel), so
-there is no Node, npm, or toolchain setup. The npm packages
-(markdownlint, KaTeX, Mermaid) install automatically into a user cache
-directory on first use — announced on stderr, before anything is fetched.
-Offline or locked-down environments use `--no-runtime-download` (or
-`[runtime] auto_download = false`): missing packages then stop the run with
-a visible error and a fix hint, never a silent skip.
+Node.js arrives with the Python package (via the [nodejs-wheel](https://pypi.org/project/nodejs-wheel-binaries/) wheel), so there is no Node, npm, or toolchain setup. The npm packages (markdownlint, KaTeX, Mermaid) install automatically into a user cache directory on first use — announced on stderr, before anything is fetched. Offline or locked-down environments use `--no-runtime-download` (or `[runtime] auto_download = false`): missing packages then stop the run with a visible error and a fix hint, never a silent skip.
 
 ## Usage
 
@@ -56,26 +34,15 @@ mdc runtime clean                      # drop cached packages
 mdc runtime update                     # reinstall pinned versions
 ```
 
-Exit codes: `0` no errors (warnings allowed), `1` error findings — or, for
-`format --check`/`--diff`, files that would change — and `2` usage,
-configuration, or environment failure (including an enabled engine
-whose packages cannot be made available).
+Exit codes: `0` no errors (warnings allowed), `1` error findings — or, for `format --check`/`--diff`, files that would change — and `2` usage, configuration, or environment failure (including an enabled engine whose packages cannot be made available).
 
-Every flag and exit code of all three commands:
-**[docs/cli.md](docs/cli.md)**.
+Every flag and exit code of all three commands: **[docs/cli.md](docs/cli.md)**.
 
-`mdc format` runs md-check's own safe formatters and, when
-`[format] markdownlint_fix` is on (the default — markdownlint's
-fixes preserve rendering by design), markdownlint's fixers under the
-same rule selection the check flow reports.
+`mdc format` runs md-check's own safe formatters and, when `[format] markdownlint_fix` is on (the default — markdownlint's fixes preserve rendering by design), markdownlint's fixers under the same rule selection the check flow reports.
 
 ### Claude Code skill
 
-The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's
-Markdown gate. `python -m md_check.skills` prints the skill directory and
-the deployment guide (`SKILL-DEPLOY.md` inside the package); link the
-directory into `~/.claude/skills/` or a project's `.claude/skills/` per
-that guide. Code reaches the directory through `md_check.skills.skill_dir()`.
+The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's Markdown gate. `python -m md_check.skills` prints the skill directory and the deployment guide (`SKILL-DEPLOY.md` inside the package); link the directory into `~/.claude/skills/` or a project's `.claude/skills/` per that guide. Code reaches the directory through `md_check.skills.skill_dir()`.
 
 ## Layers and rules
 
@@ -102,18 +69,11 @@ that guide. Code reaches the directory through `md_check.skills.skill_dir()`.
 | Content | `content.paragraph-multiline` | built-in | a paragraph written over more than one source line (off by default); `mdc format` joins the lines, an intentional hard line break keeping its line |
 | Content | `content.image-alt-short` | built-in | image alt text shorter than `alt_min_length` (markdownlint's MD045 covers only an absent alt) |
 
-Every rule carries an example, its default severity, its configuration
-switches, and its format story (whether `mdc format` fixes it, and whether
-that fix is on by default) in **[docs/rules.md](docs/rules.md)** — including
-the markdownlint MD051 / `reference.anchor-missing` overlap on same-file
-fragments. Required headings are markdownlint's MD043; lint runs at
-markdownlint's own defaults (for example MD013 line length 80) until tuned
-under `[global.lint.markdownlint.config]`.
+Every rule carries an example, its default severity, its configuration switches, and its format story (whether `mdc format` fixes it, and whether that fix is on by default) in **[docs/rules.md](docs/rules.md)** — including the markdownlint MD051 / `reference.anchor-missing` overlap on same-file fragments. Required headings are markdownlint's MD043; lint runs at markdownlint's own defaults (for example MD013 line length 80) until tuned under `[global.lint.markdownlint.config]`.
 
 ## Configuration
 
-md-check reads `.md-check.toml` from the working directory or any ancestor
-(`--config FILE` overrides). CLI flags win over the file.
+md-check reads `.md-check.toml` from the working directory or any ancestor (`--config FILE` overrides). CLI flags win over the file.
 
 ```toml
 [global.files]
@@ -138,17 +98,9 @@ MD013 = { line_length = 120 }  # markdownlint settings, only for these files
 required_titles = [{ title = "Usage", level = 2 }]
 ```
 
-The complete reference — every section and key, the per-file model, and
-the embedded markdownlint settings surface — is **[docs/config.md](docs/config.md)**;
-a fully commented **[docs/md-check.example.toml](docs/md-check.example.toml)**
-shows every allowed entry. Per-rule examples and every disabling switch:
-**[docs/rules.md](docs/rules.md)**.
+The complete reference — every section and key, the per-file model, and the embedded markdownlint settings surface — is **[docs/config.md](docs/config.md)**; a fully commented **[docs/md-check.example.toml](docs/md-check.example.toml)** shows every allowed entry. Per-rule examples and every disabling switch: **[docs/rules.md](docs/rules.md)**.
 
-The cache location defaults to the platformdirs user cache
-(`%LOCALAPPDATA%\md-check\md-check\Cache` on Windows, `~/.cache/md-check` on
-Linux, `~/Library/Caches/md-check` on macOS) and can be moved with the
-`MD_CHECK_CACHE` environment variable — CI can pre-populate it with
-`mdc runtime ensure`.
+The cache location defaults to the platformdirs user cache (`%LOCALAPPDATA%\md-check\md-check\Cache` on Windows, `~/.cache/md-check` on Linux, `~/Library/Caches/md-check` on macOS) and can be moved with the `MD_CHECK_CACHE` environment variable — CI can pre-populate it with `mdc runtime ensure`.
 
 ## Architecture
 
@@ -175,10 +127,7 @@ flowchart LR
     r1 & r2 & r3 & ref & st & pol --> rep
 ```
 
-External engines are ensured **before** any checking starts: a tool that
-cannot be made available aborts the run with exit code 2. Tool processes
-that crash or time out are environment failures, not findings — and never a
-reason to fall back to a built-in check.
+External engines are ensured **before** any checking starts: a tool that cannot be made available aborts the run with exit code 2. Tool processes that crash or time out are environment failures, not findings — and never a reason to fall back to a built-in check.
 
 ## Development
 
@@ -188,14 +137,8 @@ pytest                       # whole suite, real engines included
 ruff check . && ruff format --check .
 ```
 
-`pytest` runs the real engines (KaTeX, Mermaid, markdownlint) on every
-run: the npm packages install into `.md-check-itest-cache` on first use
-(git-ignored; move it with `MD_CHECK_ITEST_CACHE`), and a missing cache
-with no network fails the run rather than skipping it.
-`pytest --ignore=tests/test_integration.py` is the node-free fast loop.
+`pytest` runs the real engines (KaTeX, Mermaid, markdownlint) on every run: the npm packages install into `.md-check-itest-cache` on first use (git-ignored; move it with `MD_CHECK_ITEST_CACHE`), and a missing cache with no network fails the run rather than skipping it. `pytest --ignore=tests/test_integration.py` is the node-free fast loop.
 
 ## Status
 
-Early development (0.1.x). Planned: lychee URL backend as an option, CI
-matrix, PyPI release. The npm package versions are pinned in
-`src/md_check/runtime/npmpkg.py` and verified by the integration tests.
+Early development (0.1.x). Planned: lychee URL backend as an option, CI matrix, PyPI release. The npm package versions are pinned in `src/md_check/runtime/npmpkg.py` and verified by the integration tests.

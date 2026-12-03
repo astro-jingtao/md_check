@@ -9,6 +9,10 @@ exclude = ["inbox"]
 [global.reference]
 url_check = false
 
+[global.content]
+# One paragraph per source line; MD013 is disabled below to match.
+paragraph_multiline = true
+
 [global.lint]
 # The README documents the MD051 / reference.anchor-missing overlap; keep both
 # visible while the tool is young — nothing re-leveled yet.
