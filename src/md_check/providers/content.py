@@ -25,7 +25,7 @@ import tomli_w
 import yaml
 
 from md_check.config import ContentConfig, FrontmatterConfig, RequiredTitle, effective_content
-from md_check.directives import misplaced_file_verbs
+from md_check.directives import directive_lines, misplaced_file_verbs
 from md_check.document import (
     Document,
     Heading,
@@ -602,13 +602,14 @@ def paragraph_joins(doc: Document) -> list[ParagraphJoin]:
     paragraphs that change, so a finding is exactly a fix.
     """
     joins: list[ParagraphJoin] = []
+    dir_lines = directive_lines(doc) if "<!--" in doc.text else frozenset()
     for para in iter_paragraphs(doc):
         raws = [doc.lines[index] for index, _ in para.lines]
         bases = [base for _, base in para.lines]
         pieces = [raw[base:] for raw, base in zip(raws, bases, strict=True)]
         if len(raws) < 2 or pieces != para.content.split("\n"):
             continue
-        lines = _join_lines(raws, bases, _classify_breaks(para, raws))
+        lines = _join_lines(raws, bases, _classify_breaks(para, raws, dir_lines))
         if len(lines) < len(raws):
             joins.append(
                 ParagraphJoin(
@@ -621,25 +622,45 @@ def paragraph_joins(doc: Document) -> list[ParagraphJoin]:
     return joins
 
 
-def _classify_breaks(para: ParagraphBlock, raws: list[str]) -> list[str]:
+def _classify_breaks(para: ParagraphBlock, raws: list[str], dir_lines: frozenset[int]) -> list[str]:
     """The verdict on every line break of one paragraph, in order."""
     verdicts: list[str] = []
     offset = 0
-    for raw, text in zip(raws[:-1], para.content.split("\n")[:-1], strict=True):
+    for idx, (raw, text) in enumerate(zip(raws[:-1], para.content.split("\n")[:-1], strict=True)):
+        line_start = offset
         offset += len(text)
-        verdicts.append(_break_verdict(offset, para, raw))
+        adjacent_directive = para.lines[idx][0] in dir_lines or para.lines[idx + 1][0] in dir_lines
+        verdicts.append(_break_verdict(offset, line_start, para, raw, adjacent_directive))
         offset += 1
     return verdicts
 
 
-def _break_verdict(offset: int, para: ParagraphBlock, raw: str) -> str:
+def _break_verdict(
+    offset: int, line_start: int, para: ParagraphBlock, raw: str, adjacent_directive: bool
+) -> str:
     """One break at content offset ``offset`` (its newline), ``raw`` the line
     it ends."""
-    if any(start < offset < end for start, end in para.html):
+    if adjacent_directive or any(start < offset < end for start, end in para.html):
         return _EXEMPT
+    for start, end in para.math:
+        if start < offset < end:
+            if _has_unescaped_percent(para.content[max(start, line_start) : offset]):
+                return _EXEMPT
+            return _LITERAL
     if any(start < offset < end for start, end in para.protected):
         return _LITERAL
     return _EXEMPT if _is_hard_break(raw) else _INTENT
+
+
+def _has_unescaped_percent(segment: str) -> bool:
+    """True when ``segment`` holds a LaTeX ``%`` comment (even backslash run)."""
+    pos = segment.find("%")
+    while pos != -1:
+        backslashes = len(segment[:pos]) - len(segment[:pos].rstrip("\\"))
+        if backslashes % 2 == 0:
+            return True
+        pos = segment.find("%", pos + 1)
+    return False
 
 
 def _is_hard_break(line: str) -> bool:

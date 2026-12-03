@@ -477,6 +477,27 @@ class TestDiscoveredConfigPolicy:
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\none two\n"
 
+    def test_paragraph_format_keeps_katex_percent_comment_valid(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # Joining across a LaTeX % comment inside inline math would comment out
+        # the rest of the formula; format must leave that break so KaTeX passes.
+        config = tmp_path / "paragraphs.toml"
+        config.write_text(
+            "[global.content]\nparagraph_multiline = true\n"
+            "[global.lint.markdownlint.config]\nMD013 = false\n",
+            encoding="utf-8",
+        )
+        doc = tmp_path / "doc.md"
+        original = "# Title\n\nsee $\\left( a % note\nb \\right)$ here\n"
+        doc.write_text(original, encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        assert main(["format", "--config", str(config), str(doc)]) == 0
+        capsys.readouterr()
+        assert doc.read_text(encoding="utf-8") == original
+        assert main(["check", "--no-color", "--config", str(config), str(doc)]) == 0
+        assert "render.math-katex" not in capsys.readouterr().out
+
     def test_would_format_enables_content_rewriting_rule(self, run_format, tmp_path):
         config = tmp_path / "would.toml"
         config.write_text('[format]\nwould_format = ["MD010"]\n', encoding="utf-8")

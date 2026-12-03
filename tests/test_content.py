@@ -359,6 +359,27 @@ class TestParagraphMultiline:
         assert self.wrapped(tmp_path, "see `code\nspan` here\n") != []
         assert self.wrapped(tmp_path, "math $a\nb$ here\n") != []
 
+    def test_math_percent_comment_break_is_exempt_escaped_percent_joins(self, tmp_path):
+        assert self.wrapped(tmp_path, "see $\\left( a % note\nb \\right)$ here\n") == []
+        assert self.wrapped(tmp_path, "see $a \\\\% note\nb$ here\n") == []
+        assert self.wrapped(tmp_path, "see $a \\% note\nb$ here\n") != []
+
+    def test_break_adjacent_to_inline_directive_is_exempt(self, tmp_path):
+        assert (
+            self.wrapped(
+                tmp_path,
+                "text <!-- md-check-disable-next-line content.forbidden-word -->\nTODO\n",
+            )
+            == []
+        )
+        assert (
+            self.wrapped(
+                tmp_path,
+                "text <!-- md-check-disable-line content.forbidden-word -->\nmore\n",
+            )
+            == []
+        )
+
     def test_lines_the_scan_cannot_map_are_left_alone(self, tmp_path):
         # A tab under the scan's column mapping: the raw slice does not
         # reproduce the scanned content, so nothing is judged or joined.

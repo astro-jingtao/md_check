@@ -198,6 +198,11 @@ def misplaced_file_verbs(doc: Document) -> list[tuple[int, int]]:
     ]
 
 
+def directive_lines(doc: Document) -> frozenset[int]:
+    """0-based lines carrying a rendered ``md-check-`` directive comment."""
+    return frozenset(event.line for _, event in _rendered_directives(doc))
+
+
 def _rendered_directives(doc: Document) -> Iterator[tuple[re.Match, _Event]]:
     """Every one-line directive comment Markdown renders, parsed."""
     code = _code_line_set(doc)

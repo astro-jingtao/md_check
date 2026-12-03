@@ -237,16 +237,18 @@ class ParagraphBlock:
     its container prefixes (list marker, quote markers), so
     ``raw[:base]`` is the prefix and ``raw[base:]`` the content as
     written. ``content`` is the newline-joined content the inline pass
-    walked; ``protected`` and ``html`` are its inline code-span and
-    inline-math spans, and its raw inline HTML spans, as 0-based
-    ``[start, end)`` content offsets — a line break inside one of them
-    is not a wrap point of prose (:func:`md_check.providers.content.paragraph_joins`).
+    walked; ``protected``, ``math``, and ``html`` are its inline code-span
+    and inline-math spans, its inline-math spans alone, and its raw inline
+    HTML spans, as 0-based ``[start, end)`` content offsets — a line break
+    inside one of them is not a wrap point of prose
+    (:func:`md_check.providers.content.paragraph_joins`).
     """
 
     lines: list[tuple[int, int]]
     content: str
     protected: list[tuple[int, int]]
     html: list[tuple[int, int]]
+    math: list[tuple[int, int]] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -950,7 +952,9 @@ class _Scanner:
         """Raw column of a visual column on one line."""
         return min(visual, len(self.lines[index]))
 
-    def _view(self, index: int) -> tuple[str, int] | None:
+    def _view(
+        self, index: int, containers: list[tuple[str, int]] | None = None
+    ) -> tuple[str, int] | None:
         """Content after container prefixes, and its base visual column.
 
         None when the line does not fit the innermost container — the
@@ -962,7 +966,7 @@ class _Scanner:
         """
         line = self.expanded[index]
         column = 0
-        for kind, indent in self.containers:
+        for kind, indent in self.containers if containers is None else containers:
             if kind == "quote":
                 match = _QUOTE_PREFIX_RE.match(line, column)
                 if match is None:
@@ -978,9 +982,15 @@ class _Scanner:
                     return None
         return line[column:], column
 
-    def _pop_to_fit(self, index: int) -> None:
-        while self.containers and self._view(index) is None:
-            self.containers.pop()
+    def _fit_prefix(self, index: int) -> tuple[list[tuple[str, int]], tuple[str, int]]:
+        """Longest container prefix fitting line ``index``, and its view."""
+        matched = list(self.containers)
+        while matched:
+            matched.pop()
+            view = self._view(index, matched)
+            if view is not None:
+                return matched, view
+        return [], (self.expanded[index], 0)
 
     # -- main walk -----------------------------------------------------------
 
@@ -1002,16 +1012,17 @@ class _Scanner:
     def _line(self, index: int) -> int:
         view = self._view(index)
         if view is None:
-            self._pop_to_fit(index)
-            view = self._view(index)
-            assert view is not None
-            if self.para is not None and self._lazy_continues(self.lines[index]):
-                # The line starts no block, so the paragraph swallows it
-                # raw — lazy continuation past closed containers.
-                self._append_para(index, self.lines[index], 0)
+            matched, partial = self._fit_prefix(index)
+            content, column = partial
+            if self.para is not None and self._lazy_continues(content):
+                # Lazy continuation keeps open containers alive so a later
+                # line carrying their markers stays in the same paragraph.
+                self._append_para(index, content, column)
                 return index + 1
+            self.containers = matched
             self._close_para()
-        content, column = view
+        else:
+            content, column = view
         if self.leaf is not None:
             return self._leaf_line(index, content, column)
         if not content.strip():
@@ -1033,16 +1044,16 @@ class _Scanner:
         """True when a misfit line still lazily continues the paragraph.
 
         Lazy continuation carries a paragraph past closed containers, but
-        never past a line that starts any block at all — a fresh list
-        item (even one that could not interrupt a paragraph at the same
-        level), a fence, a heading, anything.
+        never past a line that starts an interrupting block or a fresh
+        list item; 4+ spaces of indent cannot start a block either and
+        indented code never interrupts a paragraph.
         """
         if not raw_line.strip():
             return False
         line, _ = _tab_colmaps(raw_line)
         stripped = line.lstrip(" ")
         if len(line) - len(stripped) >= 4:
-            return False
+            return True
         return not (
             _FENCE_OPEN_RE.match(line) is not None
             or _ATX_RE.match(line) is not None
@@ -1050,7 +1061,7 @@ class _Scanner:
             or _QUOTE_PREFIX_RE.match(line) is not None
             or _list_marker(stripped) is not None
             or _MATH_OPEN_RE.match(stripped) is not None
-            or self._html_start(line, interrupting=False) is not None
+            or self._html_start(line, interrupting=True) is not None
         )
 
     def _is_interrupt(self, raw_line: str) -> bool:
@@ -1096,11 +1107,8 @@ class _Scanner:
             self._register_setext(level, index)
             self._close_para()
             return index + 1
-        if (
-            _is_delim_row(content)
-            and len(self.para.lines) == 1
-            and _table_shape_matches(self.para.content, content)
-        ):
+        last_line = self.para.content.rsplit("\n", 1)[-1]
+        if _is_delim_row(content) and _table_shape_matches(last_line, content):
             return self._make_table(index)
         if self._is_interrupt(content):
             self._close_para()
@@ -1141,15 +1149,18 @@ class _Scanner:
     def _strip_link_defs(self, unit: _ProseUnit) -> None:
         """Peel leading link reference definitions off a closing paragraph."""
         lines = unit.content.split("\n")
-        kept = [
-            line
-            for line in lines
-            if not (definition := _parse_link_def(line)) or not self._keep_def(definition)
-        ]
-        consumed = len(lines) - len(kept)
+        consumed = 0
+        while consumed < len(lines):
+            definition = _parse_link_def(lines[consumed])
+            if definition is None:
+                break
+            self._keep_def(definition)
+            consumed += 1
         if consumed:
-            unit.content = "\n".join(kept)
+            unit.content = "\n".join(lines[consumed:])
             unit.lines = unit.lines[consumed:]
+            if unit.lines:
+                unit.first_line = unit.lines[0][0]
 
     def _keep_def(self, definition: tuple[str, str]) -> bool:
         """Record one definition; leading defs always peel off."""
@@ -1448,17 +1459,23 @@ class _Scanner:
     # -- tables ----------------------------------------------------------------------
 
     def _make_table(self, index: int) -> int:
-        """Convert the one-line paragraph into a table; consume its rows."""
-        header = self.para
-        assert header is not None
-        self.para = None
-        self.units.remove(header)
-        self._table_row(header.first_line)
+        """Turn the paragraph's final line into a table header; consume its rows."""
+        para = self.para
+        assert para is not None
+        header_line, header_base, _ = para.lines[-1]
+        if len(para.lines) == 1:
+            self.para = None
+            self.units.remove(para)
+        else:
+            para.lines.pop()
+            para.content = para.content.rsplit("\n", 1)[0]
+            self._close_para()
+        self._table_row_at(header_line, header_base)
         self._table_row(index)
         after = index + 1
         while after < len(self.lines):
             view = self._view(after)
-            if view is None or not view[0].strip() or self._is_interrupt(self.lines[after]):
+            if view is None or not view[0].strip() or self._is_interrupt(view[0]):
                 break
             self._table_row(after)
             after += 1
@@ -1468,7 +1485,10 @@ class _Scanner:
         """One table row as per-cell prose units on the raw line."""
         view = self._view(index)
         assert view is not None
-        raw_base = self._raw_at(index, view[1])
+        self._table_row_at(index, self._raw_at(index, view[1]))
+
+    def _table_row_at(self, index: int, raw_base: int) -> None:
+        """Emit per-cell prose units for one table row starting at ``raw_base``."""
         for cell_text, cell_base, colmap in _split_table_cells(
             self.lines[index][raw_base:], raw_base
         ):
@@ -1535,8 +1555,10 @@ def _is_delim_row(content: str) -> bool:
 
 
 def _table_shape_matches(header: str, delim: str) -> bool:
-    """True when header and delimiter rows carry the same cell count."""
-    return len(_split_table_cells(header.strip(), 0)) == len(_split_table_cells(delim.strip(), 0))
+    """True when header carries a pipe and both rows have the same cell count."""
+    return "|" in header and len(_split_table_cells(header.strip(), 0)) == len(
+        _split_table_cells(delim.strip(), 0)
+    )
 
 
 _DELIM_CELL_RE = re.compile(r"^:?-+:?$")
@@ -1944,12 +1966,14 @@ def iter_paragraphs(doc: Document) -> list[ParagraphBlock]:
         if unit.kind != "paragraph" or not unit.lines:
             continue
         inline = doc._inline[id(unit)]
+        math_spans = [span[:2] for span in inline.math]
         blocks.append(
             ParagraphBlock(
                 lines=[(index, base) for index, base, _ in unit.lines],
                 content=unit.content,
-                protected=[*inline.code_spans, *(span[:2] for span in inline.math)],
+                protected=[*inline.code_spans, *math_spans],
                 html=list(inline.html_spans),
+                math=math_spans,
             )
         )
     return blocks

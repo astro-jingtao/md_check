@@ -287,6 +287,55 @@ class TestScannerSemantics:
         # a real bullet interrupts: the item's text is its own paragraph
         assert [p.content for p in iter_paragraphs(doc)] == ["para", "item"]
 
+    def test_table_interrupts_paragraph_and_keeps_preceding_lines(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "para1\npara2\n| a | b |\n| --- | --- |\n| 1 | 2 |\n")
+        assert [p.content for p in iter_paragraphs(doc)] == ["para1\npara2"]
+
+    def test_pipeless_header_before_delim_is_not_a_table(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "header\n| --- |\n| 1 |\n")
+        assert [p.content for p in iter_paragraphs(doc)] == ["header\n| --- |\n| 1 |"]
+
+    def test_table_inside_blockquote_keeps_all_body_rows(self, tmp_path):
+        doc = write_doc(
+            tmp_path, "a.md", "> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n> | 3 | 4 |\n"
+        )
+        assert iter_paragraphs(doc) == []
+
+    def test_table_opening_on_list_marker_line_scans_cleanly(self, tmp_path):
+        doc = write_doc(
+            tmp_path, "a.md", "- | a | b |\n  | --- | --- |\n  | 1 | 2 |\n  | 3 | 4 |\n"
+        )
+        assert iter_paragraphs(doc) == []
+
+    def test_lazy_continuation_keeps_open_containers_alive(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "> a\nb\n> c\n")
+        assert [p.content for p in iter_paragraphs(doc)] == ["a\nb\nc"]
+        doc = write_doc(tmp_path, "b.md", "> > a\n> b\n> > c\n")
+        assert [p.content for p in iter_paragraphs(doc)] == ["a\nb\nc"]
+        doc = write_doc(tmp_path, "c.md", "> - a\n> b\n>   c\n")
+        assert [p.content for p in iter_paragraphs(doc)] == ["a\nb\nc"]
+        doc = write_doc(tmp_path, "d.md", "> a\n    b\n")
+        assert [p.content for p in iter_paragraphs(doc)] == ["a\n    b"]
+
+    def test_lazy_continuation_never_turns_outside_dashes_into_setext(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "> a\nb\n---\n")
+        assert doc.headings() == []
+        assert [p.content for p in iter_paragraphs(doc)] == ["a\nb"]
+        doc = write_doc(tmp_path, "b.md", "> a\nb\n===\n")
+        assert doc.headings() == []
+        assert [p.content for p in iter_paragraphs(doc)] == ["a\nb\n==="]
+        doc = write_doc(tmp_path, "c.md", "> a\nb\n> ---\n")
+        assert [(h.level, h.text) for h in doc.headings()] == [(2, "a b")]
+
+    def test_only_leading_link_definitions_peel_off_paragraph(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "first line\n[a]: https://example.com\n")
+        assert [p.lines for p in iter_paragraphs(doc)] == [[(0, 0), (1, 0)]]
+        assert [p.content for p in iter_paragraphs(doc)] == ["first line\n[a]: https://example.com"]
+        assert doc._scanner.link_defs == {}
+        doc = write_doc(tmp_path, "b.md", "[a]: https://example.com\nfirst\nsecond\n")
+        assert [p.lines for p in iter_paragraphs(doc)] == [[(1, 0), (2, 0)]]
+        assert doc._scanner.link_defs == {"a": "https://example.com"}
+
 
 class TestParagraphBlocks:
     """Paragraph leaf blocks mapped onto raw lines: what is one and what is not."""

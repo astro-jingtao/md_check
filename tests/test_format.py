@@ -487,6 +487,42 @@ class TestParagraphFormat:
         text = "text <!-- a\nb --> more\n"
         assert self.fix(tmp_path, capsys, text) == text
 
+    def test_math_percent_comment_kept_while_other_breaks_join(self, tmp_path, capsys):
+        assert (
+            self.fix(tmp_path, capsys, "see $a\nb % note\nc$ here\n")
+            == "see $a b % note\nc$ here\n"
+        )
+        assert (
+            self.fix(tmp_path, capsys, "see $a \\% note\nb$ here\n") == "see $a \\% note b$ here\n"
+        )
+
+    def test_inline_directive_breaks_kept_while_surrounding_wraps_join(self, tmp_path, capsys):
+        text = "a\nb\nc <!-- md-check-disable-line content.forbidden-word -->\nd\ne\n"
+        assert (
+            self.fix(tmp_path, capsys, text)
+            == "a b\nc <!-- md-check-disable-line content.forbidden-word -->\nd e\n"
+        )
+
+    def test_table_after_paragraph_and_container_tables_survive(self, tmp_path, capsys):
+        text = "para1\npara2\n| a | b |\n| --- | --- |\n| 1 | 2 |\n"
+        assert (
+            self.fix(tmp_path, capsys, text) == "para1 para2\n| a | b |\n| --- | --- |\n| 1 | 2 |\n"
+        )
+        qtable = "> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n> | 3 | 4 |\n"
+        assert self.fix(tmp_path, capsys, qtable) == qtable
+        ltable = "- | a | b |\n  | --- | --- |\n  | 1 | 2 |\n  | 3 | 4 |\n"
+        assert self.fix(tmp_path, capsys, ltable) == ltable
+
+    def test_lazy_continuation_rejoining_quote_is_idempotent(self, tmp_path, capsys):
+        for text, expected in (
+            ("> a\nb\n> c\n", "> a b c\n"),
+            ("> > a\n> b\n> > c\n", "> > a b c\n"),
+            ("> - a\n> b\n>   c\n", "> - a b c\n"),
+        ):
+            fixed = self.fix(tmp_path, capsys, text)
+            assert fixed == expected
+            assert self.fix(tmp_path, capsys, fixed) == fixed
+
     def test_container_prefixes_survive(self, tmp_path, capsys):
         assert self.fix(tmp_path, capsys, "- one\n  two\n") == "- one two\n"
         assert self.fix(tmp_path, capsys, "> one\n> two\n") == "> one two\n"
