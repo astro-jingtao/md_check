@@ -104,30 +104,7 @@ The cache location defaults to the platformdirs user cache (`%LOCALAPPDATA%\md-c
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    cli["cli / config<br/>(the only env-reading layer)"]
-    orch["orchestrator"]
-    subgraph providers["providers (one module per layer or backend)"]
-        r1["render.py<br/>fence, adjacency, delimiter shapes"]
-        r2["math_katex.py"]
-        r3["mermaid_parse.py"]
-        ref["reference.py + url_check.py"]
-        st["style_markdownlint.py"]
-        pol["content.py"]
-    end
-    rt["runtime<br/>npm --prefix into user cache"]
-    nodejs["nodejs-wheel<br/>(Node from the pip install)"]
-    rep["report: text / JSON"]
-
-    cli --> orch
-    orch --> r1 & r2 & r3 & ref & st & pol
-    r2 & r3 & st -.ensure.-> rt
-    rt --> nodejs
-    r1 & r2 & r3 & ref & st & pol --> rep
-```
-
-External engines are ensured **before** any checking starts: a tool that cannot be made available aborts the run with exit code 2. Tool processes that crash or time out are environment failures, not findings — and never a reason to fall back to a built-in check.
+`cli.py` is the only layer that reads the environment: it parses the configuration once, `document.py` reads and scans every document once, one provider per rule family reads that scan, and `report.py` renders the findings. External engines are ensured **before** any checking starts: a tool that cannot be made available aborts the run with exit code 2. Tool processes that crash or time out are environment failures, not findings — and never a reason to fall back to a built-in check. The module map and the check and format data flow are in **[docs/architecture.md](docs/architecture.md)**.
 
 ## Development
 

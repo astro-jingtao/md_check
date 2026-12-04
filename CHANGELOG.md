@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The architecture overview lives in docs/architecture.md — the module map, the check and format data flow, and the no-degradation contract; the README keeps a summary and links to it.
+
 - README corrections: the Status line no longer lists a CI matrix as planned — CI runs the suite on Windows and Ubuntu — and the rules paragraph names `content.required-title` for one required heading (level and parent constraints included) next to markdownlint's MD043, which matches a whole heading sequence.
 
 - The document scan reads a link reference definition the way CommonMark does: the destination and the title may each sit on the line after the label (`[guide]:`, the URL on the next line, the title on a third), and the label and the title may themselves run over several lines. Such a definition used to scan as a wrapped paragraph — its reference links stayed unresolved, so a `[text][guide]` link to a missing file was never reported, and `content.paragraph-multiline` flagged the definition's lines while `mdc format` joined them. A definition that is complete when a `===` or `---` line arrives is peeled off first, so the underline belongs to the text after it (`[foo]: /url`, `bar`, `===` is a definition and an H1 `bar`) or starts a block of its own; a label that never got its destination stays paragraph text and takes the underline as its heading.
