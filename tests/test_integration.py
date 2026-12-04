@@ -541,6 +541,28 @@ class TestDiscoveredConfigPolicy:
         assert "content.paragraph-multiline" not in out
         assert "MD009" not in out
 
+    def test_three_trailing_spaces_join_only_after_md009_strips_them(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # Three trailing spaces are a hard break for the paragraph joiner but
+        # a defect for MD009 at its default (br_spaces = 2): the first format
+        # keeps the line and strips the spaces, the next check reports the
+        # wrapped paragraph, the format after that joins it. Exactly two
+        # spaces or a backslash is the stable form.
+        config = tmp_path / "paragraphs.toml"
+        config.write_text("[global.content]\nparagraph_multiline = true\n", encoding="utf-8")
+        doc = tmp_path / "doc.md"
+        doc.write_text("# Title\n\na   \nb\n", encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        assert main(["format", "--config", str(config), str(doc)]) == 0
+        capsys.readouterr()
+        assert doc.read_text(encoding="utf-8") == "# Title\n\na\nb\n"
+        assert main(["check", "--config", str(config), str(doc)]) == 0
+        assert "content.paragraph-multiline" in capsys.readouterr().out
+        assert main(["format", "--config", str(config), str(doc)]) == 0
+        capsys.readouterr()
+        assert doc.read_text(encoding="utf-8") == "# Title\n\na b\n"
+
     def test_paragraph_format_joins_multiline_math_still_valid_in_katex(
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):

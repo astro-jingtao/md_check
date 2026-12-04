@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- docs/rules.md spells out the `content.paragraph-multiline` interaction with markdownlint's MD009 at its default (`br_spaces = 2`): an intentional line end takes exactly two trailing spaces or a backslash — three or more trailing spaces are a hard break for the rule, but MD009's fixer strips them, and the next check then flags the two lines as a wrapped paragraph.
+
 - The architecture overview lives in docs/architecture.md — the module map, the check and format data flow, and the no-degradation contract; the README keeps a summary and links to it.
 
 - README corrections: the Status line no longer lists a CI matrix as planned — CI runs the suite on Windows and Ubuntu — and the rules paragraph names `content.required-title` for one required heading (level and parent constraints included) next to markdownlint's MD043, which matches a whole heading sequence.
