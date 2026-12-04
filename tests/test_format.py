@@ -111,6 +111,79 @@ class TestWriteMode:
         assert code == 0
         assert doc.read_bytes() == b"\xef\xbb\xbf" + "中文 a\r\n中文 b\r\n".encode()
 
+    @pytest.mark.parametrize(
+        ("codec", "bom"),
+        [
+            ("utf-16-le", b"\xff\xfe"),
+            ("utf-16-be", b"\xfe\xff"),
+            ("utf-32-le", b"\xff\xfe\x00\x00"),
+            ("utf-32-be", b"\x00\x00\xfe\xff"),
+        ],
+    )
+    def test_utf16_and_utf32_files_stay_in_their_encoding(self, tmp_path, capsys, codec, bom):
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(bom + "中文a\r\n".encode(codec))
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--config", str(config), str(doc)])
+        capsys.readouterr()
+        assert code == 0
+        assert doc.read_bytes() == bom + "中文 a\r\n".encode(codec)
+
+    def test_cr_only_line_endings_preserved(self, tmp_path, capsys, monkeypatch):
+        with_formatter(monkeypatch)
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"# T\r\rbody\r")
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--config", str(config), str(doc)])
+        assert code == 0
+        assert doc.read_bytes() == b"# T\r\rbody\r<formatted>\r"
+
+    def test_undecodable_file_is_left_as_written(self, tmp_path, capsys):
+        # A CJK fix would rewrite this file; the trailing byte is not
+        # UTF-8, so the text md-check holds is not the file's — no write.
+        original = "中文a\n".encode() + b"\xff"
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(original)
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--config", str(config), str(doc)])
+        captured = capsys.readouterr()
+        assert code == 0
+        assert captured.err.startswith(f"warning: left {doc} as written")
+        assert "not clean utf-8 text" in captured.err
+        assert doc.read_bytes() == original
+
+    def test_undecodable_file_is_not_a_would_reformat(self, tmp_path, capsys):
+        # The preview promises what a write run keeps, so a file the write
+        # run would skip is not listed — the same warning explains why.
+        original = "中文a\n".encode() + b"\xff"
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(original)
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--check", "--config", str(config), str(doc)])
+        captured = capsys.readouterr()
+        assert code == 0
+        assert captured.out == ""
+        assert captured.err.startswith(f"warning: left {doc} as written")
+        assert doc.read_bytes() == original
+
+    def test_nul_bytes_read_as_utf8_are_undecodable(self, tmp_path, capsys, monkeypatch):
+        # UTF-16 without a mark decodes as UTF-8 with NULs; a rewrite would
+        # splice single-byte characters into two-byte units.
+        with_formatter(monkeypatch)
+        original = "[a](x.md)\n".encode("utf-16-le")
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(original)
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--config", str(config), str(doc)])
+        assert code == 0
+        assert "left" in capsys.readouterr().err
+        assert doc.read_bytes() == original
+
     def test_clean_bom_file_not_rewritten_and_check_exits_zero(self, tmp_path, capsys):
         original = b"\xef\xbb\xbf# T\n\nbody\n"
         doc = tmp_path / "doc.md"

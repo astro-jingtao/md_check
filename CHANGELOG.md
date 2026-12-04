@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Documents are read by their byte-order mark: a UTF-16 or UTF-32 file (either endianness) decodes as written for check and format alike, and `mdc format` writes every file back the way it was read — same mark, same encoding, same line-ending style (LF, CRLF, or CR), so a UTF-16 CRLF file stays exactly that. A file whose bytes do not decode cleanly (invalid sequences, or a NUL — UTF-16 text carrying no mark) is never rewritten: format leaves it as written with one warning per file, in every mode, and `--check` does not list it.
+
 - `mdc format` now preserves a leading UTF-8 BOM (`EF BB BF`) when rewriting files, across both md-check's own formatters and markdownlint's fixers (matching existing CRLF preservation).
 
 - Fixed two rule and directive edge cases: `md-check-disable` (named, layer, or bare) now clears matching rules previously added by `md-check-enable` so a rule can be re-disabled later in the same file, and `content.cjk-latin-spacing` no longer flags a single space before an inline code or math span (`见 \`code\``) as a spacing violation.

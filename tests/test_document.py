@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import pytest
+
 from md_check.document import (
+    Document,
     DollarMath,
+    FileEncoding,
+    decode_document,
     discover,
     github_slug,
     href_to_pure_posix,
@@ -65,6 +70,55 @@ class TestFrontmatter:
     def test_unclosed_frontmatter(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "---\ntitle: T\n")
         assert doc.frontmatter_range == (0, None)
+
+
+class TestFileEncoding:
+    """A file is read by its byte-order mark and spelled back the same way."""
+
+    @pytest.mark.parametrize(
+        ("codec", "bom"),
+        [
+            ("utf-16-le", b"\xff\xfe"),
+            ("utf-16-be", b"\xfe\xff"),
+            ("utf-32-le", b"\xff\xfe\x00\x00"),
+            ("utf-32-be", b"\x00\x00\xfe\xff"),
+            ("utf-8", b"\xef\xbb\xbf"),
+        ],
+    )
+    def test_mark_names_the_codec(self, tmp_path, codec, bom):
+        path = tmp_path / "a.md"
+        path.write_bytes(bom + "# 标题\r\n\r\n[x](gone.md)\r\n".encode(codec))
+        doc = Document(path)
+        assert doc.text == "# 标题\n\n[x](gone.md)\n"
+        assert doc.encoding == FileEncoding(bom, codec, "\r\n")
+        assert doc.decodable
+        assert [(heading.text, heading.line) for heading in doc.headings()] == [("标题", 1)]
+        assert list(iter_links(doc)) == [("gone.md", 3)]
+
+    def test_unmarked_bytes_are_utf8(self):
+        assert decode_document(b"# T\n") == ("# T\n", FileEncoding(), True)
+
+    def test_line_ending_of_the_file_is_recorded(self):
+        assert decode_document(b"a\r\nb\r\n")[1].newline == "\r\n"
+        assert decode_document(b"a\rb\r")[1].newline == "\r"
+        assert decode_document(b"a\nb\n")[1].newline == "\n"
+        # Mixed endings spell CRLF; a stray CR among LF lines reads as the
+        # line ending CommonMark takes it for.
+        text, encoding, _ = decode_document(b"a\r\nb\nc")
+        assert (encoding.newline, text) == ("\r\n", "a\nb\nc")
+        text, encoding, _ = decode_document(b"a\rb\nc")
+        assert (encoding.newline, text) == ("\n", "a\nb\nc")
+
+    def test_encode_puts_mark_and_line_ending_back(self):
+        encoding = FileEncoding(b"\xfe\xff", "utf-16-be", "\r\n")
+        assert encoding.encode("a\nb\n") == b"\xfe\xff" + "a\r\nb\r\n".encode("utf-16-be")
+
+    def test_undecodable_bytes_are_reported(self):
+        text, encoding, decodable = decode_document("中文\n".encode() + b"\xff")
+        assert (text, encoding, decodable) == ("中文\n\ufffd", FileEncoding(), False)
+        # UTF-16 without a mark decodes as UTF-8 with NULs: not the file's text.
+        assert decode_document("[a]\n".encode("utf-16-le"))[2] is False
+        assert decode_document(b"\xff\xfea\x00")[2] is True
 
 
 class TestProseLineSpans:

@@ -37,6 +37,67 @@ SKIP_DIRS = frozenset({"node_modules", "__pycache__"})
 #: Extensions picked up when a directory is passed on the command line.
 MARKDOWN_SUFFIXES = (".md", ".markdown")
 
+#: Byte-order marks and the codecs that spell them, longest first — a
+#: UTF-32 LE mark opens with the UTF-16 LE bytes.
+_BOM_CODECS: tuple[tuple[bytes, str], ...] = (
+    (b"\x00\x00\xfe\xff", "utf-32-be"),
+    (b"\xff\xfe\x00\x00", "utf-32-le"),
+    (b"\xfe\xff", "utf-16-be"),
+    (b"\xff\xfe", "utf-16-le"),
+    (b"\xef\xbb\xbf", "utf-8"),
+)
+
+
+@dataclass(frozen=True)
+class FileEncoding:
+    """How one file spells its text on disk: its leading byte-order mark
+    (empty when it carries none), its codec, and the line ending its
+    lines end with (``\\n``, ``\\r\\n``, or ``\\r``)."""
+
+    bom: bytes = b""
+    codec: str = "utf-8"
+    newline: str = "\n"
+
+    def encode(self, text: str) -> bytes:
+        """The bytes that write LF-ended, mark-less ``text`` back the way
+        the file was written."""
+        return self.bom + text.replace("\n", self.newline).encode(self.codec)
+
+
+def decode_document(data: bytes) -> tuple[str, FileEncoding, bool]:
+    """A file's text from its bytes, the encoding it was written in, and
+    whether the bytes decoded cleanly.
+
+    A leading byte-order mark names the codec (UTF-8, UTF-16, or UTF-32,
+    either endianness); without one the bytes are UTF-8. The text carries
+    no mark and ends its lines with ``\n``; :meth:`FileEncoding.encode`
+    puts the mark and the file's own line ending back — ``\\r\\n``
+    throughout when the file holds any, ``\\r`` when it holds no ``\\n``.
+    The last value is False when bytes failed the codec (they became
+    U+FFFD) or a NUL sits in the text: the text then is not what the file
+    says, character for character.
+    """
+    bom, codec = b"", "utf-8"
+    for mark, candidate in _BOM_CODECS:
+        if data.startswith(mark):
+            bom, codec = mark, candidate
+            break
+    body = data[len(bom) :]
+    try:
+        text = body.decode(codec)
+        decodable = "\x00" not in text
+    except UnicodeDecodeError:
+        text = body.decode(codec, errors="replace")
+        decodable = False
+    if "\r\n" in text:
+        newline = "\r\n"
+    elif "\r" in text and "\n" not in text:
+        newline = "\r"
+    else:
+        newline = "\n"
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return text, FileEncoding(bom, codec, newline), decodable
+
 
 def github_slug(text: str) -> str:
     """Slugify heading text the GitHub anchor way.
@@ -1608,7 +1669,9 @@ class Document:
         Path as passed on the command line (kept verbatim for display);
         resolved against the process working directory when relative.
     text : str, optional
-        Document content, overriding the file on disk. The format flow
+        Document content, overriding the file on disk — already decoded
+        the way :func:`decode_document` leaves a file's text: no
+        byte-order mark, lines ending in ``\n``. The format flow
         re-parses after each rewrite without touching files; every
         other caller reads the real file.
     math : DollarMath, optional
@@ -1622,9 +1685,14 @@ class Document:
         self.path = path
         self.absolute_path = path.resolve()
         self.math = math if math is not None else DollarMath()
+        #: How the file spells its text and whether its bytes decoded
+        #: cleanly; text handed in is its own reference — UTF-8, LF, no
+        #: mark.
+        self.encoding = FileEncoding()
+        self.decodable = True
         if text is None:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        self.text = text.removeprefix(chr(0xFEFF))
+            text, self.encoding, self.decodable = decode_document(path.read_bytes())
+        self.text = text
         self.lines = self.text.splitlines()
         self.frontmatter_opener = self.lines[0].strip() if self.lines else ""
         if self.frontmatter_opener in ("---", "+++"):

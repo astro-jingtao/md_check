@@ -10,6 +10,12 @@ write-back: markdownlint fixes in memory and returns text
 preview the exact two phases over a pristine tree and differ from a write
 run only in not keeping the result.
 
+The write-back spells each file the way it was read: its byte-order mark,
+codec, and line-ending style come back, so a UTF-16 file stays UTF-16 and
+a CRLF file stays CRLF. A file whose bytes did not decode cleanly is never
+rewritten — the text md-check holds is not what the file says, and a
+rewrite would spell the difference into it.
+
 markdownlint fixes only what the lint flow would report: rules the
 effective ``ignore`` vetoes are disabled for the fix, and a ``select``
 narrower than the lint layer is translated for markdownlint as
@@ -28,7 +34,7 @@ from pathlib import Path
 
 from md_check.config import Config, effective_content, effective_lint, effective_render
 from md_check.directives import suppression_for
-from md_check.document import Document, discover
+from md_check.document import Document, FileEncoding, discover
 from md_check.finding import rule_admitted
 from md_check.providers import content, style_markdownlint
 from md_check.providers.base import CheckContext
@@ -219,7 +225,7 @@ def run_format(
     if not documents:
         return 0
     display = {doc.absolute_path: doc.path for doc in documents}
-    originals = {doc.absolute_path: doc.path.read_bytes() for doc in documents}
+    encodings = {doc.absolute_path: doc.encoding for doc in documents}
     original_texts = {doc.absolute_path: doc.text for doc in documents}
     docs = documents
     engine_armed = config.format.markdownlint_fix and bool(runtimes)
@@ -236,9 +242,10 @@ def run_format(
             runtimes=runtimes,
         )
         final.update(style_markdownlint.fix_documents(docs, context))
-    changed = {
+    rewritten = {
         absolute: text for absolute, text in final.items() if text != original_texts[absolute]
     }
+    changed = _keep_decodable(rewritten, documents, display, notify)
     if check:
         lines = [f"would reformat: {display[absolute]}" for absolute in sorted(changed)]
         if lines:
@@ -253,7 +260,7 @@ def run_format(
         )
         return 1 if changed else 0
     for absolute, text in sorted(changed.items()):
-        _write(display[absolute], text, originals[absolute])
+        _write(display[absolute], text, encodings[absolute])
     if changed:
         notify(f"reformatted {len(changed)} file{'' if len(changed) == 1 else 's'}")
     return 0
@@ -266,17 +273,27 @@ def _reparse_if_changed(doc: Document, text: str) -> Document:
     return Document(doc.path, text, math=doc.math)
 
 
-_UTF8_BOM = b"\xef\xbb\xbf"
+def _keep_decodable(
+    rewritten: dict[Path, str],
+    documents: list[Document],
+    display: dict[Path, Path],
+    notify: Callable[[str], None],
+) -> dict[Path, str]:
+    """The rewrites to keep: minus the documents whose bytes did not decode
+    cleanly — each of those earns a warning and stays as written."""
+    decodable = {doc.absolute_path for doc in documents if doc.decodable}
+    codecs = {doc.absolute_path: doc.encoding.codec for doc in documents}
+    for absolute in sorted(set(rewritten) - decodable):
+        notify(
+            f"warning: left {display[absolute]} as written — its bytes are not clean "
+            f"{codecs[absolute]} text, and a rewrite would change what they say"
+        )
+    return {absolute: text for absolute, text in rewritten.items() if absolute in decodable}
 
 
-def _write(path: Path, text: str, original: bytes) -> None:
-    """Write formatted text, keeping the original file's BOM and line ending."""
-    data = text.encode("utf-8")
-    if b"\r\n" in original:
-        data = data.replace(b"\n", b"\r\n")
-    if original.startswith(_UTF8_BOM):
-        data = _UTF8_BOM + data
-    path.write_bytes(data)
+def _write(path: Path, text: str, encoding: FileEncoding) -> None:
+    """Write formatted text back in the file's own encoding."""
+    path.write_bytes(encoding.encode(text))
 
 
 def _render_diff(path: Path, original: str, new: str) -> str:

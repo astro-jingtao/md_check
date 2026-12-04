@@ -66,6 +66,20 @@ class TestExitCodes:
         assert "1 warning" in out
 
 
+class TestFileEncodings:
+    def test_utf16_file_is_read_by_its_byte_order_mark(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"\xff\xfe" + "# 标题\n\n[missing](gone.md)\n".encode("utf-16-le"))
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["--json", "--config", str(config), str(doc)])
+        findings = json.loads(capsys.readouterr().out)["findings"]
+        assert code == 1
+        assert [(finding["rule"], finding["line"]) for finding in findings] == [
+            ("reference.link-missing", 3)
+        ]
+
+
 class TestLayers:
     def test_layer_selection_skips_reference(self, tmp_path, capsys):
         code, out = run(
