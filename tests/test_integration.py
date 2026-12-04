@@ -411,13 +411,15 @@ class TestDiscoveredConfigPolicy:
 
     DISCOVERED = {"sub/.markdownlint.json": '{"MD009": false}'}
     DOCS = {"sub/doc.md": "# Sub\n\ntrailing   \n", "root.md": "# Root\n\ntrailing   \n"}
+    # Findings show a discovered path with the platform's own separator.
+    SUB_DOC = os.path.join("sub", "doc.md")
 
     def test_check_ignores_discovered_config_and_warns(self, project):
         code, out, err = project("", self.DISCOVERED, self.DOCS, ["check", "."])
         assert code == 0
         md009_lines = [line for line in out.splitlines() if "MD009" in line]
         assert len(md009_lines) == 2  # the embedded settings govern both files
-        assert {"root.md", "sub\\doc.md"} == {line.split(":")[0] for line in md009_lines}
+        assert {"root.md", self.SUB_DOC} == {line.split(":")[0] for line in md009_lines}
         warnings = [line for line in err.splitlines() if "warning: discovered" in line]
         assert len(warnings) == 1
         assert ".markdownlint.json" in err
@@ -427,7 +429,7 @@ class TestDiscoveredConfigPolicy:
         code, out, err = project("", self.DISCOVERED, self.DOCS, ["format", "--check", "."])
         assert code == 1
         would = [line for line in out.splitlines() if "would reformat" in line]
-        assert would == ["would reformat: root.md", "would reformat: sub\\doc.md"]
+        assert would == ["would reformat: root.md", f"would reformat: {self.SUB_DOC}"]
         assert "warning: discovered" in err
 
     def test_format_without_the_engine_still_formats_discovered_files(self, project, tmp_path):
