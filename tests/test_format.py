@@ -799,6 +799,11 @@ class TestParagraphFormatEdgeCases:
                 "[a]: https://example.com\nfirst\nsecond\n",
                 "[a]: https://example.com\nfirst second\n",
             ),
+            # A definition whose destination or title sits on its own line
+            # is not a wrap: its lines stay, the paragraph's join.
+            ("[a]:\n/b\n\none\ntwo\n", "[a]:\n/b\n\none two\n"),
+            ('[a]:\n/b\n"title"\n\none\ntwo\n', '[a]:\n/b\n"title"\n\none two\n'),
+            ("[a]:\n/b\ntext line\nmore\n", "[a]:\n/b\ntext line more\n"),
             # Inline spans across line breaks
             ("see `code\n  span` here\n", "see `code   span` here\n"),
             ("see `code  \nspan` here\n", "see `code   span` here\n"),

@@ -440,6 +440,13 @@ class TestParagraphMultiline:
         assert [f.line for f in self.wrapped(tmp_path, "para\n<span>inline</span>\n")] == [1]
         assert [f.line for f in self.wrapped(tmp_path, "para\n[a]: https://example.com\n")] == [1]
 
+    def test_multiline_link_definitions_are_not_wrapped_paragraphs(self, tmp_path):
+        # Label, destination, and title may each sit on its own line.
+        assert [f.line for f in self.wrapped(tmp_path, "[a]:\n/b\n\none\ntwo\n")] == [4]
+        assert self.wrapped(tmp_path, '[a]:\n/b\n"title"\n\n[b]:\n  /c\n') == []
+        # The text after the definitions is the paragraph: joined like any other.
+        assert [f.line for f in self.wrapped(tmp_path, "[foo]: /url\n===\n[foo]\n")] == [2]
+
     def test_tabs_and_multiline_inline_html_exempt(self, tmp_path):
         assert self.wrapped(tmp_path, "one\t\ntwo\n") == []
         assert self.wrapped(tmp_path, "a\tb\nc\n") == []

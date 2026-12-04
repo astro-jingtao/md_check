@@ -50,6 +50,15 @@ class TestLinkTargets:
         (tmp_path / "my file.md").write_text("# F\n", encoding="utf-8")
         assert rules(tmp_path, "[go](<my file.md>)\n") == []
 
+    def test_definition_with_destination_on_its_own_line_resolves(self, tmp_path):
+        # CommonMark lets the destination (and the title) move to the next
+        # line; the reference link still points at the file.
+        assert rules(tmp_path, "[x][guide]\n\n[guide]:\nmissing-file.md\n") == [
+            "reference.link-missing"
+        ]
+        (tmp_path / "target.md").write_text("# T\n", encoding="utf-8")
+        assert rules(tmp_path, '[x][guide]\n\n[guide]:\n   target.md\n"the title"\n') == []
+
 
 class TestPathCase:
     def test_case_mismatch_warns_but_resolves(self, tmp_path):

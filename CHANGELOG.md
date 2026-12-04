@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The document scan reads a link reference definition the way CommonMark does: the destination and the title may each sit on the line after the label (`[guide]:`, the URL on the next line, the title on a third), and the label and the title may themselves run over several lines. Such a definition used to scan as a wrapped paragraph — its reference links stayed unresolved, so a `[text][guide]` link to a missing file was never reported, and `content.paragraph-multiline` flagged the definition's lines while `mdc format` joined them. A definition that is complete when a `===` or `---` line arrives is peeled off first, so the underline belongs to the text after it (`[foo]: /url`, `bar`, `===` is a definition and an H1 `bar`) or starts a block of its own; a label that never got its destination stays paragraph text and takes the underline as its heading.
+
 - Documents are read by their byte-order mark: a UTF-16 or UTF-32 file (either endianness) decodes as written for check and format alike, and `mdc format` writes every file back the way it was read — same mark, same encoding, same line-ending style (LF, CRLF, or CR), so a UTF-16 CRLF file stays exactly that. A file whose bytes do not decode cleanly (invalid sequences, or a NUL — UTF-16 text carrying no mark) is never rewritten: format leaves it as written with one warning per file, in every mode, and `--check` does not list it.
 
 - `mdc format` now preserves a leading UTF-8 BOM (`EF BB BF`) when rewriting files, across both md-check's own formatters and markdownlint's fixers (matching existing CRLF preservation).

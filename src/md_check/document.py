@@ -10,8 +10,9 @@ lines they came from. The scan reproduces the CommonMark behaviors the
 rules read: fence and code-span pairing, setext headings, the ``$$``
 block grammar (raw-slice content, blank-line abort), the strict inline
 ``$`` pairing (including its position-zero wraparound quirk), paragraph
-interruption (``$$`` blocks and indented code never interrupt), and
-link destinations as written (backslash escapes resolved). Frontmatter
+interruption (``$$`` blocks and indented code never interrupt), link
+reference definitions across their label, destination, and title lines,
+and link destinations as written (backslash escapes resolved). Frontmatter
 is an exclusion zone by
 construction — the scan starts after the block, so its body yields no
 headings, links, math, or fences.
@@ -1163,7 +1164,17 @@ class _Scanner:
         a ``>`` in it opens a nested quote, while the same marker in the
         raw line is the quote the paragraph already sits in.
         """
-        if (match := _SETEXT_RE.match(content)) is not None and not self._para_is_defs():
+        if (match := _SETEXT_RE.match(content)) is not None:
+            # The definitions complete so far leave the paragraph now: a
+            # setext underline needs heading text under it, and a
+            # paragraph that was all definitions leaves none — the line
+            # then starts a block of its own (a thematic break, or a
+            # paragraph line a following line continues).
+            self._peel_link_defs(self.para)
+            if not self.para.lines:
+                self.units.remove(self.para)
+                self.para = None
+                return index  # re-dispatch the line as a block start
             level = 1 if match.group(1)[0] == "=" else 2
             self._register_setext(level, index)
             self._close_para()
@@ -1182,14 +1193,6 @@ class _Scanner:
         self.para.kind = "heading"
         self.headings.append(_HeadingDraft(level, self.para.first_line + 1, id(self.para)))
 
-    def _para_is_defs(self) -> bool:
-        """True when every paragraph line so far is a link definition."""
-        assert self.para is not None
-        lines = self.para.content.split("\n")
-        if not lines:
-            return False
-        return all(_parse_link_def(line) is not None for line in lines)
-
     def _open_para(self, index: int, content: str, column: int) -> None:
         base = self._raw_at(index, column)
         self.para = _ProseUnit(content, index, [(index, base, None)])
@@ -1204,30 +1207,32 @@ class _Scanner:
     def _close_para(self) -> None:
         if self.para is None:
             return
-        self._strip_link_defs(self.para)
+        self._peel_link_defs(self.para)
         self.para = None
 
-    def _strip_link_defs(self, unit: _ProseUnit) -> None:
-        """Peel leading link reference definitions off a closing paragraph."""
-        lines = unit.content.split("\n")
-        consumed = 0
-        while consumed < len(lines):
-            definition = _parse_link_def(lines[consumed])
-            if definition is None:
-                break
-            self._keep_def(definition)
-            consumed += 1
-        if consumed:
-            unit.content = "\n".join(lines[consumed:])
-            unit.lines = unit.lines[consumed:]
-            if unit.lines:
-                unit.first_line = unit.lines[0][0]
+    def _peel_link_defs(self, unit: _ProseUnit) -> None:
+        """Peel the link reference definitions opening a paragraph off it.
 
-    def _keep_def(self, definition: tuple[str, str]) -> bool:
-        """Record one definition; leading defs always peel off."""
-        label, dest = definition
-        self.link_defs.setdefault(_ref_key(_unescape_label(label)), _unescape_label(dest))
-        return True
+        The definitions leave for the link table, and the paragraph keeps
+        what follows them: its first line moves to the remainder's, and a
+        paragraph that was all definitions keeps no line at all (it is no
+        paragraph then — nothing inline is scanned for it).
+        """
+        definitions, end = _link_def_prefix(unit.content)
+        if not definitions:
+            return
+        for label, destination in definitions:
+            self._keep_def(label, destination)
+        consumed = unit.content.count("\n", 0, end) + 1
+        unit.content = unit.content[end + 1 :]
+        unit.lines = unit.lines[consumed:]
+        if unit.lines:
+            unit.first_line = unit.lines[0][0]
+
+    def _keep_def(self, label: str, destination: str) -> None:
+        """Record one already-unescaped definition; the first one defining
+        a label wins."""
+        self.link_defs.setdefault(_ref_key(label), destination)
 
     # -- block starts ----------------------------------------------------------
 
@@ -1625,27 +1630,196 @@ def _table_shape_matches(header: str, delim: str) -> bool:
 _DELIM_CELL_RE = re.compile(r"^:?-+:?$")
 
 
-def _parse_link_def(line: str) -> tuple[str, str] | None:
-    """One ``[label]: destination`` line, or None."""
-    match = re.match(r"^ {0,3}\[((?:\\.|[^\[\]])+)\]:", line)
-    if match is None:
+def _link_def_prefix(content: str) -> tuple[list[tuple[str, str]], int]:
+    """The link reference definitions opening a paragraph's content, and
+    the offset where they end — on the line ending after the last one, or
+    at the content's end.
+
+    Definitions follow one another without a blank line between them; the
+    scan stops at the first line that opens none, and that line with
+    everything after it is the paragraph.
+    """
+    definitions: list[tuple[str, str]] = []
+    pos = 0
+    end = 0
+    while (definition := _link_def_at(content, pos)) is not None:
+        label, destination, end = definition
+        definitions.append((label, destination))
+        if end >= len(content):
+            break
+        pos = end + 1
+    return definitions, end
+
+
+def _link_def_at(content: str, pos: int) -> tuple[str, str, int] | None:
+    """One link reference definition opening at ``pos``, a line start of a
+    paragraph's content: ``(label, destination, end)`` — ``end`` sits on
+    the line ending after the definition, or at the content's end — or
+    None when no definition opens there.
+
+    The CommonMark grammar: up to three spaces of indentation, a label, a
+    colon, a destination, and an optional title — each of the last two
+    free to move to the next line across one line ending — with nothing
+    but whitespace after it. The label and the title may themselves run
+    over several lines.
+    """
+    found = _label_at(content, pos)
+    if found is None:
         return None
-    label = re.sub(r"\\(.)", r"\1", match.group(1))
-    rest = line[match.end() :].strip()
-    if rest.startswith("<"):
-        close = rest.find(">")
-        if close < 0:
-            return None
-        destination, remainder = rest[1:close], rest[close + 1 :].strip()
-    else:
-        parts = rest.split(None, 1)
-        if not parts:
-            return None
-        destination = parts[0]
-        remainder = parts[1] if len(parts) > 1 else ""
-    if remainder and not re.match(r"""^(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\))\s*$""", remainder):
+    label, pos = found
+    if (pos := _past_gap(content, pos)) is None:
         return None
-    return label, destination
+    destination, pos = _destination_at(content, pos)
+    if destination is None:
+        return None
+    if (end := _definition_end(content, pos)) is None:
+        return None
+    return _unescape_label(label), destination, end
+
+
+def _label_at(content: str, pos: int) -> tuple[str, int] | None:
+    """The link label opening at ``pos`` — after up to three spaces of
+    indentation — and the position past its closing ``]:``, or None when
+    none does: a label holds no unescaped bracket, at least one character
+    that is not whitespace, and at most 999 characters."""
+    start = pos
+    while pos < len(content) and content[pos] == " ":
+        pos += 1
+    if pos - start > 3 or content[pos : pos + 1] != "[":
+        return None
+    label_end = _label_end(content, pos)
+    if label_end is None or content[label_end + 1 : label_end + 2] != ":":
+        return None
+    label = content[pos + 1 : label_end]
+    if len(label) > 999 or not label.strip():
+        return None
+    return label, label_end + 2
+
+
+def _label_end(content: str, pos: int) -> int | None:
+    """The ``]`` closing the link label that opens at ``pos``, or None
+    when an unescaped ``[`` intervenes or the bracket never closes."""
+    index = pos + 1
+    while index < len(content):
+        char = content[index]
+        if char == "\\":
+            index += 2
+        elif char == "[":
+            return None
+        elif char == "]":
+            return index
+        else:
+            index += 1
+    return None
+
+
+def _past_gap(content: str, pos: int) -> int | None:
+    """Past the whitespace a definition allows between its parts — spaces,
+    tabs, and at most one line ending — or None when nothing follows."""
+    pos = _past_blanks(content, pos)
+    if pos < len(content) and content[pos] == "\n":
+        pos = _past_blanks(content, pos + 1)
+    if pos >= len(content) or content[pos] == "\n":
+        return None
+    return pos
+
+
+def _past_blanks(content: str, pos: int) -> int:
+    """Past the spaces and tabs at ``pos``."""
+    while pos < len(content) and content[pos] in " \t":
+        pos += 1
+    return pos
+
+
+def _destination_at(content: str, pos: int) -> tuple[str | None, int]:
+    """The link destination at ``pos`` and the position after it —
+    ``(None, pos)`` when none fits."""
+    if content[pos] == "<":
+        return _pointy_destination_at(content, pos)
+    return _bare_destination_at(content, pos)
+
+
+def _pointy_destination_at(content: str, pos: int) -> tuple[str | None, int]:
+    """``<…>``: anything but a line ending or an unescaped angle bracket."""
+    index = pos + 1
+    while index < len(content):
+        char = content[index]
+        if char == "\n" or char == "<":
+            return None, pos
+        if char == ">":
+            return _unescape_label(content[pos + 1 : index]), index + 1
+        index += 2 if char == "\\" and _escapes(content, index) else 1
+    return None, pos
+
+
+def _bare_destination_at(content: str, pos: int) -> tuple[str | None, int]:
+    """A bare destination: to the next control character or space, with
+    parentheses only escaped or balanced, and never empty."""
+    index = pos
+    depth = 0
+    while index < len(content):
+        char = content[index]
+        if char == "\\":
+            index += 2 if _escapes(content, index) else 1
+            continue
+        if char in " \t\n" or ord(char) < 0x20 or char == "\x7f":
+            break
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == 0:
+                break
+            depth -= 1
+        index += 1
+    if index == pos or depth != 0:
+        return None, pos
+    return _unescape_label(content[pos:index]), index
+
+
+def _escapes(content: str, pos: int) -> bool:
+    """True when the backslash at ``pos`` escapes the character after it —
+    a line ending is never escaped, so it still ends what is being read."""
+    return content[pos + 1 : pos + 2] not in ("", "\n")
+
+
+def _definition_end(content: str, pos: int) -> int | None:
+    """Where a definition whose destination ends at ``pos`` ends: past an
+    optional title, on the line ending after it or at the content's end.
+    None when a character follows the destination on its own line, or
+    follows the title on its — nothing but whitespace may."""
+    if (title_end := _title_after(content, pos)) is not None:
+        end = _past_blanks(content, title_end)
+        if end >= len(content) or content[end] == "\n":
+            return end
+    end = _past_blanks(content, pos)
+    return end if end >= len(content) or content[end] == "\n" else None
+
+
+def _title_after(content: str, pos: int) -> int | None:
+    """The position past a link title separated from ``pos`` by whitespace
+    (spaces, tabs, or one line ending), or None when none follows."""
+    length = len(content)
+    start = pos
+    pos = _past_blanks(content, pos)
+    separated = pos > start
+    if pos < length and content[pos] == "\n":
+        pos = _past_blanks(content, pos + 1)
+        separated = True
+    if not separated or content[pos : pos + 1] not in "\"'(":
+        return None
+    closer = ")" if content[pos] == "(" else content[pos]
+    index = pos + 1
+    while index < length:
+        char = content[index]
+        if char == "\\":
+            index += 2
+        elif char == closer:
+            return index + 1
+        elif char == "(" and closer == ")":
+            return None
+        else:
+            index += 1
+    return None
 
 
 # ---------------------------------------------------------------------------

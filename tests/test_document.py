@@ -391,6 +391,185 @@ class TestScannerSemantics:
         assert doc._scanner.link_defs == {"a": "https://example.com"}
 
 
+class TestLinkReferenceDefinitions:
+    """CommonMark's link reference definition grammar: which lines define
+    a label, and what the lines after them are."""
+
+    def scan(self, tmp_path, text: str):
+        doc = write_doc(tmp_path, "a.md", text)
+        paragraphs = [(p.lines[0][0] + 1, p.content) for p in iter_paragraphs(doc)]
+        return (
+            doc._scanner.link_defs,
+            paragraphs,
+            [(h.level, h.text, h.line) for h in doc.headings()],
+        )
+
+    @pytest.mark.parametrize(
+        ("text", "defs", "paragraphs"),
+        [
+            # Each paragraph left once the definitions peeled off: (first line, content).
+            ('[foo]: /url "title"\n\n[foo]\n', {"foo": "/url"}, [(3, "[foo]")]),
+            (
+                "   [foo]: \n      /url  \n           'the title'  \n\n[foo]\n",
+                {"foo": "/url"},
+                [(5, "[foo]")],
+            ),
+            (
+                "[Foo*bar\\]]:my_(url) 'title (with parens)'\n\n[Foo*bar\\]]\n",
+                {"foo*bar]": "my_(url)"},
+                [(3, "[Foo*bar\\]]")],
+            ),
+            (
+                "[Foo bar]:\n<my url>\n'title'\n\n[Foo bar]\n",
+                {"foo bar": "my url"},
+                [(5, "[Foo bar]")],
+            ),
+            # A title may run over lines, but not over a blank line.
+            (
+                "[foo]: /url '\ntitle\nline1\nline2\n'\n\n[foo]\n",
+                {"foo": "/url"},
+                [(7, "[foo]")],
+            ),
+            (
+                "[foo]: /url 'title\n\nwith blank line'\n\n[foo]\n",
+                {},
+                [(1, "[foo]: /url 'title"), (3, "with blank line'"), (5, "[foo]")],
+            ),
+            # The destination may move to the next line, not past a blank one.
+            ("[foo]:\n/url\n\n[foo]\n", {"foo": "/url"}, [(4, "[foo]")]),
+            ('[foo]:\n/url\n"title"\n\n[foo]\n', {"foo": "/url"}, [(5, "[foo]")]),
+            ("[foo]:\n    /url\n\n[foo]\n", {"foo": "/url"}, [(4, "[foo]")]),
+            ("[foo]:\n\n[foo]\n", {}, [(1, "[foo]:"), (3, "[foo]")]),
+            ("[foo]:\n#\n\n[foo]\n", {}, [(1, "[foo]:"), (4, "[foo]")]),
+            ("[foo]: <>\n\n[foo]\n", {"foo": ""}, [(3, "[foo]")]),
+            # A title needs whitespace between it and the destination.
+            (
+                "[foo]: <bar>(baz)\n\n[foo]\n",
+                {},
+                [(1, "[foo]: <bar>(baz)"), (3, "[foo]")],
+            ),
+            (
+                '[foo]: /url\\bar\\*baz "foo\\"bar\\baz"\n\n[foo]\n',
+                {"foo": "/urlbar*baz"},
+                [(3, "[foo]")],
+            ),
+            ("[foo]\n\n[foo]: url\n", {"foo": "url"}, [(1, "[foo]")]),
+            ("[foo]\n\n[foo]: first\n[foo]: second\n", {"foo": "first"}, [(1, "[foo]")]),
+            ("[FOO]: /url\n\n[Foo]\n", {"foo": "/url"}, [(3, "[Foo]")]),
+            ("[ΑΓΩ]: /φου\n\n[αγω]\n", {"αγω": "/φου"}, [(3, "[αγω]")]),
+            ("[foo]: /url\n", {"foo": "/url"}, []),
+            # A label may run over lines too.
+            ("[\nfoo\n]: /url\nbar\n", {"foo": "/url"}, [(4, "bar")]),
+            # Nothing but whitespace may follow the definition.
+            (
+                '[foo]: /url "title" ok\n\n[foo]\n',
+                {},
+                [(1, '[foo]: /url "title" ok'), (3, "[foo]")],
+            ),
+            (
+                '[foo]: /url\n"title" ok\n\n[foo]\n',
+                {"foo": "/url"},
+                [(2, '"title" ok'), (4, "[foo]")],
+            ),
+            (
+                '[foo]: /url\n"title"\nok\n\n[foo]\n',
+                {"foo": "/url"},
+                [(3, "ok"), (5, "[foo]")],
+            ),
+            # Indented four spaces is code; three is the limit before a label.
+            (
+                '    [foo]: /url "title"\n\n[foo]\n',
+                {},
+                [(3, "[foo]")],
+            ),
+            (
+                "[foo]: /url\n    [bar]: /baz\n\n[bar]\n",
+                {"foo": "/url"},
+                [(2, "    [bar]: /baz"), (4, "[bar]")],
+            ),
+            # A definition cannot interrupt a paragraph.
+            ("Foo\n[bar]: /baz\n\n[bar]\n", {}, [(1, "Foo\n[bar]: /baz"), (4, "[bar]")]),
+            ("# [Foo]\n[foo]: /url\n> bar\n", {"foo": "/url"}, [(3, "bar")]),
+            (
+                '[foo]: /foo-url "foo"\n[bar]: /bar-url\n  "bar"\n[baz]: /baz-url\n\n[foo], [bar], [baz]\n',
+                {"foo": "/foo-url", "bar": "/bar-url", "baz": "/baz-url"},
+                [(6, "[foo], [bar], [baz]")],
+            ),
+            # Inside containers, across a lazy line included.
+            ("> [foo]:\n/url\n\n[foo]\n", {"foo": "/url"}, [(4, "[foo]")]),
+            ("- [foo]:\n  /url\n\n[foo]\n", {"foo": "/url"}, [(4, "[foo]")]),
+            # Labels: non-blank, bracketed once, at most 999 characters.
+            ("[ ]: /url\n\n[ ]\n", {}, [(1, "[ ]: /url"), (3, "[ ]")]),
+            ("[]: /url\n\n[foo]\n", {}, [(1, "[]: /url"), (3, "[foo]")]),
+            (
+                "[foo [bar]]: /url\n\n[foo [bar]]\n",
+                {},
+                [(1, "[foo [bar]]: /url"), (3, "[foo [bar]]")],
+            ),
+            (
+                "[" + "a" * 1000 + "]: /url\n\n[foo]\n",
+                {},
+                [(1, "[" + "a" * 1000 + "]: /url"), (3, "[foo]")],
+            ),
+            # Destinations: parentheses balanced or escaped, no control characters.
+            (
+                "[foo]: /url(unclosed\n\n[foo]\n",
+                {},
+                [(1, "[foo]: /url(unclosed"), (3, "[foo]")],
+            ),
+            ("[foo]: /url\\(x\n\n[foo]\n", {"foo": "/url(x"}, [(3, "[foo]")]),
+            ("[foo]: /url(a(b(c)d)e)\n\n[foo]\n", {"foo": "/url(a(b(c)d)e)"}, [(3, "[foo]")]),
+            ("[foo]: <a(b>\n\n[foo]\n", {"foo": "a(b"}, [(3, "[foo]")]),
+            ("[foo]: <abcdefg>\n\n[foo]\n", {"foo": "abcdefg"}, [(3, "[foo]")]),
+            ("[foo]: <a\\>b>\n\n[foo]\n", {"foo": "a>b"}, [(3, "[foo]")]),
+            ("[foo]: <a<b>\n\n[foo]\n", {}, [(1, "[foo]: <a<b>"), (3, "[foo]")]),
+            (
+                "[foo]: <a\nb>\n\n[foo]\n",
+                {},
+                [(1, "[foo]: <a\nb>"), (4, "[foo]")],
+            ),
+            (
+                "[foo]: /ur\x01l\n\n[foo]\n",
+                {},
+                [(1, "[foo]: /ur\x01l"), (3, "[foo]")],
+            ),
+        ],
+    )
+    def test_definition_grammar(self, tmp_path, text, defs, paragraphs):
+        assert self.scan(tmp_path, text)[:2] == (defs, paragraphs)
+
+    def test_underline_after_complete_definitions(self, tmp_path):
+        # A definition is no heading text, so the underline line is an
+        # ordinary line — one the next line continues...
+        defs, paragraphs, headings = self.scan(tmp_path, "[foo]: /url\n===\n[foo]\n")
+        assert (defs, paragraphs, headings) == ({"foo": "/url"}, [(2, "===\n[foo]")], [])
+        # ...or a thematic break...
+        assert self.scan(tmp_path, "[foo]: /url\n---\n[foo]\n") == (
+            {"foo": "/url"},
+            [(3, "[foo]")],
+            [],
+        )
+        # ...and text after the definitions takes the underline, from its own line.
+        defs, paragraphs, headings = self.scan(tmp_path, "[foo]: /url\nbar\n===\n[foo]\n")
+        assert (defs, paragraphs) == ({"foo": "/url"}, [(4, "[foo]")])
+        assert headings == [(1, "bar", 2)]
+
+    def test_underline_after_label_alone(self, tmp_path):
+        # A label that never got its destination is paragraph text: the
+        # underline closes it as a heading, as the reference
+        # implementations do, and a dash line of any length underlines.
+        for text, level in (
+            ("[foo]:\n===\n\n[foo]\n", 1),
+            ("[foo]:\n--\n\n[foo]\n", 2),
+            ("[foo]:\n---\n\n[foo]\n", 2),
+        ):
+            defs, _, headings = self.scan(tmp_path, text)
+            assert defs == {}
+            assert [(h[0], h[2]) for h in headings] == [(level, 1)]
+        # `$$` opens no CommonMark block, so it is the destination.
+        assert self.scan(tmp_path, "[foo]:\n$$\n\n[foo]\n")[0] == {"foo": "$$"}
+
+
 class TestParagraphBlocks:
     """Paragraph leaf blocks mapped onto raw lines: what is one and what is not."""
 
