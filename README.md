@@ -69,7 +69,7 @@ The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's Ma
 | Content | `content.paragraph-multiline` | built-in | a paragraph written over more than one source line (off by default); `mdc format` joins the lines, an intentional hard line break keeping its line |
 | Content | `content.image-alt-short` | built-in | image alt text shorter than `alt_min_length` (markdownlint's MD045 covers only an absent alt) |
 
-Every rule carries an example, its default severity, its configuration switches, and its format story (whether `mdc format` fixes it, and whether that fix is on by default) in **[docs/rules.md](docs/rules.md)** — including the markdownlint MD051 / `reference.anchor-missing` overlap on same-file fragments. Required headings are markdownlint's MD043; lint runs at markdownlint's own defaults (for example MD013 line length 80) until tuned under `[global.lint.markdownlint.config]`.
+Every rule carries an example, its default severity, its configuration switches, and its format story (whether `mdc format` fixes it, and whether that fix is on by default) in **[docs/rules.md](docs/rules.md)** — including the markdownlint MD051 / `reference.anchor-missing` overlap on same-file fragments. Required headings take either tool: markdownlint's MD043 for a document's whole heading sequence, `content.required-title` for one heading that must be present, at a given level or under a given parent. Lint runs at markdownlint's own defaults (for example MD013 line length 80) until tuned under `[global.lint.markdownlint.config]`.
 
 ## Configuration
 
@@ -141,4 +141,4 @@ ruff check . && ruff format --check .
 
 ## Status
 
-Early development (0.1.x). Planned: lychee URL backend as an option, CI matrix, PyPI release. The npm package versions are pinned in `src/md_check/runtime/npmpkg.py` and verified by the integration tests.
+Early development (0.1.x). Planned: lychee URL backend as an option, PyPI release. The npm package versions are pinned in `src/md_check/runtime/npmpkg.py` and verified by the integration tests.
