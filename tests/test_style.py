@@ -204,8 +204,8 @@ class TestDiscoveredConfigs:
         }
 
     def test_walk_stops_at_the_root_boundary(self, tmp_path):
-        # The engine's parent walk stops at the invocation root (or its
-        # ancestors): a config at that level is seen for out-of-tree files
+        # The walk for leftover config files stops at the invocation root (or
+        # its ancestors): a config at that level is seen for out-of-tree files
         # but never for files under the root.
         config = tmp_path / ".markdownlint.yml"
         config.write_text("{}", encoding="utf-8")
