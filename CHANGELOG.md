@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `mdc check` warns about a file whose bytes do not decode cleanly (invalid UTF-8, or UTF-16/UTF-32 text carrying no byte-order mark), as `mdc format` already did: one stderr warning per file, saying why and that the findings on it may be unreliable; the exit code is unchanged. The two warnings share one wording for the reason, and the mark-less UTF-16 case now names its actual cause (NUL bytes) instead of "not clean utf-8 text".
+
 - docs/rules.md spells out the `content.paragraph-multiline` interaction with markdownlint's MD009 at its default (`br_spaces = 2`): an intentional line end takes exactly two trailing spaces or a backslash — three or more trailing spaces are a hard break for the rule, but MD009's fixer strips them, and the next check then flags the two lines as a wrapped paragraph.
 
 - The architecture overview lives in docs/architecture.md — the module map, the check and format data flow, and the no-degradation contract; the README keeps a summary and links to it.

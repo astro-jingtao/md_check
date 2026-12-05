@@ -191,6 +191,9 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
         Document(path, math=effective_render(config, str(path)).dollar_math())
         for path in discover(paths, config.files.exclude)
     ]
+    for doc in documents:
+        if (problem := doc.decode_problem()) is not None:
+            notify(f"warning: {doc.path} — {problem}; findings on it may be unreliable")
 
     context = base.CheckContext(
         config=config,

@@ -1916,6 +1916,15 @@ class Document:
             for start, _, source, display in self._inline[id(unit)].math
         ]
 
+    def decode_problem(self) -> str | None:
+        """Why the text is not what the file says, or None when it is: bytes
+        that failed the codec (they became U+FFFD), or a NUL in the text."""
+        if self.decodable:
+            return None
+        if "\x00" in self.text:
+            return "its text holds NUL bytes (UTF-16 or UTF-32 without a byte-order mark reads this way)"
+        return f"its bytes are not clean {self.encoding.codec} text"
+
     @property
     def base_dir(self) -> Path:
         """Directory reference targets in this document resolve against."""

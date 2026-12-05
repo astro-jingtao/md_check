@@ -9,7 +9,7 @@ mdc check [paths ...] [--layers LIST] [--no-<layer>] [--json]
           [--config FILE] [--no-color] [--no-runtime-download]
 ```
 
-Checks Markdown documents and reports findings (see [rules.md](rules.md)). Directories are searched recursively for `.md` and `.markdown` files, skipping hidden and build directories; plain files are accepted whatever their suffix. `[global.files] exclude` patterns apply to discovered files (explicitly passed files are exempt).
+Checks Markdown documents and reports findings (see [rules.md](rules.md)). Directories are searched recursively for `.md` and `.markdown` files, skipping hidden and build directories; plain files are accepted whatever their suffix. `[global.files] exclude` patterns apply to discovered files (explicitly passed files are exempt). A file whose bytes do not decode cleanly (invalid UTF-8, or UTF-16/UTF-32 text carrying no byte-order mark — NUL bytes under UTF-8) earns one warning on stderr — `warning: <file> — its bytes are not clean utf-8 text; findings on it may be unreliable` — because its findings are computed over what md-check could read; the warning does not change the exit code.
 
 | Flag | Meaning |
 | --- | --- |

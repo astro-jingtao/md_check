@@ -79,6 +79,39 @@ class TestFileEncodings:
             ("reference.link-missing", 3)
         ]
 
+    def check_bytes(self, tmp_path, capsys, data: bytes) -> tuple[int, str, str]:
+        """Run mdc check over one file's bytes; return (code, stdout, stderr)."""
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(data)
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["--config", str(config), str(doc)])
+        captured = capsys.readouterr()
+        return code, captured.out, captured.err
+
+    def test_legacy_encoded_file_warns_and_keeps_the_exit_code(self, tmp_path, capsys):
+        # GBK bytes are not UTF-8: the rules ran over replacement characters,
+        # and the check says so on stderr instead of reporting garbage in silence.
+        code, _, err = self.check_bytes(
+            tmp_path, capsys, b"# T\n\n[missing](gone.md)\n" + "中文".encode("gbk") + b"\n"
+        )
+        assert code == 1  # the warning does not change the verdict
+        assert err == (
+            f"warning: {tmp_path / 'doc.md'} — its bytes are not clean utf-8 text; "
+            "findings on it may be unreliable\n"
+        )
+
+    def test_mark_less_utf16_file_warns_about_nul_bytes(self, tmp_path, capsys):
+        # UTF-16 text carrying no byte-order mark reads as UTF-8 with NULs.
+        code, _, err = self.check_bytes(tmp_path, capsys, "# T\n".encode("utf-16-le"))
+        assert code == 0
+        assert "warning: " in err
+        assert "its text holds NUL bytes" in err
+
+    def test_clean_file_warns_nothing(self, tmp_path, capsys):
+        code, _, err = self.check_bytes(tmp_path, capsys, b"\xff\xfe" + "# T\n".encode("utf-16-le"))
+        assert (code, err) == (0, "")
+
 
 class TestLayers:
     def test_layer_selection_skips_reference(self, tmp_path, capsys):

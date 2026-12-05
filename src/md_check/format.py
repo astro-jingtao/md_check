@@ -281,14 +281,13 @@ def _keep_decodable(
 ) -> dict[Path, str]:
     """The rewrites to keep: minus the documents whose bytes did not decode
     cleanly — each of those earns a warning and stays as written."""
-    decodable = {doc.absolute_path for doc in documents if doc.decodable}
-    codecs = {doc.absolute_path: doc.encoding.codec for doc in documents}
-    for absolute in sorted(set(rewritten) - decodable):
+    problems = {doc.absolute_path: doc.decode_problem() for doc in documents if not doc.decodable}
+    for absolute in sorted(set(rewritten) & problems.keys()):
         notify(
-            f"warning: left {display[absolute]} as written — its bytes are not clean "
-            f"{codecs[absolute]} text, and a rewrite would change what they say"
+            f"warning: left {display[absolute]} as written — {problems[absolute]}; "
+            "a rewrite would change what the file says"
         )
-    return {absolute: text for absolute, text in rewritten.items() if absolute in decodable}
+    return {absolute: text for absolute, text in rewritten.items() if absolute not in problems}
 
 
 def _write(path: Path, text: str, encoding: FileEncoding) -> None:

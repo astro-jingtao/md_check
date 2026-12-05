@@ -151,8 +151,10 @@ class TestWriteMode:
         code = main(["format", "--config", str(config), str(doc)])
         captured = capsys.readouterr()
         assert code == 0
-        assert captured.err.startswith(f"warning: left {doc} as written")
-        assert "not clean utf-8 text" in captured.err
+        assert captured.err == (
+            f"warning: left {doc} as written — its bytes are not clean utf-8 text; "
+            "a rewrite would change what the file says\n"
+        )
         assert doc.read_bytes() == original
 
     def test_undecodable_file_is_not_a_would_reformat(self, tmp_path, capsys):
