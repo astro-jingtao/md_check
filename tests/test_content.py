@@ -878,11 +878,12 @@ class TestLineEndingConvention:
 
     def test_crlf_convention_flags_lf_and_a_mixed_file(self, tmp_path):
         # A mixed file is not "all CRLF" although any CRLF spells CRLF for
-        # its own write-back; the rule judges every line ending it holds.
+        # its own write-back; the rule judges every line ending it holds and
+        # says the file is mixed.
         assert check_bytes(tmp_path, b"a\r\nb\n", CRLF) == [
             (
                 "content.line-ending-mismatch",
-                "file ends its lines with lf, crlf; the project line ending is crlf",
+                "file holds mixed line endings (lf and crlf); the project line ending is crlf",
             )
         ]
         assert check_bytes(tmp_path, b"a\r\nb\r\n", CRLF) == []
@@ -897,10 +898,16 @@ class TestLineEndingConvention:
         assert check_bytes(tmp_path, b"a\rb\nc\n", ContentConfig(line_ending="cr")) == [
             (
                 "content.line-ending-mismatch",
-                "file ends its lines with lf, cr; the project line ending is cr",
+                "file holds mixed line endings (lf and cr); the project line ending is cr",
             )
         ]
         assert check_bytes(tmp_path, b"a\rb\r", ContentConfig(line_ending="cr")) == []
+        assert check_bytes(tmp_path, b"a\r\nb\nc\r", ContentConfig(line_ending="lf")) == [
+            (
+                "content.line-ending-mismatch",
+                "file holds mixed line endings (lf, crlf, and cr); the project line ending is lf",
+            )
+        ]
 
     def test_convention_scopes_per_file(self, tmp_path):
         config = Config()

@@ -100,16 +100,27 @@ class FileEncoding:
         return self.codec + (" with a byte-order mark" if self.bom else "")
 
     @property
+    def mixed_endings(self) -> bool:
+        """Whether the file's text holds more than one line-ending style."""
+        return len(self.endings) > 1
+
+    @property
     def line_ending_names(self) -> str:
-        """The line-ending styles in words: ``lf``, ``crlf``, or ``lf, crlf``
-        for a mixed file."""
+        """The line-ending styles in words, joined: ``lf``, ``lf and crlf``,
+        ``lf, crlf, and cr``."""
         endings = self.endings or {self.newline}
-        return ", ".join(LINE_ENDING_NAMES[style] for style in sorted(endings))
+        names = [LINE_ENDING_NAMES[style] for style in LINE_ENDING_ORDER if style in endings]
+        if len(names) < 2:
+            return "".join(names)
+        separator = " and " if len(names) == 2 else ", and "
+        return ", ".join(names[:-1]) + separator + names[-1]
 
     def describe(self) -> str:
         """The whole spelling in words: ``utf-16-le with a byte-order
-        mark, crlf line endings``."""
-        return f"{self.name}, {self.line_ending_names} line endings"
+        mark, crlf line endings``; a file holding several styles says so —
+        ``utf-8, mixed lf and crlf line endings``."""
+        mixed = "mixed " if self.mixed_endings else ""
+        return f"{self.name}, {mixed}{self.line_ending_names} line endings"
 
 
 #: The line endings a document convention can name (``[global.content]
@@ -118,6 +129,13 @@ LINE_ENDING_STYLES: dict[str, str] = {"lf": "\n", "crlf": "\r\n", "cr": "\r"}
 
 #: The reverse of :data:`LINE_ENDING_STYLES`, for finding messages.
 LINE_ENDING_NAMES: dict[str, str] = {style: name for name, style in LINE_ENDING_STYLES.items()}
+
+#: The styles in the order they are named in words.
+LINE_ENDING_ORDER: tuple[str, ...] = (
+    LINE_ENDING_STYLES["lf"],
+    LINE_ENDING_STYLES["crlf"],
+    LINE_ENDING_STYLES["cr"],
+)
 
 
 def _split_mark(value: str) -> tuple[str, bool]:

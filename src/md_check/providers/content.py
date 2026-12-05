@@ -261,16 +261,23 @@ def _check_line_endings(doc: Document, content: ContentConfig) -> list[Finding]:
     endings = doc.encoding.endings
     if not endings or endings == frozenset({LINE_ENDING_STYLES[content.line_ending]}):
         return []
+    if doc.encoding.mixed_endings:
+        message = (
+            f"file holds mixed line endings ({doc.encoding.line_ending_names}); "
+            f"the project line ending is {content.line_ending}"
+        )
+    else:
+        message = (
+            f"file ends its lines with {doc.encoding.line_ending_names}; "
+            f"the project line ending is {content.line_ending}"
+        )
     return [
         Finding(
             file=str(doc.path),
             line=1,
             severity=Severity.WARN,
             rule=RULE_LINE_ENDING,
-            message=(
-                f"file ends its lines with {doc.encoding.line_ending_names}; "
-                f"the project line ending is {content.line_ending}"
-            ),
+            message=message,
         )
     ]
 

@@ -468,11 +468,11 @@ Reported as: `doc.md:1: warn: content.encoding-mismatch: file is utf-16-le with 
 
 ### `content.line-ending-mismatch` — built-in
 
-Flags a document whose lines end in anything but the project's line ending, declared with `[global.content] line_ending`: `lf`, `crlf`, or `cr`. A mixed file — some lines CRLF, others LF — is a mismatch whatever the convention and is reported naming every style it holds; a document with no line break at all has none to judge. `*`, the default, accepts any line ending: the rule reports nothing and the write-back keeps the file's own style. Declared, `mdc format` writes a flagged file with the declared line ending throughout, unless `[format] not_format` vetoes the fix. Per file: `[per-file."<glob>".content] line_ending = "crlf"`.
+Flags a document whose lines end in anything but the project's line ending, declared with `[global.content] line_ending`: `lf`, `crlf`, or `cr`. A mixed file — some lines CRLF, others LF — is a mismatch whatever the convention and is reported as mixed, naming every style it holds; a document with no line break at all has none to judge. `*`, the default, accepts any line ending: the rule reports nothing and the write-back keeps the file's own style. Declared, `mdc format` writes a flagged file with the declared line ending throughout, unless `[format] not_format` vetoes the fix. Per file: `[per-file."<glob>".content] line_ending = "crlf"`.
 
 ```toml
 [global.content]
 line_ending = "lf"
 ```
 
-Reported as: `doc.md:1: warn: content.line-ending-mismatch: file ends its lines with crlf; the project line ending is lf`; for a mixed file, `doc.md:1: warn: content.line-ending-mismatch: file ends its lines with lf, crlf; the project line ending is lf`.
+Reported as: `doc.md:1: warn: content.line-ending-mismatch: file ends its lines with crlf; the project line ending is lf`; for a mixed file, `doc.md:1: warn: content.line-ending-mismatch: file holds mixed line endings (lf and crlf); the project line ending is lf`.

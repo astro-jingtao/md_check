@@ -2,6 +2,7 @@
 
 ## 2026-12-06
 
+- Changed — a file holding several line-ending styles is named as mixed: the `--diff` storage line says `utf-8, mixed lf and crlf line endings`, and `content.line-ending-mismatch` says the file holds mixed line endings, naming every style.
 - Changed — `mdc format --diff` is a patch `git apply` accepts: hunks spell the bytes the write-back would write (a pure line-ending conversion is a whole-file patch, as `git diff` prints a byte change), a last line without a newline carries git's marker, and the headers name the document relative to the working directory. Workflow step 4 says so.
 - Changed — markdownlint is configured as a rule set next to md-check's own: its settings live under `[global.markdownlint]` (rule ids at that level, plus `default`, `extends`, `customRules`, `modulePaths`) and per-glob ones under `[per-file."<glob>".markdownlint]` — the former `[global.lint.markdownlint.config]` and `.lint.markdownlint` spellings stop with a hint. `[global.lint]` is the rule handling for every rule, md-check's own and markdownlint's; its `enabled` key is gone (`ignore = ["lint"]` turns markdownlint off, per file included). The configuration map, R4, and the severity fact say so.
 

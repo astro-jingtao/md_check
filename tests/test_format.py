@@ -379,7 +379,7 @@ class TestStorageConventions:
         doc = tmp_path / "doc.md"
         assert code == 1
         assert out == (
-            f"{doc}: utf-8, lf, crlf line endings -> utf-8, crlf line endings\n"
+            f"{doc}: utf-8, mixed lf and crlf line endings -> utf-8, crlf line endings\n"
             f"--- {doc}\n+++ {doc}\n@@ -1,3 +1 @@\n-one\r\n-two\n-three\r\n+one two three\r\n"
         )
         assert after == b"one\r\ntwo\nthree\r\n"
@@ -428,7 +428,7 @@ class TestStorageConventions:
         doc = tmp_path / "doc.md"
         assert (code, out) == (
             1,
-            f"{doc}: utf-8, lf, crlf line endings -> utf-8, crlf line endings\n"
+            f"{doc}: utf-8, mixed lf and crlf line endings -> utf-8, crlf line endings\n"
             f"--- {doc}\n+++ {doc}\n@@ -1,2 +1,2 @@\n a\r\n-b\n+b\r\n",
         )
 

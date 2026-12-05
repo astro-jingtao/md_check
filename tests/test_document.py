@@ -290,6 +290,24 @@ def stored_in(tmp_path, data: bytes, *encodings: FileEncoding) -> list[bool]:
     return [doc.stored_in(encoding) for encoding in encodings]
 
 
+class TestDescribe:
+    """A file's spelling in words; a file holding several line-ending
+    styles says it is mixed."""
+
+    @pytest.mark.parametrize(
+        ("data", "described"),
+        [
+            (b"a\nb\n", "utf-8, lf line endings"),
+            (b"a\r\nb\r\n", "utf-8, crlf line endings"),
+            (b"a\rb\r", "utf-8, cr line endings"),
+            (b"a\r\nb\n", "utf-8, mixed lf and crlf line endings"),
+            (b"a\r\nb\nc\r", "utf-8, mixed lf, crlf, and cr line endings"),
+        ],
+    )
+    def test_line_endings_in_words(self, data, described):
+        assert decode_document(data)[1].describe() == described
+
+
 class TestStoredIn:
     """A file is stored in an encoding exactly when its bytes are that
     encoding's mark plus its text in its codec, line endings as stored."""

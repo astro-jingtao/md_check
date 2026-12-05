@@ -328,7 +328,7 @@ class _Storage:
         although no line-ending convention asked for it — the write-back's
         own rule (any CRLF in the file spells CRLF throughout), which no
         check reports: a text change alone triggers it."""
-        return not self.line_convention and len(original.encoding.endings) > 1
+        return not self.line_convention and original.encoding.mixed_endings
 
 
 def _target_storage(config: Config, doc: Document) -> _Storage:
