@@ -461,7 +461,9 @@ def _converge(docs: list[Document], context: CheckContext) -> dict[Path, str]:
             context.notify(
                 f"warning: {doc.path} — formatting did not settle within "
                 f"{config.format.max_rounds} round{'' if config.format.max_rounds == 1 else 's'}; "
-                "the own formatters changed it after markdownlint's last pass — run format again"
+                "the own formatters changed it after markdownlint's last pass — run format "
+                "again to continue, or veto one family with not_format if two fixers keep "
+                "undoing each other"
             )
     return final
 

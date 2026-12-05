@@ -1244,7 +1244,8 @@ class TestConvergence:
         assert final[(tmp_path / "a.md").resolve()] == "# A\n" + "<f>\n<o>\n" * 3
         assert warnings == [
             f"warning: {tmp_path / name} — formatting did not settle within 3 rounds; "
-            "the own formatters changed it after markdownlint's last pass — run format again"
+            "the own formatters changed it after markdownlint's last pass — run format again "
+            "to continue, or veto one family with not_format if two fixers keep undoing each other"
             for name in ("a.md", "b.md")
         ]
 
