@@ -124,6 +124,7 @@ def _build_format_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print unified diffs instead of writing; exit 1 if any",
     )
+    parser.add_argument("--json", action="store_true", help="JSON report on stdout")
     parser.add_argument("--config", type=Path, help="path to .md-check.toml")
     parser.add_argument(
         "--no-runtime-download",
@@ -340,6 +341,7 @@ def _format_command(args: argparse.Namespace, notify: Callable[[str], None]) -> 
         config,
         check=args.check,
         diff=args.diff,
+        json=args.json,
         cache_root=root,
         runtimes=runtimes,
         notify=notify,

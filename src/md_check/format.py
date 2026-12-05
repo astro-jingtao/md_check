@@ -34,6 +34,8 @@ disable-all-then-enable, so exactly the selected rules fix.
 Leftover ``.markdownlint*`` files from earlier setups are not read by
 either flow; each distinct one earns a warning pointing at the migration
 path (:func:`md_check.providers.style_markdownlint.warn_discovered`).
+The warnings go to stderr, and under ``--json`` into the report as well
+(:func:`md_check.report.render_format_json`).
 """
 
 from __future__ import annotations
@@ -64,7 +66,7 @@ from md_check.finding import rule_admitted
 from md_check.providers import content, style_markdownlint
 from md_check.providers.base import CheckContext
 from md_check.providers.content import paragraph_joins
-from md_check.report import emit
+from md_check.report import emit, render_format_json
 from md_check.util import joined
 
 #: One own formatter: full document text in, full text out (identical when
@@ -242,6 +244,7 @@ def run_format(
     *,
     check: bool,
     diff: bool,
+    json: bool,
     cache_root: Path,
     runtimes: dict[str, Path],
     notify: Callable[[str], None],
@@ -251,9 +254,20 @@ def run_format(
     ``check`` and ``diff`` are mutually exclusive preview modes: nothing is
     kept, and the return is 1 when any document would change, 0 otherwise.
     The write mode returns 0 and reports how many files it rewrote.
+    ``json`` changes the report's encoding, not what format does: the
+    changed documents — each with its storage note and, under ``diff``,
+    its patch — and the run's warnings go to stdout as one JSON document
+    (the warnings reach stderr as well).
     """
+    warnings: list[str] = []
+
+    def report_and_notify(message: str) -> None:
+        warnings.append(message)
+        notify(message)
+
+    channel = report_and_notify if json else notify
     for warning in dead_would_format(config):
-        notify(warning)
+        channel(warning)
     documents = [
         Document(
             path,
@@ -262,46 +276,66 @@ def run_format(
         )
         for path in discover(paths, config.files.exclude)
     ]
-    if not documents:
-        return 0
-    originals = {doc.absolute_path: doc for doc in documents}
-    display = {absolute: doc.path for absolute, doc in originals.items()}
-    patch_paths = {absolute: _patch_path(doc.path) for absolute, doc in originals.items()}
-    storages = {absolute: _target_storage(config, doc) for absolute, doc in originals.items()}
+    targets = {
+        doc.absolute_path: _Target(doc, _target_storage(config, doc), _patch_path(doc.path))
+        for doc in documents
+    }
     docs = documents
     engine_armed = bool(runtimes)
     if engine_armed:
-        style_markdownlint.warn_discovered(docs, config, notify)
+        style_markdownlint.warn_discovered(docs, config, channel)
     docs = _apply_own_formatters(docs, config)
     final = {doc.absolute_path: doc.text for doc in docs}
     if engine_armed:
         context = CheckContext(
             config=config,
             documents=docs,
-            notify=notify,
+            notify=channel,
             cache_root=cache_root,
             runtimes=runtimes,
         )
         final.update(_converge(docs, context))
-    changed = _changed_documents(final, originals, storages, display, notify)
-    if check:
-        lines = [f"would reformat: {display[absolute]}" for absolute in sorted(changed)]
-        if lines:
-            emit("\n".join(lines))
-        return 1 if changed else 0
-    if diff:
+    changed = _changed_documents(final, targets, channel)
+    return _finish(
+        changed, targets, check=check, diff=diff, json=json, warnings=warnings, notify=notify
+    )
+
+
+def _finish(
+    changed: dict[Path, str],
+    targets: dict[Path, _Target],
+    *,
+    check: bool,
+    diff: bool,
+    json: bool,
+    warnings: list[str],
+    notify: Callable[[str], None],
+) -> int:
+    """Write the changed documents back (the write mode only), then report
+    them the way the mode asks and return the exit code: the JSON document,
+    ``would reformat`` lines, patches, or the write mode's ``reformatted``
+    line; 1 when a preview mode found documents that would change, 0
+    otherwise."""
+    ordered = sorted(changed.items())
+    if not (check or diff):
+        for absolute, text in ordered:
+            _write(targets[absolute].original.path, text, targets[absolute].storage.encoding)
+    if json:
         emit(
-            "".join(
-                _format_report(originals[absolute], storages[absolute], patch_paths[absolute], text)
-                for absolute, text in sorted(changed.items())
+            render_format_json(
+                [_json_entry(targets[absolute], text, diff=diff) for absolute, text in ordered],
+                warnings,
             )
         )
-        return 1 if changed else 0
-    for absolute, text in sorted(changed.items()):
-        _write(display[absolute], text, storages[absolute].encoding)
-    if changed:
+    elif check:
+        lines = [f"would reformat: {targets[absolute].original.path}" for absolute, _ in ordered]
+        if lines:
+            emit("\n".join(lines))
+    elif diff:
+        emit("".join(_format_report(targets[absolute], text) for absolute, text in ordered))
+    elif changed:
         notify(f"reformatted {len(changed)} file{'' if len(changed) == 1 else 's'}")
-    return 0
+    return 1 if (check or diff) and changed else 0
 
 
 @dataclass(frozen=True)
@@ -342,6 +376,16 @@ class _Storage:
         return not self.line_convention and original.encoding.mixed_endings
 
 
+@dataclass(frozen=True)
+class _Target:
+    """One document as format found it and how its write-back would store
+    it; ``patch_path`` is the spelling a patch header names."""
+
+    original: Document
+    storage: _Storage
+    patch_path: str
+
+
 def _target_storage(config: Config, doc: Document) -> _Storage:
     """How a document is written back.
 
@@ -367,11 +411,7 @@ def _target_storage(config: Config, doc: Document) -> _Storage:
 
 
 def _changed_documents(
-    final: dict[Path, str],
-    originals: dict[Path, Document],
-    storages: dict[Path, _Storage],
-    display: dict[Path, Path],
-    notify: Callable[[str], None],
+    final: dict[Path, str], targets: dict[Path, _Target], notify: Callable[[str], None]
 ) -> dict[Path, str]:
     """The documents format would write, with their final text: those whose
     text changed or whose storage a convention converts, where the bytes
@@ -382,34 +422,34 @@ def _changed_documents(
     and one whose text the convention's codec cannot carry."""
     changed: dict[Path, str] = {}
     for absolute, text in final.items():
-        original = originals[absolute]
-        storage = storages[absolute]
+        target = targets[absolute]
+        original, storage = target.original, target.storage
         due = text != original.text or storage.changes(original)
         if not original.decodable:
             if due or storage.constrains:
                 notify(
-                    f"warning: left {display[absolute]} as written — "
+                    f"warning: left {original.path} as written — "
                     f"{original.decode_problem()}; a rewrite would change what the file says"
                 )
             continue
         if not due:
             continue
         try:
-            target = storage.encoding.encode(text)
+            encoded = storage.encoding.encode(text)
         except UnicodeEncodeError as err:
             character = err.object[err.start : err.end]
             notify(
-                f"warning: left {display[absolute]} as written — its text holds "
+                f"warning: left {original.path} as written — its text holds "
                 f"{character!r}, which {storage.encoding.codec} cannot write; "
                 "a rewrite would lose what the file says"
             )
             continue
-        if target != original.data:
+        if encoded != original.data:
             changed[absolute] = text
     return changed
 
 
-def _format_report(original: Document, storage: _Storage, patch_path: str, new: str) -> str:
+def _format_report(target: _Target, new: str) -> str:
     """One document's change for ``--diff``: its storage change in words —
     a convention's conversion, or the one-way spelling a text change
     gives a mixed file — then the unified diff of the bytes the write-back
@@ -417,20 +457,49 @@ def _format_report(original: Document, storage: _Storage, patch_path: str, new: 
     carry the file's line endings as stored, the added lines the
     write-back's, so a pure line-ending conversion is a whole-file hunk,
     and a last line without a newline carries git's marker. The patch
-    headers name ``patch_path`` and the output applies with ``git apply``;
-    the line in words comes before the patch and is no part of it."""
+    headers name the target's ``patch_path`` and the output applies with
+    ``git apply``; the line in words comes before the patch and is no
+    part of it."""
     report = ""
+    if (note := _storage_note(target, new)) is not None:
+        report += f"{target.original.path}: {note}\n"
+    return report + _stored_patch(target, new)
+
+
+def _json_entry(target: _Target, new: str, *, diff: bool) -> dict[str, str]:
+    """One changed document for the JSON report: its path, its storage
+    note when the write-back changes how the file is stored, and — under
+    ``--diff`` — the patch, the same text the text mode prints."""
+    entry: dict[str, str] = {"file": str(target.original.path)}
+    if (note := _storage_note(target, new)) is not None:
+        entry["storage"] = note
+    if diff and (patch := _stored_patch(target, new)):
+        entry["diff"] = patch
+    return entry
+
+
+def _storage_note(target: _Target, new: str) -> str | None:
+    """The storage change of writing the document back as ``new`` in
+    words — ``<before> -> <after>`` — or None when the file stays stored
+    as it is: a convention converts it, or a text change spells a mixed
+    file's line endings one way."""
+    original, storage = target.original, target.storage
     if storage.changes(original) or (
         new != original.text and storage.unifies_mixed_endings(original)
     ):
-        report += (
-            f"{original.path}: {original.encoding.describe()} -> {storage.encoding.describe()}\n"
-        )
+        return f"{original.encoding.describe()} -> {storage.encoding.describe()}"
+    return None
+
+
+def _stored_patch(target: _Target, new: str) -> str:
+    """The unified diff of the bytes the write-back spells for ``new``
+    against the file's; empty when the stored text is the same."""
+    original, encoding = target.original, target.storage.encoding
     before = original.data[len(original.encoding.bom) :].decode(original.encoding.codec)
-    after = new.replace("\n", storage.encoding.newline)
-    if before != after:
-        report += _render_diff(patch_path, before, after)
-    return report
+    after = new.replace("\n", encoding.newline)
+    if before == after:
+        return ""
+    return _render_diff(target.patch_path, before, after)
 
 
 def _patch_path(path: Path) -> str:

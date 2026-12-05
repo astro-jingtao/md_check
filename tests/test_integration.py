@@ -419,6 +419,34 @@ class TestFormatEngine:
         assert fixed.texts == {key: "# Title\n\nsome text\n"}
         assert fixed.rules == {key: ("lint.MD009", "lint.MD047")}
 
+    def test_json_report_carries_the_did_not_settle_warning(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # The cap stops the alternation after one round with the document
+        # still changed: the file is written, and the warning naming it
+        # rides the JSON report next to the change.
+        config = tmp_path / "cap.toml"
+        config.write_text(
+            "[format]\nmax_rounds = 1\n[global.content]\nparagraph_multiline = true\n",
+            encoding="utf-8",
+        )
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"# T\n\na   \nb\n")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        assert main(["format", "--json", "--config", str(config), str(doc)]) == 0
+        captured = capsys.readouterr()
+        assert json.loads(captured.out) == {
+            "changed": [{"file": str(doc)}],
+            "warnings": [
+                f"warning: {doc} — formatting did not settle within 1 round: "
+                "content.paragraph-multiline and lint.MD009 kept changing it — run format again "
+                "to continue, or veto one of them with not_format if two fixers keep undoing "
+                "each other"
+            ],
+        }
+        assert captured.err == json.loads(captured.out)["warnings"][0] + "\n"
+        assert doc.read_bytes() == b"# T\n\na b\n"
+
 
 class TestDiffAppliesWithGit:
     """`mdc format --diff` is a patch git accepts: its hunks spell the bytes

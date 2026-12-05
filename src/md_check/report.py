@@ -71,6 +71,19 @@ def render_json(findings: list[Finding], warnings: list[str] | None = None) -> s
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
+def render_format_json(changed: list[dict[str, str]], warnings: list[str] | None = None) -> str:
+    """Render a format run as a JSON document.
+
+    ``changed`` holds one object per document format wrote — or, under a
+    preview mode, would write: its ``file``, its ``storage`` note when the
+    write-back changes how the file is stored, and under ``--diff`` the
+    ``diff`` patch. ``warnings`` carries the run's runtime messages
+    verbatim, as :func:`render_json` does for the check flow.
+    """
+    payload = {"changed": changed, "warnings": list(warnings or [])}
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
 def emit(text: str) -> None:
     """Write report text to stdout with explicit UTF-8 handling.
 

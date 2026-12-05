@@ -27,7 +27,7 @@ Exit codes: `0` no errors (warnings allowed), `1` error findings, `2` usage, con
 ## `mdc format` — format
 
 ```console
-mdc format [paths ...] [--check | --diff]
+mdc format [paths ...] [--check | --diff] [--json]
                 [--config FILE] [--no-runtime-download]
 ```
 
@@ -40,10 +40,27 @@ Leftover `.markdownlint*` files are read by neither flow: the embedded settings 
 | `paths` | files or directories to format (default: the current directory) |
 | `--check` | report the files format would change (`would reformat: <file>`), write nothing |
 | `--diff` | print what would change — a storage change in words, then a patch shaped like `git diff` output: removed lines carry the file's line endings as stored, added lines the write-back's, a last line without a newline carries git's marker, and the headers name the path relative to the working directory (forward slashes), so the output applies with `git apply` — write nothing; one report per file, back to back, ending on the last diff line |
+| `--json` | JSON report on stdout instead of text, in every mode (composes with `--check` and `--diff`) — a `changed` array with one object per document format wrote, or would write under a preview mode: `file`, `storage` when the write-back changes how the file is stored (the text mode's line in words, `gbk, crlf line endings -> utf-8, lf line endings`), and under `--diff` `diff`, the same patch the text mode prints; plus a `warnings` array carrying the run's runtime messages verbatim — the `warning:` lines the text modes print on stderr (a file left as written, a document that did not settle, a leftover `.markdownlint*` file, a dead `would_format` entry); UTF-8 |
 | `--config FILE` | read this `.md-check.toml` instead of searching |
 | `--no-runtime-download` | never install npm packages; a missing package stops the run |
 
 `--check` and `--diff` are mutually exclusive. Both preview the full two-phase flow without keeping any change — nothing but the final write-back ever touches the documents: fixing happens in memory (the fixer returns text), so the documents stay byte-identical through even a hard crash.
+
+`--json` reports; it never previews by itself: without `--check` or `--diff` the files are rewritten and the report lists them (the write mode's `reformatted N files` line stays off — the list says it); with a preview mode nothing is written and the report lists what would change. The exit codes are the same as without `--json`.
+
+```json
+{
+  "changed": [
+    {
+      "file": "docs/legacy/guide.md",
+      "storage": "gbk, crlf line endings -> utf-8, lf line endings"
+    }
+  ],
+  "warnings": [
+    "warning: left docs/notes.md as written — its bytes are not clean utf-8 text; a rewrite would change what the file says"
+  ]
+}
+```
 
 Exit codes: `0` success (write mode rewrote what it rewrote; preview modes found nothing to change), `1` preview modes found files that would change, `2` usage, configuration, or environment failure.
 

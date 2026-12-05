@@ -7,6 +7,7 @@ injected formatter, so nothing needs the npm runtime.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -698,6 +699,117 @@ class TestPreviewModes:
         with pytest.raises(SystemExit) as excinfo:
             main(["format", "--check", "--diff", "--config", str(config), str(doc)])
         assert excinfo.value.code == 2
+
+
+class TestJsonReport:
+    """`--json` is the report's other encoding, for every mode: the same
+    changed documents the text modes name, each with its storage note and
+    under `--diff` its patch, next to the run's warnings verbatim; what
+    format does and the exit codes stay the same."""
+
+    def run_json(self, tmp_path, capsys, data: bytes, config: str, *extra_args: str):
+        """Run `mdc format --json` over one file's bytes; return (code,
+        payload, stderr, bytes after)."""
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(data)
+        config_path = tmp_path / "test.toml"
+        config_path.write_text(config, encoding="utf-8")
+        code = main(["format", "--json", *extra_args, "--config", str(config_path), str(doc)])
+        captured = capsys.readouterr()
+        return code, json.loads(captured.out), captured.err, doc.read_bytes()
+
+    def test_write_mode_lists_the_files_it_rewrote(self, tmp_path, capsys, monkeypatch):
+        with_formatter(monkeypatch)
+        code, payload, err, after = self.run_json(tmp_path, capsys, b"# T\n", ENGINES_OFF)
+        doc = tmp_path / "doc.md"
+        assert (code, after) == (0, b"# T\n<formatted>\n")
+        assert payload == {"changed": [{"file": str(doc)}], "warnings": []}
+        assert err == ""  # the list says what "reformatted 1 file" said
+
+    def test_check_mode_lists_the_files_it_would_change(self, tmp_path, capsys, monkeypatch):
+        with_formatter(monkeypatch)
+        code, payload, _, after = self.run_json(tmp_path, capsys, b"# T\n", ENGINES_OFF, "--check")
+        doc = tmp_path / "doc.md"
+        assert (code, after) == (1, b"# T\n")
+        assert payload == {"changed": [{"file": str(doc)}], "warnings": []}
+
+    def test_diff_mode_carries_the_patch_per_file(self, tmp_path, capsys, monkeypatch):
+        # The patch is the text the text mode prints, headers and all.
+        with_formatter(monkeypatch)
+        code, payload, _, after = self.run_json(tmp_path, capsys, b"# T\n", ENGINES_OFF, "--diff")
+        doc = tmp_path / "doc.md"
+        assert (code, after) == (1, b"# T\n")
+        assert payload == {
+            "changed": [
+                {
+                    "file": str(doc),
+                    "diff": f"--- {doc}\n+++ {doc}\n@@ -1 +1,2 @@\n # T\n+<formatted>\n",
+                }
+            ],
+            "warnings": [],
+        }
+
+    def test_storage_note_names_a_transcoding(self, tmp_path, capsys):
+        data = "# 标题\r\n\r\n正文a\r\n".encode("gbk")
+        config = ENGINES_OFF + TestStorageConventions.GBK_READ + 'encoding = "utf-8"\n'
+        code, payload, _, after = self.run_json(tmp_path, capsys, data, config, "--check")
+        assert (code, after) == (1, data)
+        assert payload["changed"] == [
+            {
+                "file": str(tmp_path / "doc.md"),
+                "storage": "gbk, crlf line endings -> utf-8, crlf line endings",
+            }
+        ]
+
+    def test_storage_note_names_the_one_way_spelling_of_a_mixed_file(self, tmp_path, capsys):
+        # A text change spells a mixed file's line endings one way; no
+        # patch-only entry would say so.
+        data = b"one\r\ntwo\nthree\r\n"
+        code, payload, _, _ = self.run_json(tmp_path, capsys, data, PARAGRAPHS_ON, "--diff")
+        doc = tmp_path / "doc.md"
+        assert code == 1
+        assert payload["changed"] == [
+            {
+                "file": str(doc),
+                "storage": "utf-8, mixed lf and crlf line endings -> utf-8, crlf line endings",
+                "diff": (
+                    f"--- {doc}\n+++ {doc}\n@@ -1,3 +1 @@\n"
+                    "-one\r\n-two\n-three\r\n+one two three\r\n"
+                ),
+            }
+        ]
+
+    def test_a_conforming_file_carries_no_storage_note(self, tmp_path, capsys):
+        data = "中文a\n".encode()
+        code, payload, _, after = self.run_json(
+            tmp_path, capsys, data, TestStorageConventions.UTF8_LF, "--check"
+        )
+        assert (code, after) == (1, data)
+        assert payload["changed"] == [{"file": str(tmp_path / "doc.md")}]
+
+    def test_a_file_left_as_written_is_a_warning_not_a_change(self, tmp_path, capsys):
+        # The undecodable file never enters `changed`; the warning naming
+        # it reaches the report and stderr alike.
+        data = "中文a\n".encode() + b"\xff"
+        code, payload, err, after = self.run_json(
+            tmp_path, capsys, data, TestStorageConventions.UTF8_LF, "--check"
+        )
+        warning = (
+            f"warning: left {tmp_path / 'doc.md'} as written — its bytes are not clean utf-8 "
+            "text; a rewrite would change what the file says"
+        )
+        assert (code, after) == (0, data)
+        assert payload == {"changed": [], "warnings": [warning]}
+        assert err == warning + "\n"
+
+    def test_nothing_to_change_is_an_empty_report(self, tmp_path, capsys, monkeypatch):
+        monkeypatch.setattr(
+            md_check.format,
+            "OWN_FORMATTERS",
+            [("content.test-marker", lambda doc, config: doc.text)],
+        )
+        code, payload, err, _ = self.run_json(tmp_path, capsys, b"# T\n", ENGINES_OFF)
+        assert (code, payload, err) == (0, {"changed": [], "warnings": []}, "")
 
 
 class TestConfig:
