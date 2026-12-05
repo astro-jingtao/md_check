@@ -250,6 +250,10 @@ class TestFormatSection:
         assert config.format.would_format == ["MD010"]
         assert config.format.not_format == ["lint", "content"]
 
+    def test_max_rounds_defaults_to_ten_and_round_trips(self, tmp_path):
+        assert load(tmp_path, "").format.max_rounds == 10
+        assert load(tmp_path, "[format]\nmax_rounds = 1\n").format.max_rounds == 1
+
     def test_unknown_key_is_rejected(self, tmp_path):
         with pytest.raises(ConfigError, match=r"\[format\]: unknown keys"):
             load(tmp_path, "[format]\nreformat = true\n")
@@ -489,6 +493,10 @@ class TestInvalidValues:
             ('[global.content]\nencoding = "base64"\n', "not a text encoding Python knows"),
             ('[global.content]\nencoding = "utf-8-bomm"\n', "not a text encoding Python knows"),
             ("[global.content]\nencoding = 3\n", "must be a string"),
+            ("[format]\nmax_rounds = 0\n", "must be >= 1"),
+            ("[format]\nmax_rounds = -1\n", "must be >= 1"),
+            ('[format]\nmax_rounds = "3"\n', "must be an integer"),
+            ("[format]\nmax_rounds = true\n", "must be an integer"),
             ("[global.content]\nread_encodings = []\n", "must not be empty"),
             ('[global.content]\nread_encodings = "utf-8"\n', "list of strings"),
             ("[global.content]\nread_encodings = [3]\n", "list of strings"),

@@ -20,6 +20,10 @@ proxy = ""                   # e.g. "http://127.0.0.1:10800"
 # "lint" vetoes every markdownlint fixer, "all" every fix.
 would_format = []
 not_format = []
+# The markdownlint fixers and md-check's own formatters alternate over the
+# documents each pass changed until a pass changes nothing; this caps the
+# alternation (a document still changing at the cap is named in a warning).
+max_rounds = 10
 
 [global.files]
 # fnmatch patterns; `*` crosses directory boundaries; a pattern also drops

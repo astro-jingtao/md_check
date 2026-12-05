@@ -14,6 +14,7 @@ from md_check.config import Config, FormatConfig, LintConfig, LintOverrides, Per
 from md_check.document import Document, iter_links
 import md_check.format
 from md_check.format import dead_would_format
+from md_check.providers.base import CheckContext
 from md_check.providers.content import paragraph_joins
 
 ENGINES_OFF = """
@@ -1131,33 +1132,135 @@ def _rendered(doc: Document) -> list[str]:
     return [doc._inline[id(unit)].text for unit in doc._scanner.units if unit.kind == "paragraph"]
 
 
-class TestOwnFormattersAfterEngine:
-    """markdownlint's fixes can uncover own-formatter work; the own
-    formatters run once more, and only over the documents the fixes changed."""
+class TestConvergence:
+    """markdownlint's fixers and the own formatters alternate, each pass
+    over the documents the previous pass changed, until a pass changes
+    nothing or ``[format] max_rounds`` is reached."""
 
-    def test_rerun_over_changed_documents_only(self, tmp_path, monkeypatch):
-        calls: list[list[str]] = []
+    def converge(self, tmp_path, monkeypatch, fixer, own, texts, max_rounds=10):
+        """Run the convergence loop with a fake fixer and one own formatter
+        over documents named a, b, ...; return (final texts, fixer calls,
+        own calls, warnings)."""
+        docs = [
+            Document(tmp_path / f"{name}.md", text) for name, text in zip("ab", texts, strict=False)
+        ]
+        monkeypatch.setattr(md_check.format, "OWN_FORMATTERS", [("content.test", own)])
+        fixer_calls: list[list[str]] = []
+        own_calls: list[list[str]] = []
         apply = md_check.format._apply_own_formatters
 
-        def counting(docs, config):
-            calls.append([doc.path.name for doc in docs])
-            return apply(docs, config)
+        def counting_own(documents, config):
+            own_calls.append([doc.path.name for doc in documents])
+            return apply(documents, config)
 
-        monkeypatch.setattr(md_check.format, "_apply_own_formatters", counting)
+        def fake_fix_documents(pending, context):
+            fixer_calls.append([doc.path.name for doc in pending])
+            return {doc.absolute_path: fixer(doc.text) for doc in pending}
+
+        monkeypatch.setattr(md_check.format, "_apply_own_formatters", counting_own)
+        monkeypatch.setattr(md_check.format.style_markdownlint, "fix_documents", fake_fix_documents)
         config = Config()
-        config.content.paragraph_multiline = True
-        changed = Document(tmp_path / "a.md", "# T\n\na   \nb\n")
-        same = Document(tmp_path / "b.md", "# U\n\nx   \ny\n")
-        fixed = {
-            changed.absolute_path: "# T\n\na\nb\n",  # what MD009's fixer returns
-            same.absolute_path: "# U\n\nx   \ny\n",  # nothing applied: the text is the document's
-        }
-        result = md_check.format._refixed([changed, same], fixed, config)
-        assert result == {
-            changed.absolute_path: "# T\n\na b\n",
-            same.absolute_path: "# U\n\nx   \ny\n",
-        }
-        assert calls == [["a.md"]]
+        config.format.max_rounds = max_rounds
+        warnings: list[str] = []
+        context = CheckContext(
+            config=config, documents=docs, notify=warnings.append, cache_root=tmp_path
+        )
+        final = md_check.format._converge(docs, context)
+        return final, fixer_calls, own_calls, warnings
+
+    def test_one_fixer_pass_when_the_own_formatters_add_nothing(self, tmp_path, monkeypatch):
+        final, fixer_calls, own_calls, warnings = self.converge(
+            tmp_path,
+            monkeypatch,
+            fixer=lambda text: text.replace("T", "fixed"),
+            own=lambda doc, config: doc.text,
+            texts=["# T\n", "# U\n"],
+        )
+        a, b = ((tmp_path / name).resolve() for name in ("a.md", "b.md"))
+        assert final == {a: "# fixed\n", b: "# U\n"}
+        assert (fixer_calls, own_calls, warnings) == ([["a.md", "b.md"]], [["a.md"]], [])
+
+    def test_own_rewrite_sends_only_that_document_back(self, tmp_path, monkeypatch):
+        # Round 1: the fixer touches both; the own formatter rewrites a
+        # only. Round 2: the fixer runs over a alone and adds nothing — settled.
+        final, fixer_calls, own_calls, warnings = self.converge(
+            tmp_path,
+            monkeypatch,
+            fixer=lambda text: text if "<f>" in text else text + "<f>\n",
+            own=lambda doc, config: doc.text if doc.path.name != "a.md" else doc.text + "<o>\n",
+            texts=["# A\n", "# B\n"],
+        )
+        a, b = ((tmp_path / name).resolve() for name in ("a.md", "b.md"))
+        assert final == {a: "# A\n<f>\n<o>\n", b: "# B\n<f>\n"}
+        assert fixer_calls == [["a.md", "b.md"], ["a.md"]]
+        assert own_calls == [["a.md", "b.md"]]
+        assert warnings == []
+
+    def test_untouched_documents_never_reach_a_second_pass(self, tmp_path, monkeypatch):
+        # A document the fixer leaves alone is not handed to the own
+        # formatters again either.
+        _, fixer_calls, own_calls, _ = self.converge(
+            tmp_path,
+            monkeypatch,
+            fixer=lambda text: text.replace("B", "fixed"),
+            own=lambda doc, config: doc.text if "B" in doc.text else doc.text + "<o>\n",
+            texts=["# A\n", "# B\n"],
+        )
+        assert fixer_calls == [["a.md", "b.md"], ["b.md"]]
+        assert own_calls == [["b.md"]]
+
+    def test_back_and_forth_until_settled(self, tmp_path, monkeypatch):
+        # Each family appends until the document holds three of each mark;
+        # the loop takes that many rounds and stops on the pass that adds
+        # nothing.
+        def fixer(text):
+            return text + "<f>\n" if text.count("<f>") < 3 else text
+
+        def own(doc, config):
+            return doc.text + "<o>\n" if doc.text.count("<o>") < 3 else doc.text
+
+        final, fixer_calls, own_calls, warnings = self.converge(
+            tmp_path, monkeypatch, fixer, own, texts=["# A\n", "# B\n"]
+        )
+        # Three rounds of change, a fourth fixer pass that adds nothing.
+        assert fixer_calls == [["a.md", "b.md"]] * 4
+        assert own_calls == [["a.md", "b.md"]] * 3
+        assert warnings == []
+        assert final[(tmp_path / "a.md").resolve()] == "# A\n" + "<f>\n<o>\n" * 3
+
+    def test_the_cap_stops_the_loop_and_warns_per_document(self, tmp_path, monkeypatch):
+        # Two families that keep undoing each other never settle: the cap
+        # ends the run, each still-changing document is named, and the
+        # last text is kept.
+        final, fixer_calls, _, warnings = self.converge(
+            tmp_path,
+            monkeypatch,
+            fixer=lambda text: text + "<f>\n",
+            own=lambda doc, config: doc.text + "<o>\n",
+            texts=["# A\n", "# B\n"],
+            max_rounds=3,
+        )
+        assert len(fixer_calls) == 3
+        assert final[(tmp_path / "a.md").resolve()] == "# A\n" + "<f>\n<o>\n" * 3
+        assert warnings == [
+            f"warning: {tmp_path / name} — formatting did not settle within 3 rounds; "
+            "the own formatters changed it after markdownlint's last pass — run format again"
+            for name in ("a.md", "b.md")
+        ]
+
+    def test_own_change_after_the_last_round_is_what_the_warning_names(self, tmp_path, monkeypatch):
+        # With one round, a fixer that settles still lets the own pass
+        # run; only an own rewrite after it leaves the document unsettled.
+        settled, fixer_calls, _, warnings = self.converge(
+            tmp_path,
+            monkeypatch,
+            fixer=lambda text: text + "<f>\n",
+            own=lambda doc, config: doc.text,
+            texts=["# A\n"],
+            max_rounds=1,
+        )
+        assert (fixer_calls, warnings) == ([["a.md"]], [])
+        assert settled[(tmp_path / "a.md").resolve()] == "# A\n<f>\n"
 
 
 class TestParagraphFormatEdgeCases:

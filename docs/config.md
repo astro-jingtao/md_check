@@ -15,6 +15,7 @@ proxy = ""                   # e.g. http://127.0.0.1:10800
 [format]
 not_format = []              # vetoes fixes by rule pattern; "lint" skips every markdownlint fixer
 would_format = []            # re-enables the fix-off content rewriters (MD010, MD014, MD044)
+max_rounds = 10              # cap on the fixer/own-formatter alternation per run
 
 [global.files]
 exclude = ["inbox"]
@@ -78,6 +79,7 @@ Format is the write side of check: what it fixes is a subset of what check repor
 
 - `not_format` (default `[]`) — rule patterns whose fixes are vetoed; the check keeps reporting them. `lint` (or `all`) vetoes markdownlint's whole fix phase — the one switch that turns markdownlint's fixers off — `content` the own formatters and the two storage conversions, an exact id one fixer.
 - `would_format` (default `[]`) — rule patterns re-enabling fixes that are off by default.
+- `max_rounds` (integer >= 1, default `10`) — how often markdownlint's fixers and md-check's own formatters may alternate over the documents of a run. A fix by one family can uncover work for the other (MD009 strips the trailing spaces of a hard break; the two lines left are the wrapped paragraph `content.paragraph-multiline` joins), so each pass runs over the documents the previous pass changed until a pass changes nothing — a document markdownlint leaves alone costs one pass, one that converges two. The cap is a guard against two fixers that keep undoing each other (a custom rule can do that): when it is reached, each document still changing is named in a stderr warning and keeps its last text.
 
 A `would_format` pattern that cannot deliver — the named rule's fix is off anyway because `not_format` vetoes every lint fix, the lint layer is off, or the global check selection (`select`/`ignore`) never reports the rule — prints one warning per dead rule when `mdc format` starts, since the re-enable is then dead weight and almost certainly a configuration mistake. Per-file selections shape individual files legitimately and never trigger the warning.
 

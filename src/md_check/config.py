@@ -63,7 +63,7 @@ PER_FILE_SECTION_NAMES = frozenset({"render", "reference", "content", "lint"})
 RUNTIME_KEYS = frozenset({"auto_download", "npm_registry", "proxy"})
 
 #: Keys of ``[format]``.
-FORMAT_KEYS = frozenset({"would_format", "not_format"})
+FORMAT_KEYS = frozenset({"would_format", "not_format", "max_rounds"})
 
 #: markdownlint settings keys md-check passes through to the library:
 #: everything the shim translates into library options. Keys that only
@@ -237,11 +237,15 @@ class FormatConfig:
     code blocks become spaces), MD014 (``$`` command prompts stripped),
     and MD044 (proper names rewritten). Everything else md-check can fix —
     both own formatters and markdownlint's rendering-preserving fixers — is
-    fixed by default.
+    fixed by default. ``max_rounds`` bounds how often markdownlint's fixers
+    and the own formatters alternate over a document: a fix by one family
+    can uncover work for the other, and each pass runs only over the
+    documents the previous pass changed, until a pass changes nothing.
     """
 
     would_format: list[str] = field(default_factory=list)
     not_format: list[str] = field(default_factory=list)
+    max_rounds: int = 10
 
 
 @dataclass
@@ -754,6 +758,11 @@ def _build_format(path: Path, raw: dict, config: Config) -> None:
         raise ConfigError(msg)
     config.format.would_format = _format_rule_patterns(path, fmt, "would_format")
     config.format.not_format = _format_rule_patterns(path, fmt, "not_format")
+    if "max_rounds" in fmt:
+        config.format.max_rounds = _expect_int(path, fmt, "max_rounds", "format")
+        if config.format.max_rounds < 1:
+            msg = f"{path}: format.max_rounds must be >= 1"
+            raise ConfigError(msg)
 
 
 def _format_rule_patterns(path: Path, fmt: dict, key: str) -> list[str]:

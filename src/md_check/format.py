@@ -1,15 +1,17 @@
 """The format flow: md-check's write side, the check command's twin.
 
-``mdc format`` rewrites the discovered documents in two phases: the
-own formatters first — deterministic rewrites md-check itself owns,
-registered in :data:`OWN_FORMATTERS` — then markdownlint's fixers (on by
-default: markdownlint's fixes preserve rendering by design; ``[format]
-not_format`` shapes or vetoes them). A markdownlint fix can uncover
-own-formatter work (MD009 strips the trailing spaces of a hard break, and
-the two lines become the wrapped paragraph ``content.paragraph-multiline``
-joins), so the own formatters run once more over the documents the fixes
-changed — and over no other document. Neither phase writes the documents
-before the final write-back: markdownlint fixes in memory and returns text
+``mdc format`` rewrites the discovered documents in two alternating
+phases: the own formatters first — deterministic rewrites md-check itself
+owns, registered in :data:`OWN_FORMATTERS` — then markdownlint's fixers
+(on by default: markdownlint's fixes preserve rendering by design;
+``[format] not_format`` shapes or vetoes them), then whichever family
+last received a change over the documents the other one changed, until a
+pass changes nothing (:func:`_converge`, bounded by ``[format]
+max_rounds``). A markdownlint fix can uncover own-formatter work (MD009
+strips the trailing spaces of a hard break, and the two lines become the
+wrapped paragraph ``content.paragraph-multiline`` joins); an own rewrite
+can uncover lint work. Neither phase writes the documents before the
+final write-back: markdownlint fixes in memory and returns text
 (``style_markdownlint.fix_documents``), so ``--check`` and ``--diff``
 preview the exact phases over a pristine tree and differ from a write
 run only in not keeping the result.
@@ -269,8 +271,7 @@ def run_format(
             cache_root=cache_root,
             runtimes=runtimes,
         )
-        fixed = style_markdownlint.fix_documents(docs, context)
-        final.update(_refixed(docs, fixed, config))
+        final.update(_converge(docs, context))
     changed = _changed_documents(final, originals, storages, display, notify)
     if check:
         lines = [f"would reformat: {display[absolute]}" for absolute in sorted(changed)]
@@ -421,19 +422,47 @@ def _reparse_if_changed(doc: Document, text: str) -> Document:
     return Document(doc.path, text, math=doc.math)
 
 
-def _refixed(docs: list[Document], fixed: dict[Path, str], config: Config) -> dict[Path, str]:
-    """The fixed texts with the own formatters run once more over the
-    documents markdownlint's fixes changed — so one format run converges
-    where a fix uncovers own-formatter work. The fixer returns a text for
-    every document it was allowed to rewrite, changed or not; only the
-    changed ones are re-parsed and re-formatted."""
-    final = dict(fixed)
-    touched = [doc for doc in docs if fixed.get(doc.absolute_path, doc.text) != doc.text]
-    if not touched:
-        return final
-    reparsed = [Document(doc.path, fixed[doc.absolute_path], math=doc.math) for doc in touched]
-    for doc in _apply_own_formatters(reparsed, config):
-        final[doc.absolute_path] = doc.text
+def _converge(docs: list[Document], context: CheckContext) -> dict[Path, str]:
+    """markdownlint's fixers and the own formatters alternating until
+    nothing changes, with each pass over the documents the previous pass
+    changed: a fix can uncover own-formatter work (MD009 strips the
+    trailing spaces of a hard break, and the two lines become the wrapped
+    paragraph ``content.paragraph-multiline`` joins) and an own rewrite
+    can uncover lint work, so the two families take turns until a pass
+    leaves every document as it found it — at most ``[format] max_rounds``
+    fixer passes, each a document re-parsed only when its text changed.
+    Returns the final text of every document the fixer was allowed to
+    rewrite; a document still changing when the cap is reached is
+    reported per document, and keeps its last text.
+    """
+    config = context.config
+    final: dict[Path, str] = {}
+    pending = docs
+    rounds = 0
+    settled = False
+    while pending and rounds < config.format.max_rounds:
+        rounds += 1
+        fixed = style_markdownlint.fix_documents(pending, context)
+        final.update(fixed)
+        changed = [doc for doc in pending if fixed.get(doc.absolute_path, doc.text) != doc.text]
+        if not changed:
+            settled = True
+            break
+        reparsed = [Document(doc.path, fixed[doc.absolute_path], math=doc.math) for doc in changed]
+        reformatted = _apply_own_formatters(reparsed, config)
+        final.update({doc.absolute_path: doc.text for doc in reformatted})
+        pending = [
+            doc
+            for doc, before in zip(reformatted, reparsed, strict=True)
+            if doc.text != before.text
+        ]
+    if not settled:
+        for doc in pending:
+            context.notify(
+                f"warning: {doc.path} — formatting did not settle within "
+                f"{config.format.max_rounds} round{'' if config.format.max_rounds == 1 else 's'}; "
+                "the own formatters changed it after markdownlint's last pass — run format again"
+            )
     return final
 
 

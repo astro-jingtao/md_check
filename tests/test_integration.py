@@ -27,6 +27,7 @@ import pytest
 
 from md_check.cli import main
 from md_check.config import RuntimeConfig
+from md_check.providers import style_markdownlint
 from md_check.runtime import ensure_all, is_ready
 
 
@@ -583,6 +584,32 @@ class TestDiscoveredConfigPolicy:
         out = capsys.readouterr().out
         assert "content.paragraph-multiline" not in out
         assert "MD009" not in out
+
+    def test_the_fixer_passes_once_over_clean_work_and_twice_where_it_converges(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # A document markdownlint leaves alone costs one fixer pass; one
+        # whose fix uncovers own-formatter work gets a second pass, over
+        # that document alone, which then adds nothing.
+        config = tmp_path / "paragraphs.toml"
+        config.write_text("[global.content]\nparagraph_multiline = true\n", encoding="utf-8")
+        converging = tmp_path / "converging.md"
+        converging.write_text("# T\n\na   \nb\n", encoding="utf-8")
+        clean = tmp_path / "clean.md"
+        clean.write_text("# T\n\ntext\n", encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        passes: list[list[str]] = []
+        real = style_markdownlint.fix_documents
+
+        def counting(docs, context):
+            passes.append(sorted(doc.path.name for doc in docs))
+            return real(docs, context)
+
+        monkeypatch.setattr(style_markdownlint, "fix_documents", counting)
+        assert main(["format", "--config", str(config), str(converging), str(clean)]) == 0
+        capsys.readouterr()
+        assert passes == [["clean.md", "converging.md"], ["converging.md"]]
+        assert converging.read_text(encoding="utf-8") == "# T\n\na b\n"
 
     def test_paragraph_format_joins_multiline_math_still_valid_in_katex(
         self, monkeypatch, runtime_cache, tmp_path, capsys
