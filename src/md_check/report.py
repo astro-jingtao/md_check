@@ -67,9 +67,12 @@ def emit(text: str) -> None:
     """Write report text to stdout with explicit UTF-8 handling.
 
     On Windows a redirected stdout can default to a legacy code page; math
-    and CJK content in findings must survive the pipe.
+    and CJK content in findings must survive the pipe. A text that already
+    ends with a newline is written as-is — a ``--diff`` report closes with
+    its last diff line, like ``git diff`` output; any other text gets the
+    one newline ``print`` would add.
     """
     stream = sys.stdout
     with contextlib.suppress(AttributeError, OSError):
         stream.reconfigure(encoding="utf-8")
-    print(text)
+    print(text, end="" if text.endswith("\n") else "\n")

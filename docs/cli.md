@@ -39,7 +39,7 @@ Leftover `.markdownlint*` files are read by neither flow: the embedded settings 
 | --- | --- |
 | `paths` | files or directories to format (default: the current directory) |
 | `--check` | report the files format would change (`would reformat: <file>`), write nothing |
-| `--diff` | print what would change — a storage change in words, unified diffs of text changes — write nothing |
+| `--diff` | print what would change — a storage change in words, unified diffs of text changes — write nothing; shaped like `git diff` output: one report per file, back to back, ending on the last diff line |
 | `--config FILE` | read this `.md-check.toml` instead of searching |
 | `--no-runtime-download` | never install npm packages; a missing package stops the run |
 

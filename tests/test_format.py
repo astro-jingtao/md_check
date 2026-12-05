@@ -339,10 +339,8 @@ class TestStorageConventions:
         assert out == f"would reformat: {tmp_path / 'doc.md'}\n"
         code, out, _, after = self.format_bytes(tmp_path, capsys, data, self.UTF8_LF, "--diff")
         assert (code, after) == (1, data)
-        # emit() prints the report, so one newline follows its last line.
-        assert out == (
-            f"{tmp_path / 'doc.md'}: utf-8, crlf line endings -> utf-8, lf line endings\n\n"
-        )
+        # The report ends with its own last line: no blank line after it.
+        assert out == f"{tmp_path / 'doc.md'}: utf-8, crlf line endings -> utf-8, lf line endings\n"
 
     def test_diff_names_the_storage_change_above_the_text_diff(self, tmp_path, capsys):
         data = b"\xff\xfe" + "中文a\r\n".encode("utf-16-le")
@@ -351,7 +349,7 @@ class TestStorageConventions:
         assert code == 1
         assert out == (
             f"{doc}: utf-16-le with a byte-order mark, crlf line endings -> utf-8, lf line endings\n"
-            f"--- {doc}\n+++ {doc}\n@@ -1 +1 @@\n-中文a\n+中文 a\n\n"
+            f"--- {doc}\n+++ {doc}\n@@ -1 +1 @@\n-中文a\n+中文 a\n"
         )
 
     def test_diff_names_a_mixed_file_spelled_one_way(self, tmp_path, capsys):
@@ -359,7 +357,7 @@ class TestStorageConventions:
         doc = tmp_path / "doc.md"
         assert (code, out) == (
             1,
-            f"{doc}: utf-8, lf, crlf line endings -> utf-8, crlf line endings\n\n",
+            f"{doc}: utf-8, lf, crlf line endings -> utf-8, crlf line endings\n",
         )
 
     def test_conversion_composes_with_the_own_formatters(self, tmp_path, capsys):
@@ -483,6 +481,23 @@ class TestPreviewModes:
         assert code == 1
         assert "@@ -1 +1,2 @@" in out
         assert "\n a\u2028b\n+<formatted>\n" in out
+
+    def test_diff_is_shaped_like_git_diff(self, tmp_path, capsys, monkeypatch):
+        # One report per file, back to back as git diff prints them, and the
+        # output closes on the last diff line \u2014 no blank line after it.
+        with_formatter(monkeypatch)
+        first, second = tmp_path / "a.md", tmp_path / "b.md"
+        for doc in (first, second):
+            doc.write_text("# T\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--diff", "--config", str(config), str(first), str(second)])
+        out = capsys.readouterr().out
+        assert code == 1
+        assert out == (
+            f"--- {first}\n+++ {first}\n@@ -1 +1,2 @@\n # T\n+<formatted>\n"
+            f"--- {second}\n+++ {second}\n@@ -1 +1,2 @@\n # T\n+<formatted>\n"
+        )
 
     def test_check_and_diff_are_mutually_exclusive(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
