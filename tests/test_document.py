@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from time import perf_counter
+
 import pytest
 
 from md_check.directives import misplaced_file_verbs
@@ -9,6 +11,8 @@ from md_check.document import (
     Document,
     DollarMath,
     FileEncoding,
+    _ProseUnit,
+    _unit_column,
     decode_document,
     discover,
     github_slug,
@@ -21,6 +25,17 @@ from md_check.document import (
     prose_lines,
 )
 from tests.conftest import write_doc
+
+
+def _naive_position(unit: _ProseUnit, offset: int) -> tuple[int, int]:
+    """The (raw line, raw column) of a content offset by walking the lines."""
+    remaining = offset
+    for (raw_line, base, colmap), text in zip(unit.lines, unit.content.split("\n"), strict=False):
+        if remaining <= len(text):
+            return raw_line, _unit_column(remaining, base, colmap)
+        remaining -= len(text) + 1
+    raw_line, base, _ = unit.lines[-1]
+    return raw_line, base + remaining
 
 
 class TestGithubSlug:
@@ -288,6 +303,32 @@ class TestIterLinks:
             "first line\nsecond line\nthird [x](other.md) and\n![alt](img.png)\n",
         )
         assert list(iter_links(doc)) == [("other.md", 3), ("img.png", 4)]
+
+    def test_positions_match_a_naive_line_walk(self, tmp_path):
+        # The scan locates a content offset by binary search over line
+        # starts; its answer is the naive walk's — every offset of a
+        # paragraph whose lines carry spans, containers, tabs, and a table.
+        text = (
+            "> - # Head $m$ tail\n"
+            "> - para with `code\n>   span` and $x\n  y$ and [a\nb](u.md) end\n"
+            "-\ttabbed\t`c` [l](v.md)\n"
+            "| `a` | $b$ |\n| --- | --- |\n| [c](d.md) | x |\n"
+        )
+        doc = write_doc(tmp_path, "a.md", text)
+        for unit in doc._scanner.units:
+            for offset in range(len(unit.content) + 3):
+                assert doc._unit_position(unit, offset) == _naive_position(unit, offset)
+
+    def test_long_paragraph_scans_in_bounded_time(self, tmp_path):
+        # A 2000-line paragraph once took about 9 s: every inline span
+        # re-split the paragraph and walked it to its line. The bound is
+        # generous for slow machines — the scan now takes tens of ms.
+        text = "\n".join(f"line {i} with `code {i}` and $x_{i}$ here" for i in range(2000))
+        start = perf_counter()
+        doc = write_doc(tmp_path, "a.md", text + "\n")
+        assert perf_counter() - start < 2.0
+        assert len(iter_inline_math(doc)) == 2000
+        assert len(prose_lines(doc)) == 2000
 
 
 class TestHrefToPurePosix:

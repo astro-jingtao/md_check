@@ -20,6 +20,7 @@ headings, links, math, or fences.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
@@ -1005,6 +1006,9 @@ class _ProseUnit:
     first_line: int
     lines: list[tuple[int, int, list[int] | None]] = field(default_factory=list)
     kind: str = "paragraph"
+    #: Content offset each of ``content``'s lines starts at, filled by the
+    #: document once the block is final; positions locate by binary search.
+    starts: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -1885,6 +1889,14 @@ def _unit_column(local: int, base: int, colmap: list[int] | None) -> int:
     return base + local
 
 
+def _content_line_starts(content: str) -> list[int]:
+    """The content offset each of ``content``'s LF-delimited lines starts at."""
+    starts = [0]
+    for part in content.split("\n")[:-1]:
+        starts.append(starts[-1] + len(part) + 1)
+    return starts
+
+
 class Document:
     """One Markdown file: raw text plus its scanned block structure.
 
@@ -1938,6 +1950,8 @@ class Document:
         scanner = _Scanner(self.lines, scan_start)
         scanner.scan()
         self._scanner = scanner
+        for unit in scanner.units:
+            unit.starts = _content_line_starts(unit.content)
         self.fences = scanner.fences
         self.math_blocks = scanner.math_blocks
         self._inline: dict[int, _InlineResult] = {
@@ -2086,34 +2100,34 @@ class Document:
 
     def _unit_position(self, unit: _ProseUnit, offset: int) -> tuple[int, int]:
         """The 0-based (raw line, raw column) of a content offset."""
-        remaining = offset
-        for (raw_line, base, colmap), text in zip(
-            unit.lines, unit.content.split("\n"), strict=False
-        ):
-            if remaining <= len(text):
-                return raw_line, _unit_column(remaining, base, colmap)
-            remaining -= len(text) + 1
-        raw_line, base, _ = unit.lines[-1]
-        return raw_line, base + remaining
+        if offset > len(unit.content):
+            raw_line, base, _ = unit.lines[-1]
+            return raw_line, base + offset - len(unit.content) - 1
+        index = bisect_right(unit.starts, offset) - 1
+        raw_line, base, colmap = unit.lines[index]
+        return raw_line, _unit_column(offset - unit.starts[index], base, colmap)
 
     def _map_span(
         self, unit: _ProseUnit, start: int, end: int, out: dict[int, list[tuple[int, int]]]
     ) -> None:
         """Spread one content span over its raw lines as column ranges."""
-        line_start = 0
-        for (raw_line, base, colmap), text in zip(
-            unit.lines, unit.content.split("\n"), strict=False
-        ):
+        index = bisect_right(unit.starts, start) - 1
+        while index < len(unit.lines) and unit.starts[index] < end:
+            line_start = unit.starts[index]
+            line_end = (
+                unit.starts[index + 1] - 1 if index + 1 < len(unit.starts) else len(unit.content)
+            )
             low = max(start, line_start)
-            high = min(end, line_start + len(text))
+            high = min(end, line_end)
             if high > low:
+                raw_line, base, colmap = unit.lines[index]
                 out.setdefault(raw_line, []).append(
                     (
                         _unit_column(low - line_start, base, colmap),
                         _unit_column(high - line_start, base, colmap),
                     )
                 )
-            line_start += len(text) + 1
+            index += 1
 
 
 # ---------------------------------------------------------------------------

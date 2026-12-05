@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The document scan is linear in a paragraph's length: every inline span used to re-split its block's content and walk it line by line to find its raw position, so one 2000-line paragraph took 4.4 s to scan (0.5 s at 500 lines) — a hard-wrapped long list item or a no-blank-lines text file hit it. Line starts are computed once per block and positions locate by binary search: the same paragraph scans in 0.09 s.
+
 - The rendered text of a heading or paragraph keeps brackets that are no link: `# [not a link] x` used to scan with the heading text `not a link] x` — an opener was emitted only when its brackets closed as a link, and a failed close emitted just the `]` — so `content.required-title`'s exact text match and a `forbidden_words` title scope missed such a heading. Brackets that an inner link deactivates (`[a [b](c.md) d](e.md)`) and brackets that never close (`[unclosed`) are literal text as well now, and an image whose brackets never close (`![alt` at the end of a block) keeps its alt in the text instead of dropping it. An opener is emitted when its bracket opens and taken back when the brackets close as a link or an image.
 
 - Line numbers and columns no longer drift in a document that holds a Unicode line separator (U+2028, U+2029, U+0085, form feed, vertical tab): the document scan splits lines on `\n` alone — the CommonMark line endings, with `\r\n` and `\r` normalized away at decode — where `str.splitlines` also broke lines at those characters, so every finding below one sat on the wrong line. `mdc format --diff` renders its hunks over the same lines.
