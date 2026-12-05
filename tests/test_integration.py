@@ -449,15 +449,23 @@ class TestFormatEngine:
 
 
 class TestDiffAppliesWithGit:
-    """`mdc format --diff` is a patch git accepts: its hunks spell the bytes
-    the write-back would write, so `git apply` on the preview yields what
-    `mdc format` yields — for a CRLF file, for a last line without a
-    newline, and for a pure line-ending conversion."""
+    """`mdc format --diff` is a patch git accepts whatever line-ending
+    conversion its user configured (`core.autocrlf`), and its hunks spell
+    the bytes the write-back would write: applied with that conversion off,
+    the preview yields what `mdc format` yields — for a CRLF file, for a
+    last line without a newline, and for a pure line-ending conversion."""
 
-    def git_apply(self, cwd: Path, patch: str, *options: str) -> subprocess.CompletedProcess:
+    AUTOCRLF = ("false", "true", "input")
+
+    def git_apply(
+        self, cwd: Path, patch: str, autocrlf: str, *options: str
+    ) -> subprocess.CompletedProcess:
+        """`git apply` under a pinned `core.autocrlf` — the user's own git
+        configuration (a system-wide `true` on a Windows CI runner) must not
+        decide what this test sees."""
         try:
             return subprocess.run(
-                ["git", "apply", *options, "-"],
+                ["git", "-c", f"core.autocrlf={autocrlf}", "apply", *options, "-"],
                 cwd=cwd,
                 input=patch.encode("utf-8"),
                 capture_output=True,
@@ -487,10 +495,11 @@ class TestDiffAppliesWithGit:
         monkeypatch.chdir(tmp_path)
         assert main(["format", "--diff", "--config", "mdc.toml", "doc.md"]) == 1
         patch = capsys.readouterr().out
-        checked = self.git_apply(tmp_path, patch, "--check")
-        assert checked.returncode == 0, checked.stderr.decode("utf-8", "replace")
+        for autocrlf in self.AUTOCRLF:
+            checked = self.git_apply(tmp_path, patch, autocrlf, "--check")
+            assert checked.returncode == 0, (autocrlf, checked.stderr.decode("utf-8", "replace"))
         assert doc.read_bytes() == data.encode("utf-8")  # the preview wrote nothing
-        self.git_apply(tmp_path, patch)
+        self.git_apply(tmp_path, patch, "false")
         applied = doc.read_bytes()
         doc.write_bytes(data.encode("utf-8"))
         assert main(["format", "--config", "mdc.toml", "doc.md"]) == 0
