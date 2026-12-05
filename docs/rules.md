@@ -25,13 +25,13 @@ The complete configuration reference — every section and key, the embedded mar
 
 - **Engines** — `[global.render] math_engine`, `[global.render] mermaid_engine`, `[global.reference] url_check` are booleans; `false` stops that engine's rules only, the built-in rules of the layer keep running. `[global.lint] enabled = false` stops markdownlint entirely.
 - **Layers** — `--no-render` / `--no-reference` / `--no-lint` / `--no-content`, or `--layers render,reference`.
-- **Content data** — the content rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, `directive_misplaced = false` stops the misplaced-directive rule, `paragraph_multiline = true` turns on the one-paragraph-per-line rule (off by default), an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles.
+- **Content data** — the content rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, `directive_misplaced = false` stops the misplaced-directive rule, `paragraph_multiline = true` turns on the one-paragraph-per-line rule (off by default), an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles, and with no `encoding` or `line_ending` declared no storage convention is checked.
 
 ## Check and format
 
 Format is the write side of check: what `mdc format` fixes is a subset of what `mdc check` reports, never more. A rule the effective check selection filters out — `enabled`, `select`, `ignore`, per-file sections included — is never fixed. Two families of fixers run:
 
-- **Own formatters** — md-check's deterministic rewrites, each the write side of one content rule: `content.frontmatter-dialect`, `content.cjk-latin-spacing`, and `content.paragraph-multiline`.
+- **Own formatters** — md-check's deterministic rewrites, each the write side of one content rule: `content.frontmatter-dialect`, `content.cjk-latin-spacing`, and `content.paragraph-multiline`; plus the two storage conversions at the write-back, `content.encoding-mismatch` and `content.line-ending-mismatch`, which change how a file is spelled, not its text.
 - **markdownlint's fixers** — the library's `applyFixes` pass, covering 33 of its 53 rules. Fixes are partial by design: a rule's remaining violations stay the check flow's findings.
 
 What fixes by default: both own formatters and every markdownlint fixer except MD010, MD014, and MD044 — three fixers that rewrite content by design, off until `[format] would_format` names them. `[format] not_format` vetoes any fix while the check keeps reporting; the `[format]` keys are documented in [config.md](config.md#format--format-flow). A `would_format` entry that cannot deliver — the named rule's fix is off anyway — prints a warning when format starts.
@@ -319,6 +319,8 @@ Content asks whether project rules on the document's content are satisfied. Each
 | `content.directive-misplaced` | a rendered `md-check-disable-file` comment below the top of the document body | on | — |
 | `content.paragraph-multiline` | a paragraph written over more than one source line | off — `paragraph_multiline = true` turns it on | yes — own formatter joins the lines, hard breaks kept |
 | `content.image-alt-short` | image alt text shorter than `alt_min_length` | on when `alt_min_length > 0` | — |
+| `content.encoding-mismatch` | a file not stored in the project's declared encoding | on when `encoding` is declared | yes — the write-back stores the file in the declared encoding |
+| `content.line-ending-mismatch` | a file whose lines end in anything but the project's declared line ending, a mixed file included | on when `line_ending` is declared | yes — the write-back spells every line the declared way |
 
 ### `content.frontmatter-invalid` — built-in
 
@@ -450,3 +452,25 @@ alt_min_length = 10
 ````
 
 Reported as: `doc.md:1: warn: content.image-alt-short: image alt text too short (1 < 10): 'x'`.
+
+### `content.encoding-mismatch` — built-in
+
+Flags a document that is not stored in the project's encoding, declared with `[global.content] encoding`: one of `utf-8`, `utf-16-le`, `utf-16-be`, `utf-32-le`, `utf-32-be` — the encodings md-check itself reads, UTF-16 and UTF-32 by their byte-order mark. `utf-8` means mark-less UTF-8: a file carrying a UTF-8 byte-order mark is a mismatch too. A file whose bytes md-check cannot decode — a legacy code page such as GBK or Windows-1252 (none of them carries a mark md-check could recognize), or UTF-16 text without a mark — is flagged with the reason. Absent, no convention runs and `mdc format` writes every file back the way it was read. Declared, `mdc format` writes a flagged file in the declared encoding, and never a file whose bytes did not decode cleanly: it stays as written, with a warning. Per file: `[per-file."<glob>".content] encoding = "utf-16-le"`.
+
+```toml
+[global.content]
+encoding = "utf-8"
+```
+
+Reported as: `doc.md:1: warn: content.encoding-mismatch: file is utf-16-le with a byte-order mark; the project encoding is utf-8`; for a file that did not decode, `doc.md:1: warn: content.encoding-mismatch: its bytes are not clean utf-8 text; the project encoding is utf-8`.
+
+### `content.line-ending-mismatch` — built-in
+
+Flags a document whose lines end in anything but the project's line ending, declared with `[global.content] line_ending`: `lf`, `crlf`, or `cr`. A mixed file — some lines CRLF, others LF — is a mismatch whatever the convention and is reported naming every style it holds; a document with no line break at all has none to judge. Absent, no convention runs and the write-back keeps the file's own style. Declared, `mdc format` writes a flagged file with the declared line ending throughout. Per file: `[per-file."<glob>".content] line_ending = "crlf"`.
+
+```toml
+[global.content]
+line_ending = "lf"
+```
+
+Reported as: `doc.md:1: warn: content.line-ending-mismatch: file ends its lines with crlf; the project line ending is lf`; for a mixed file, `doc.md:1: warn: content.line-ending-mismatch: file ends its lines with lf, crlf; the project line ending is lf`.

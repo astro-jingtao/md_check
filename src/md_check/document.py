@@ -54,16 +54,73 @@ _BOM_CODECS: tuple[tuple[bytes, str], ...] = (
 class FileEncoding:
     """How one file spells its text on disk: its leading byte-order mark
     (empty when it carries none), its codec, and the line ending its
-    lines end with (``\\n``, ``\\r\\n``, or ``\\r``)."""
+    lines end with (``\\n``, ``\\r\\n``, or ``\\r``).
+
+    ``endings`` lists every line-ending style the file's text holds — one
+    member for a consistent file, more for a mixed one. ``newline`` is the
+    one style the file is written back with (CRLF when the file holds any,
+    CR when it holds no LF, else LF), so a mixed file's write-back spells
+    every line that one way; ``endings`` is what a line-ending rule judges
+    and is not part of the identity two spellings are compared by.
+    """
 
     bom: bytes = b""
     codec: str = "utf-8"
     newline: str = "\n"
+    endings: frozenset[str] = field(default_factory=frozenset, compare=False)
 
     def encode(self, text: str) -> bytes:
         """The bytes that write LF-ended, mark-less ``text`` back the way
         the file was written."""
         return self.bom + text.replace("\n", self.newline).encode(self.codec)
+
+    @property
+    def name(self) -> str:
+        """The encoding in words: ``utf-8``, ``utf-16-le``, or
+        ``utf-8 with a byte-order mark``."""
+        return self.codec + (" with a byte-order mark" if self.bom else "")
+
+    @property
+    def line_ending_names(self) -> str:
+        """The line-ending styles in words: ``lf``, ``crlf``, or ``lf, crlf``
+        for a mixed file."""
+        endings = self.endings or {self.newline}
+        return ", ".join(LINE_ENDING_NAMES[style] for style in sorted(endings))
+
+    def describe(self) -> str:
+        """The whole spelling in words: ``utf-16-le with a byte-order
+        mark, crlf line endings``."""
+        return f"{self.name}, {self.line_ending_names} line endings"
+
+
+#: The encodings a document convention can name (``[global.content]
+#: encoding``): the ones md-check itself reads — UTF-8, and UTF-16 or
+#: UTF-32 by byte-order mark — each with the mark a file in it carries
+#: (none for UTF-8: the convention asks for mark-less UTF-8).
+CONVENTION_ENCODINGS: dict[str, FileEncoding] = {
+    "utf-8": FileEncoding(),
+    **{codec: FileEncoding(mark, codec) for mark, codec in _BOM_CODECS if codec != "utf-8"},
+}
+
+#: The line endings a document convention can name (``[global.content]
+#: line_ending``), as the style each spells.
+LINE_ENDING_STYLES: dict[str, str] = {"lf": "\n", "crlf": "\r\n", "cr": "\r"}
+
+#: The reverse of :data:`LINE_ENDING_STYLES`, for finding messages.
+LINE_ENDING_NAMES: dict[str, str] = {style: name for name, style in LINE_ENDING_STYLES.items()}
+
+
+def _line_endings_in(text: str) -> frozenset[str]:
+    """The line-ending styles a decoded text holds, before normalization."""
+    endings = set()
+    if "\r\n" in text:
+        endings.add("\r\n")
+    lone = text.replace("\r\n", "")
+    if "\r" in lone:
+        endings.add("\r")
+    if "\n" in lone:
+        endings.add("\n")
+    return frozenset(endings)
 
 
 def decode_document(data: bytes) -> tuple[str, FileEncoding, bool]:
@@ -91,14 +148,15 @@ def decode_document(data: bytes) -> tuple[str, FileEncoding, bool]:
     except UnicodeDecodeError:
         text = body.decode(codec, errors="replace")
         decodable = False
-    if "\r\n" in text:
+    endings = _line_endings_in(text)
+    if "\r\n" in endings:
         newline = "\r\n"
-    elif "\r" in text and "\n" not in text:
+    elif endings == frozenset({"\r"}):
         newline = "\r"
     else:
         newline = "\n"
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    return text, FileEncoding(bom, codec, newline), decodable
+    return text, FileEncoding(bom, codec, newline, endings), decodable
 
 
 def split_lf_lines(text: str, *, keepends: bool = False) -> list[str]:

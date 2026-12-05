@@ -12,9 +12,13 @@ run only in not keeping the result.
 
 The write-back spells each file the way it was read: its byte-order mark,
 codec, and line-ending style come back, so a UTF-16 file stays UTF-16 and
-a CRLF file stays CRLF. A file whose bytes did not decode cleanly is never
-rewritten — the text md-check holds is not what the file says, and a
-rewrite would spell the difference into it.
+a CRLF file stays CRLF — unless the project declares a convention
+(``[global.content] encoding``, ``line_ending``): then every file whose
+rule the check flow reports is written the convention's way instead, a
+document that changes only its storage included (:func:`_target_storage`).
+A file whose bytes did not decode cleanly is never rewritten — the text
+md-check holds is not what the file says, and a rewrite would spell the
+difference into it.
 
 markdownlint fixes only what the lint flow would report: rules the
 effective ``ignore`` vetoes are disabled for the fix, and a ``select``
@@ -29,12 +33,20 @@ path (:func:`md_check.providers.style_markdownlint.warn_discovered`).
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 import difflib
 from pathlib import Path
 
 from md_check.config import Config, effective_content, effective_lint, effective_render
 from md_check.directives import suppression_for
-from md_check.document import Document, FileEncoding, discover, split_lf_lines
+from md_check.document import (
+    CONVENTION_ENCODINGS,
+    LINE_ENDING_STYLES,
+    Document,
+    FileEncoding,
+    discover,
+    split_lf_lines,
+)
 from md_check.finding import rule_admitted
 from md_check.providers import content, style_markdownlint
 from md_check.providers.base import CheckContext
@@ -49,7 +61,9 @@ Formatter = Callable[[Document, Config], str]
 #: md-check's own formatters, in run order: the check rule each one is the
 #: write side of, paired with its rewriting function. The pairing is the
 #: fix-subset contract — a formatter runs only when its rule is one the
-#: check flow reports for that file.
+#: check flow reports for that file. The two storage rules
+#: (``content.encoding-mismatch``, ``content.line-ending-mismatch``) fix at
+#: the write-back instead (:func:`_target_encoding`) and are not listed.
 OWN_FORMATTERS: list[tuple[str, Formatter]] = []
 
 
@@ -224,9 +238,9 @@ def run_format(
     ]
     if not documents:
         return 0
-    display = {doc.absolute_path: doc.path for doc in documents}
-    encodings = {doc.absolute_path: doc.encoding for doc in documents}
-    original_texts = {doc.absolute_path: doc.text for doc in documents}
+    originals = {doc.absolute_path: doc for doc in documents}
+    display = {absolute: doc.path for absolute, doc in originals.items()}
+    storages = {absolute: _target_storage(config, doc) for absolute, doc in originals.items()}
     docs = documents
     engine_armed = config.format.markdownlint_fix and bool(runtimes)
     if engine_armed:
@@ -242,10 +256,7 @@ def run_format(
             runtimes=runtimes,
         )
         final.update(style_markdownlint.fix_documents(docs, context))
-    rewritten = {
-        absolute: text for absolute, text in final.items() if text != original_texts[absolute]
-    }
-    changed = _keep_decodable(rewritten, documents, display, notify)
+    changed = _changed_documents(final, originals, storages, display, notify)
     if check:
         lines = [f"would reformat: {display[absolute]}" for absolute in sorted(changed)]
         if lines:
@@ -254,16 +265,94 @@ def run_format(
     if diff:
         emit(
             "".join(
-                _render_diff(display[absolute], original_texts[absolute], text)
+                _format_report(originals[absolute], storages[absolute], text)
                 for absolute, text in sorted(changed.items())
             )
         )
         return 1 if changed else 0
     for absolute, text in sorted(changed.items()):
-        _write(display[absolute], text, encodings[absolute])
+        _write(display[absolute], text, storages[absolute].encoding)
     if changed:
         notify(f"reformatted {len(changed)} file{'' if len(changed) == 1 else 's'}")
     return 0
+
+
+@dataclass(frozen=True)
+class _Storage:
+    """How one document is written back: the encoding, and whether the
+    line-ending convention's fix applies to it — a mixed file is then
+    spelled one way, which a text change alone would not do."""
+
+    encoding: FileEncoding
+    line_convention: bool = False
+
+    def changes(self, original: Document) -> bool:
+        """Whether spelling ``original``'s own text back this way changes
+        the file's bytes: a convention converts it, or the line-ending
+        convention spells its mixed line endings one way."""
+        if self.line_convention and original.encoding.endings - {self.encoding.newline}:
+            return True
+        return self.encoding.encode(original.text) != original.encoding.encode(original.text)
+
+
+def _target_storage(config: Config, doc: Document) -> _Storage:
+    """How a document is written back.
+
+    Its own encoding — the mark, codec, and line ending it was read with —
+    unless a storage convention applies to it and its fix is admitted: the
+    encoding convention names the mark and codec, the line-ending
+    convention the line ending; the other half stays the file's own.
+    """
+    rules = effective_content(config, str(doc.path))
+    bom, codec, newline = doc.encoding.bom, doc.encoding.codec, doc.encoding.newline
+    if rules.encoding is not None and _fix_admits(config, doc, content.RULE_ENCODING):
+        expected = CONVENTION_ENCODINGS[rules.encoding]
+        bom, codec = expected.bom, expected.codec
+    line_convention = rules.line_ending is not None and _fix_admits(
+        config, doc, content.RULE_LINE_ENDING
+    )
+    if line_convention:
+        newline = LINE_ENDING_STYLES[rules.line_ending]
+    return _Storage(FileEncoding(bom, codec, newline), line_convention)
+
+
+def _changed_documents(
+    final: dict[Path, str],
+    originals: dict[Path, Document],
+    storages: dict[Path, _Storage],
+    display: dict[Path, Path],
+    notify: Callable[[str], None],
+) -> dict[Path, str]:
+    """The documents format would write, with their final text: those whose
+    text changed or whose storage a convention converts — minus the
+    documents whose bytes did not decode cleanly: each of those earns a
+    warning and stays as written."""
+    changed: dict[Path, str] = {}
+    for absolute, text in final.items():
+        original = originals[absolute]
+        if text == original.text and not storages[absolute].changes(original):
+            continue
+        if original.decodable:
+            changed[absolute] = text
+        else:
+            notify(
+                f"warning: left {display[absolute]} as written — {original.decode_problem()}; "
+                "a rewrite would change what the file says"
+            )
+    return changed
+
+
+def _format_report(original: Document, storage: _Storage, new: str) -> str:
+    """One document's change for ``--diff``: its storage change in words,
+    then the unified diff of its text when the text changed."""
+    report = ""
+    if storage.changes(original):
+        report += (
+            f"{original.path}: {original.encoding.describe()} -> {storage.encoding.describe()}\n"
+        )
+    if new != original.text:
+        report += _render_diff(original.path, original.text, new)
+    return report
 
 
 def _reparse_if_changed(doc: Document, text: str) -> Document:
@@ -271,23 +360,6 @@ def _reparse_if_changed(doc: Document, text: str) -> Document:
     if text == doc.text:
         return doc
     return Document(doc.path, text, math=doc.math)
-
-
-def _keep_decodable(
-    rewritten: dict[Path, str],
-    documents: list[Document],
-    display: dict[Path, Path],
-    notify: Callable[[str], None],
-) -> dict[Path, str]:
-    """The rewrites to keep: minus the documents whose bytes did not decode
-    cleanly — each of those earns a warning and stays as written."""
-    problems = {doc.absolute_path: doc.decode_problem() for doc in documents if not doc.decodable}
-    for absolute in sorted(set(rewritten) & problems.keys()):
-        notify(
-            f"warning: left {display[absolute]} as written — {problems[absolute]}; "
-            "a rewrite would change what the file says"
-        )
-    return {absolute: text for absolute, text in rewritten.items() if absolute not in problems}
 
 
 def _write(path: Path, text: str, encoding: FileEncoding) -> None:

@@ -150,6 +150,34 @@ class TestContentSection:
         with pytest.raises(ConfigError, match="paragraph_multiline must be a boolean"):
             load(tmp_path, '[global.content]\nparagraph_multiline = "yes"\n')
 
+    def test_storage_conventions_are_absent_by_default(self, tmp_path):
+        config = load(tmp_path, "")
+        assert (config.content.encoding, config.content.line_ending) == (None, None)
+        effective = effective_content(config, "a.md")
+        assert (effective.encoding, effective.line_ending) == (None, None)
+
+    def test_storage_conventions_round_trip_and_scope_per_file(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
+            '[per-file."legacy/*.md".content]\nline_ending = "crlf"\n',
+        )
+        assert (config.content.encoding, config.content.line_ending) == ("utf-8", "lf")
+        legacy = effective_content(config, "legacy/a.md")
+        assert (legacy.encoding, legacy.line_ending) == ("utf-8", "crlf")
+        assert effective_content(config, "other.md").line_ending == "lf"
+
+    @pytest.mark.parametrize("value", ["utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"])
+    def test_every_encoding_md_check_reads_is_a_valid_convention(self, tmp_path, value):
+        assert load(tmp_path, f'[global.content]\nencoding = "{value}"\n').content.encoding == value
+
+    @pytest.mark.parametrize("value", ["lf", "crlf", "cr"])
+    def test_every_line_ending_is_a_valid_convention(self, tmp_path, value):
+        assert (
+            load(tmp_path, f'[global.content]\nline_ending = "{value}"\n').content.line_ending
+            == value
+        )
+
 
 class TestFormatSection:
     def test_markdownlint_fix_can_be_disabled(self, tmp_path):
@@ -400,6 +428,14 @@ class TestInvalidValues:
             ('[per-file."x.md".content]\nforbidden = ["x"]\n', "unknown keys"),
             ('[per-file."x.md".content]\nalt_min_length = -1\n', ">= 0"),
             ('[per-file."x.md".content]\nrequired_titles = "Usage"\n', "array of tables"),
+            ('[global.content]\nencoding = "gbk"\n', "is not one of"),
+            ('[global.content]\nencoding = "UTF-8"\n', "is not one of"),
+            ("[global.content]\nencoding = 3\n", "must be a string"),
+            ('[global.content]\nline_ending = "LF"\n', "is not one of"),
+            ('[global.content]\nline_ending = "newline"\n', "is not one of"),
+            ("[global.content]\nline_ending = true\n", "must be a string"),
+            ('[per-file."x.md".content]\nencoding = "cp1252"\n', "is not one of"),
+            ('[per-file."x.md".content]\nline_ending = "lf\\n"\n', "is not one of"),
             ('[per-file."x.md".render]\nmath_engine = "off"\n', "boolean"),
             ('[per-file."x.md".reference]\nurl_check = "off"\n', "boolean"),
             ('[per-file."x.md".nosuch]\nx = 1\n', "unknown keys"),

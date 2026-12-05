@@ -275,6 +275,163 @@ class TestWriteMode:
         assert doc.read_bytes() == original
 
 
+class TestStorageConventions:
+    """A declared encoding or line-ending convention is what format writes:
+    every file the convention's rule reports is written the convention's
+    way, storage alone included; an ignored rule keeps the file as written."""
+
+    UTF8_LF = ENGINES_OFF + '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
+    UTF16 = ENGINES_OFF + '[global.content]\nencoding = "utf-16-le"\n'
+    CRLF = ENGINES_OFF + '[global.content]\nline_ending = "crlf"\n'
+
+    def format_bytes(
+        self, tmp_path, capsys, data: bytes, config_text: str, *extra_args: str
+    ) -> tuple[int, str, str, bytes]:
+        """Run format over one file's bytes; return (code, stdout, stderr, bytes after)."""
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(data)
+        config = tmp_path / "test.toml"
+        config.write_text(config_text, encoding="utf-8")
+        code = main(["format", *extra_args, "--config", str(config), str(doc)])
+        captured = capsys.readouterr()
+        return code, captured.out, captured.err, doc.read_bytes()
+
+    def test_utf16_crlf_file_becomes_utf8_lf(self, tmp_path, capsys):
+        data = b"\xff\xfe" + "# T\r\n\r\nbody\r\n".encode("utf-16-le")
+        code, _, err, after = self.format_bytes(tmp_path, capsys, data, self.UTF8_LF)
+        assert (code, after) == (0, b"# T\n\nbody\n")
+        assert "reformatted 1 file" in err
+
+    def test_utf8_bom_is_stripped_and_crlf_becomes_lf(self, tmp_path, capsys):
+        code, _, _, after = self.format_bytes(
+            tmp_path, capsys, b"\xef\xbb\xbf# T\r\nbody\r\n", self.UTF8_LF
+        )
+        assert (code, after) == (0, b"# T\nbody\n")
+
+    def test_utf8_lf_file_becomes_utf16_with_its_mark(self, tmp_path, capsys):
+        # The line ending stays the file's own: only an encoding is declared.
+        code, _, _, after = self.format_bytes(tmp_path, capsys, b"# T\r\n", self.UTF16)
+        assert (code, after) == (0, b"\xff\xfe" + "# T\r\n".encode("utf-16-le"))
+
+    def test_cr_only_file_becomes_lf(self, tmp_path, capsys):
+        code, _, _, after = self.format_bytes(tmp_path, capsys, b"# T\r\rbody\r", self.UTF8_LF)
+        assert (code, after) == (0, b"# T\n\nbody\n")
+
+    def test_mixed_endings_are_written_the_conventions_way(self, tmp_path, capsys):
+        code, _, err, after = self.format_bytes(tmp_path, capsys, b"a\r\nb\n", self.CRLF)
+        assert (code, after, "reformatted 1 file" in err) == (0, b"a\r\nb\r\n", True)
+
+    def test_mixed_endings_without_a_convention_are_left_alone(self, tmp_path, capsys):
+        # No line-ending rule reports the file, so format has nothing to fix.
+        data = b"a\r\nb\n"
+        code, _, err, after = self.format_bytes(tmp_path, capsys, data, ENGINES_OFF)
+        assert (code, err, after) == (0, "", data)
+
+    def test_conforming_file_is_not_touched(self, tmp_path, capsys):
+        data = "# Título\n\nbody 中文 a\n".encode()
+        code, _, err, after = self.format_bytes(tmp_path, capsys, data, self.UTF8_LF)
+        assert (code, err, after) == (0, "", data)
+
+    def test_storage_only_change_is_previewed_like_a_text_change(self, tmp_path, capsys):
+        data = b"# T\r\n\r\nbody\r\n"
+        code, out, _, after = self.format_bytes(tmp_path, capsys, data, self.UTF8_LF, "--check")
+        assert (code, after) == (1, data)
+        assert out == f"would reformat: {tmp_path / 'doc.md'}\n"
+        code, out, _, after = self.format_bytes(tmp_path, capsys, data, self.UTF8_LF, "--diff")
+        assert (code, after) == (1, data)
+        # emit() prints the report, so one newline follows its last line.
+        assert out == (
+            f"{tmp_path / 'doc.md'}: utf-8, crlf line endings -> utf-8, lf line endings\n\n"
+        )
+
+    def test_diff_names_the_storage_change_above_the_text_diff(self, tmp_path, capsys):
+        data = b"\xff\xfe" + "中文a\r\n".encode("utf-16-le")
+        code, out, _, _ = self.format_bytes(tmp_path, capsys, data, self.UTF8_LF, "--diff")
+        doc = tmp_path / "doc.md"
+        assert code == 1
+        assert out == (
+            f"{doc}: utf-16-le with a byte-order mark, crlf line endings -> utf-8, lf line endings\n"
+            f"--- {doc}\n+++ {doc}\n@@ -1 +1 @@\n-中文a\n+中文 a\n\n"
+        )
+
+    def test_diff_names_a_mixed_file_spelled_one_way(self, tmp_path, capsys):
+        code, out, _, _ = self.format_bytes(tmp_path, capsys, b"a\r\nb\n", self.CRLF, "--diff")
+        doc = tmp_path / "doc.md"
+        assert (code, out) == (
+            1,
+            f"{doc}: utf-8, lf, crlf line endings -> utf-8, crlf line endings\n\n",
+        )
+
+    def test_conversion_composes_with_the_own_formatters(self, tmp_path, capsys):
+        data = b"\xfe\xff" + '+++\rtitle = "T"\r+++\r\r中文a\r\rone\rtwo\r'.encode("utf-16-be")
+        config = self.UTF8_LF + "paragraph_multiline = true\n"
+        code, _, _, after = self.format_bytes(tmp_path, capsys, data, config)
+        assert (code, after) == (0, "---\ntitle: T\n---\n\n中文 a\n\none two\n".encode())
+
+    def test_ignored_rules_keep_the_file_as_written(self, tmp_path, capsys):
+        config = (
+            "[global.render]\nmath_engine = false\nmermaid_engine = false\n"
+            "[global.reference]\nurl_check = false\n"
+            "[global.lint]\nenabled = false\n"
+            'ignore = ["content.encoding-mismatch", "content.line-ending-mismatch"]\n'
+            "[format]\nmarkdownlint_fix = false\n"
+            '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
+        )
+        data = b"\xff\xfe" + "# T\r\n".encode("utf-16-le")
+        code, _, err, after = self.format_bytes(tmp_path, capsys, data, config)
+        assert (code, err, after) == (0, "", data)
+
+    def test_not_format_vetoes_the_conversion_while_check_reports(self, tmp_path, capsys):
+        config = (
+            CHECKS_OFF
+            + '[format]\nmarkdownlint_fix = false\nnot_format = ["content.encoding-mismatch"]\n'
+            '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
+        )
+        data = b"\xff\xfe" + "# T\r\n".encode("utf-16-le")
+        # The encoding veto keeps codec and mark; the line ending still converts.
+        code, _, _, after = self.format_bytes(tmp_path, capsys, data, config)
+        assert (code, after) == (0, b"\xff\xfe" + "# T\n".encode("utf-16-le"))
+        doc = tmp_path / "doc.md"
+        assert main(["--config", str(tmp_path / "test.toml"), str(doc)]) == 0
+        out = capsys.readouterr().out
+        assert "content.encoding-mismatch" in out  # the check keeps reporting
+        assert "content.line-ending-mismatch" not in out  # fixed, hence gone
+
+    def test_per_file_convention_leaves_the_legacy_directory_its_own(self, tmp_path, capsys):
+        config = self.UTF8_LF + '[per-file."*legacy.md".content]\nline_ending = "crlf"\n'
+        legacy = tmp_path / "legacy.md"
+        legacy.write_bytes(b"\xff\xfe" + "# L\r\n".encode("utf-16-le"))
+        main_doc = tmp_path / "main.md"
+        main_doc.write_bytes(b"\xff\xfe" + "# M\r\n".encode("utf-16-le"))
+        config_path = tmp_path / "test.toml"
+        config_path.write_text(config, encoding="utf-8")
+        code = main(["format", "--config", str(config_path), str(legacy), str(main_doc)])
+        assert code == 0
+        # Both files become UTF-8; only the main one gives up CRLF.
+        assert legacy.read_bytes() == b"# L\r\n"
+        assert main_doc.read_bytes() == b"# M\n"
+
+    def test_undecodable_file_is_flagged_but_never_converted(self, tmp_path, capsys):
+        original = "中文a\n".encode() + b"\xff"
+        code, _, err, after = self.format_bytes(tmp_path, capsys, original, self.UTF8_LF)
+        assert code == 0
+        assert err.startswith(f"warning: left {tmp_path / 'doc.md'} as written")
+        assert after == original
+
+    def test_converted_file_is_clean_afterwards(self, tmp_path, capsys):
+        data = b"\xef\xbb\xbf# T\r\n\r\nbody\r\n"
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(data)
+        config_path = tmp_path / "test.toml"
+        config_path.write_text(self.UTF8_LF, encoding="utf-8")
+        assert main(["format", "--config", str(config_path), str(doc)]) == 0
+        capsys.readouterr()
+        assert main(["format", "--check", "--config", str(config_path), str(doc)]) == 0
+        capsys.readouterr()
+        assert main(["check", "--config", str(config_path), str(doc)]) == 0
+        assert "encoding-mismatch" not in capsys.readouterr().out
+
+
 class TestPreviewModes:
     def test_check_reports_and_keeps_file(self, tmp_path, capsys, monkeypatch):
         with_formatter(monkeypatch)

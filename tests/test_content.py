@@ -11,6 +11,7 @@ from md_check.config import (
     PerFileRules,
     RequiredTitle,
 )
+from md_check.document import Document
 from md_check.finding import Finding, Severity
 from md_check.providers import content
 from tests.conftest import make_context, write_doc
@@ -675,3 +676,163 @@ class TestCjkLatinSpacing:
     def test_disabled_by_config(self, tmp_path):
         cfg = ContentConfig(cjk_latin_spacing=False)
         assert check(tmp_path, "中文english\n", cfg) == []
+
+
+def write_doc_bytes(tmp_path, name: str, data: bytes) -> Document:
+    """Write a document's bytes and return its parsed Document."""
+    path = tmp_path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return Document(path)
+
+
+def check_bytes(tmp_path, data: bytes, content_cfg: ContentConfig) -> list[tuple[str, str]]:
+    """Run the content provider over a document's bytes; return (rule, message)."""
+    doc = write_doc_bytes(tmp_path, "a.md", data)
+    config = Config()
+    config.content = content_cfg
+    return [
+        (finding.rule, finding.message)
+        for finding in content.check_documents([doc], make_context(tmp_path, config=config))
+    ]
+
+
+UTF8 = ContentConfig(encoding="utf-8")
+UTF16_LE = ContentConfig(encoding="utf-16-le")
+LF = ContentConfig(line_ending="lf")
+CRLF = ContentConfig(line_ending="crlf")
+
+
+class TestEncodingConvention:
+    def test_no_convention_no_finding(self, tmp_path):
+        data = b"\xff\xfe" + "# T\n".encode("utf-16-le")
+        assert check_bytes(tmp_path, data, ContentConfig()) == []
+
+    def test_utf16_file_under_utf8_is_flagged_naming_both(self, tmp_path):
+        data = b"\xfe\xff" + "# T\n".encode("utf-16-be")
+        assert check_bytes(tmp_path, data, UTF8) == [
+            (
+                "content.encoding-mismatch",
+                "file is utf-16-be with a byte-order mark; the project encoding is utf-8",
+            )
+        ]
+
+    def test_utf8_bom_under_utf8_is_flagged(self, tmp_path):
+        # The convention is mark-less UTF-8: a byte-order mark is not it.
+        assert check_bytes(tmp_path, b"\xef\xbb\xbf# T\n", UTF8) == [
+            (
+                "content.encoding-mismatch",
+                "file is utf-8 with a byte-order mark; the project encoding is utf-8",
+            )
+        ]
+
+    def test_utf8_without_mark_passes(self, tmp_path):
+        assert check_bytes(tmp_path, "标题 T\n".encode(), UTF8) == []
+
+    def test_utf16_convention_flags_utf8_and_the_other_endianness(self, tmp_path):
+        assert check_bytes(tmp_path, b"# T\n", UTF16_LE) == [
+            ("content.encoding-mismatch", "file is utf-8; the project encoding is utf-16-le")
+        ]
+        data = b"\xfe\xff" + "# T\n".encode("utf-16-be")
+        assert check_bytes(tmp_path, data, UTF16_LE) == [
+            (
+                "content.encoding-mismatch",
+                "file is utf-16-be with a byte-order mark; the project encoding is utf-16-le",
+            )
+        ]
+        assert check_bytes(tmp_path, b"\xff\xfe" + "# T\n".encode("utf-16-le"), UTF16_LE) == []
+
+    def test_undecodable_file_is_flagged_with_its_reason(self, tmp_path):
+        # A legacy encoding has no byte-order mark and is not UTF-8: the
+        # bytes failed the codec md-check assumed, and the file is not the
+        # convention's text either way.
+        assert check_bytes(tmp_path, "标题\n".encode("gbk"), UTF8) == [
+            (
+                "content.encoding-mismatch",
+                "its bytes are not clean utf-8 text; the project encoding is utf-8",
+            )
+        ]
+        # Mark-less UTF-16 reads as UTF-8 with NULs — also not mark-less UTF-8.
+        assert check_bytes(tmp_path, "# T\n".encode("utf-16-le"), UTF8) == [
+            (
+                "content.encoding-mismatch",
+                "its text holds NUL bytes (UTF-16 or UTF-32 without a byte-order mark reads "
+                "this way); the project encoding is utf-8",
+            )
+        ]
+        # A marked file with a broken code unit is not its convention either.
+        data = b"\xff\xfe" + "# T\n".encode("utf-16-le") + b"\x00\xd8"
+        assert check_bytes(tmp_path, data, UTF16_LE) == [
+            (
+                "content.encoding-mismatch",
+                "its bytes are not clean utf-16-le text; the project encoding is utf-16-le",
+            )
+        ]
+
+    def test_convention_scopes_per_file(self, tmp_path):
+        # A legacy directory keeps its own convention; the rest is UTF-8.
+        config = Config()
+        config.content = UTF8
+        config.per_file = {
+            "*legacy.md": PerFileRules(content=ContentOverrides(encoding="utf-16-le"))
+        }
+        legacy = write_doc_bytes(tmp_path, "legacy.md", b"\xff\xfe" + "# T\n".encode("utf-16-le"))
+        main = write_doc_bytes(tmp_path, "main.md", b"\xff\xfe" + "# T\n".encode("utf-16-le"))
+        findings = content.check_documents([legacy, main], make_context(tmp_path, config=config))
+        assert [finding.file for finding in findings] == [str(main.path)]
+
+
+class TestLineEndingConvention:
+    def test_no_convention_no_finding(self, tmp_path):
+        assert check_bytes(tmp_path, b"a\r\nb\r\n", ContentConfig()) == []
+
+    def test_lf_convention_flags_crlf_and_cr(self, tmp_path):
+        assert check_bytes(tmp_path, b"# T\r\n\r\nbody\r\n", LF) == [
+            (
+                "content.line-ending-mismatch",
+                "file ends its lines with crlf; the project line ending is lf",
+            )
+        ]
+        assert check_bytes(tmp_path, b"# T\r\rbody\r", LF) == [
+            (
+                "content.line-ending-mismatch",
+                "file ends its lines with cr; the project line ending is lf",
+            )
+        ]
+        assert check_bytes(tmp_path, b"# T\n\nbody\n", LF) == []
+        assert check_bytes(tmp_path, b"# T", LF) == []  # no line break, none to judge
+
+    def test_crlf_convention_flags_lf_and_a_mixed_file(self, tmp_path):
+        # A mixed file is not "all CRLF" although any CRLF spells CRLF for
+        # its own write-back; the rule judges every line ending it holds.
+        assert check_bytes(tmp_path, b"a\r\nb\n", CRLF) == [
+            (
+                "content.line-ending-mismatch",
+                "file ends its lines with lf, crlf; the project line ending is crlf",
+            )
+        ]
+        assert check_bytes(tmp_path, b"a\r\nb\r\n", CRLF) == []
+        assert check_bytes(tmp_path, b"a\nb\n", CRLF) == [
+            (
+                "content.line-ending-mismatch",
+                "file ends its lines with lf; the project line ending is crlf",
+            )
+        ]
+
+    def test_cr_convention_flags_a_lone_cr_among_lf_lines(self, tmp_path):
+        assert check_bytes(tmp_path, b"a\rb\nc\n", ContentConfig(line_ending="cr")) == [
+            (
+                "content.line-ending-mismatch",
+                "file ends its lines with lf, cr; the project line ending is cr",
+            )
+        ]
+        assert check_bytes(tmp_path, b"a\rb\r", ContentConfig(line_ending="cr")) == []
+
+    def test_convention_scopes_per_file(self, tmp_path):
+        config = Config()
+        config.content = LF
+        config.per_file = {"*win.md": PerFileRules(content=ContentOverrides(line_ending="crlf"))}
+        win = write_doc_bytes(tmp_path, "win.md", b"a\r\nb\r\n")
+        unix = write_doc_bytes(tmp_path, "unix.md", b"a\r\nb\r\n")
+        findings = content.check_documents([win, unix], make_context(tmp_path, config=config))
+        assert [finding.file for finding in findings] == [str(unix.path)]

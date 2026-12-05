@@ -33,6 +33,8 @@ methods = ["head", "get"]
 [global.content]
 forbidden_words = ["TODO", "FIXME"]
 alt_min_length = 0
+encoding = "utf-8"             # flag (and format stores) files not in this encoding
+line_ending = "lf"             # flag (and format writes) lines not ending this way
 
 [global.content.frontmatter]
 format = "yaml"              # yaml | toml | json
@@ -73,7 +75,7 @@ required_titles = [{ title = "Usage", level = 2 }]
 Format is the write side of check: what it fixes is a subset of what check reports, never more. A rule the effective check selection filters out — `enabled`, `select`, `ignore`, per-file sections included — is never fixed, whatever this section says. On top of that:
 
 - `markdownlint_fix` (default `true`) — run markdownlint's fixers alongside md-check's own formatters.
-- `not_format` (default `[]`) — rule patterns whose fixes are vetoed; the check keeps reporting them. `lint` vetoes markdownlint's whole fix phase, `content` both own formatters.
+- `not_format` (default `[]`) — rule patterns whose fixes are vetoed; the check keeps reporting them. `lint` vetoes markdownlint's whole fix phase, `content` the own formatters and the two storage conversions.
 - `would_format` (default `[]`) — rule patterns re-enabling fixes that are off by default.
 
 A `would_format` pattern that cannot deliver — the named rule's fix is off anyway because the markdownlint fixer is off, the lint layer is off, or the global check selection (`select`/`ignore`) never reports the rule — prints one warning per dead rule when `mdc format` starts, since the re-enable is then dead weight and almost certainly a configuration mistake. Per-file selections shape individual files legitimately and never trigger the warning.
@@ -112,6 +114,8 @@ Three keys shape the inline `$` pairing grammar:
 - `frontmatter.format` — the dialect a project's frontmatter blocks are written in: `yaml` (the default; `---` … `---`), `toml` (`+++` … `+++`), or `json` (`---` … `---` with a JSON body). A block written in another dialect is detected and flagged under `content.frontmatter-dialect`, and `mdc format` rewrites it in the declared dialect; a block already valid in it is never rewritten.
 - `frontmatter.required` — list of keys a frontmatter block must carry; checked only when the document has frontmatter.
 - `required_titles` — array of tables (`[[global.content.required_titles]]`): `title` (required, the heading text), `level` (optional, exact heading level 1-6), `parent` (optional, the text of a heading this one must nest under — transitively). A requirement is met when any one heading with the text satisfies every constraint; the empty list runs no check.
+- `encoding` — the encoding every document of the project is stored in: `utf-8`, `utf-16-le`, `utf-16-be`, `utf-32-le`, or `utf-32-be`, the encodings md-check itself reads (UTF-16 and UTF-32 by byte-order mark); `utf-8` is mark-less, so a UTF-8 byte-order mark is a mismatch. Flag a document stored otherwise — or one whose bytes md-check cannot decode — under `content.encoding-mismatch`, and let `mdc format` write it in this encoding. Absent (the default): no convention, and each file keeps the encoding it was read with.
+- `line_ending` — the line ending every document of the project is written with: `lf`, `crlf`, or `cr`. Flag a document whose lines end in anything else, a mixed file included, under `content.line-ending-mismatch`, and let `mdc format` write every line of it this way. Absent (the default): no convention, and each file keeps its own line ending.
 
 ## `[global.lint]` — markdownlint and rule handling
 
@@ -161,7 +165,7 @@ math_engine = false                              # skip KaTeX for these files
 Semantics, area by area:
 
 - **`render` / `reference`** — a key set here replaces the global value for the matching files, so an engine can be off everywhere except one subtree, or on everywhere except one. A per-file enabled engine still obeys the no-degradation contract: its npm packages are ensured before checking starts.
-- **`content`** — each key set here replaces the global value for the matching files, so `required_titles` can demand headings only these files need.
+- **`content`** — each key set here replaces the global value for the matching files, so `required_titles` can demand headings only these files need, and a legacy directory can keep its own storage convention (`[per-file."docs/legacy/*.md".content] line_ending = "crlf"`).
 - **`lint`** — `enabled`, `select`, and severity rule ids set here replace the global value for the matching files (`enabled = false` keeps the files out of the markdownlint run entirely); `ignore` patterns add to the global list; `markdownlint` is a table of markdownlint rule settings — the same shape as `[global.lint.markdownlint.config]` — layered *onto* that base table for the matching files only: change a rule's parameters, enable a rule the base disabled, or disable one it enabled (set the id to `false`). There is no replace mode — the base table always applies.
 
 Every section whose glob matches a file contributes — there is no first-match rule. For scalar keys and tables, a later section's setting replaces an earlier one's; `ignore` patterns accumulate; `markdownlint` rule-settings tables merge per rule id. A glob matches a finding's file when it fnmatches any spelling of the path: as md-check displays it (POSIX-normalized), absolute, or relative to the working directory. `*` crosses `/`, as in `[global.files] exclude` — `docs/*.md` also matches `docs/deep/a.md`.

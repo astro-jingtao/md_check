@@ -34,7 +34,7 @@ flowchart LR
 | `document.py` | File decoding (byte-order mark, line endings), the block scan (containers, fences, `$$` blocks, HTML blocks, headings, tables, link reference definitions), and the inline pass (code spans, `$…$` math, links, images, autolinks), every position placed on the raw lines |
 | `directives.py` | The `md-check-` HTML-comment suppression family and the suppression state every layer's findings pass through |
 | `finding.py` | The finding record, severities, rule patterns, and selection |
-| `format.py` | The format flow: md-check's own formatters, the markdownlint fixer, and the write-back in each file's own encoding |
+| `format.py` | The format flow: md-check's own formatters, the markdownlint fixer, and the write-back in each file's own encoding — or in the project's declared storage convention (`[global.content] encoding`, `line_ending`) |
 | `report.py` | Text and JSON reports |
 | `providers/` | One module per rule family — `render.py`, `math_katex.py`, `mermaid_parse.py`, `reference.py`, `url_check.py`, `style_markdownlint.py`, `content.py`; `base.py` holds the provider protocol and the shared check context |
 | `runtime/` | The npm-tool runtime: `npmpkg.py` pins the package versions and installs them with `npm --prefix` into the user cache, `paths.py` resolves the cache directory |
@@ -45,6 +45,6 @@ flowchart LR
 
 `mdc check` ensures every npm package an enabled engine needs before any checking starts, reads the discovered documents, runs the providers of the enabled layers, filters their findings through the directive state and the lint rule handling, and reports.
 
-`mdc format` runs md-check's own formatters first — each one re-parsing the document the previous one rewrote — then markdownlint's fixers in memory, and writes each changed document back once, in the encoding, byte-order mark, and line endings it was read with. `--check` and `--diff` run the same two phases and drop the result.
+`mdc format` runs md-check's own formatters first — each one re-parsing the document the previous one rewrote — then markdownlint's fixers in memory, and writes each changed document back once, in the encoding, byte-order mark, and line endings it was read with — or in the encoding and line ending `[global.content] encoding` / `line_ending` declare, when the project has a storage convention. A document that changes only its storage counts as changed. `--check` and `--diff` run the same two phases and drop the result.
 
 External engines are ensured **before** any checking starts: a tool that cannot be made available aborts the run with exit code 2. Tool processes that crash or time out are environment failures, not findings — and never a reason to fall back to a built-in check.

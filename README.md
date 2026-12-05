@@ -68,6 +68,7 @@ The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's Ma
 | Content | `content.cjk-latin-spacing` | built-in | CJK text (Han, kana, Hangul) meeting Latin letters or digits without exactly one space between them; `mdc format` inserts or collapses the space |
 | Content | `content.paragraph-multiline` | built-in | a paragraph written over more than one source line (off by default); `mdc format` joins the lines, an intentional hard line break keeping its line |
 | Content | `content.image-alt-short` | built-in | image alt text shorter than `alt_min_length` (markdownlint's MD045 covers only an absent alt) |
+| Content | `content.encoding-mismatch` / `content.line-ending-mismatch` | built-in | a file not stored in the project's declared encoding / line ending (`encoding`, `line_ending`); `mdc format` writes it the declared way |
 
 Every rule carries an example, its default severity, its configuration switches, and its format story (whether `mdc format` fixes it, and whether that fix is on by default) in **[docs/rules.md](docs/rules.md)** — including the markdownlint MD051 / `reference.anchor-missing` overlap on same-file fragments. Required headings take either tool: markdownlint's MD043 for a document's whole heading sequence, `content.required-title` for one heading that must be present, at a given level or under a given parent. Lint runs at markdownlint's own defaults (for example MD013 line length 80) until tuned under `[global.lint.markdownlint.config]`.
 
@@ -84,6 +85,7 @@ MD047 = false                  # rule ids at this level, options nested
 
 [global.content]
 forbidden_words = ["TODO", "FIXME"]
+line_ending = "lf"             # a storage convention; `encoding` works the same way
 
 [global.lint]                  # ruff-shaped rule handling
 ignore = ["MD013"]             # rule patterns: ids, MD names, layer prefixes

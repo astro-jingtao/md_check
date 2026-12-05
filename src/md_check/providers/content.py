@@ -1,8 +1,9 @@
 """Content layer: project rules markdownlint does not cover.
 
 Frontmatter content, forbidden words and patterns in prose, image alt
-length, required titles, and misplaced suppression directives are content
-rules; markdownlint stops at conventions.
+length, required titles, misplaced suppression directives, and the two
+storage conventions (encoding, line endings) are content rules; markdownlint
+stops at conventions.
 required_titles covers what markdownlint's MD043 cannot express: MD043
 matches a document's whole heading sequence against a template, never an
 order-free "must contain this title" with level and nesting constraints.
@@ -13,6 +14,12 @@ in another dialect — a TOML body under ``---``, a ``+++`` block in a YAML
 project — is detected (:func:`assess_frontmatter`) and flagged under
 ``content.frontmatter-dialect``; ``mdc format`` rewrites it in the
 declared dialect (:func:`emit_frontmatter`).
+
+A project declares how its documents are stored with ``[global.content]
+encoding`` and ``line_ending``; a document stored otherwise is flagged
+under ``content.encoding-mismatch`` or ``content.line-ending-mismatch``,
+and ``mdc format`` writes it the convention's way
+(:func:`md_check.format._target_storage`).
 """
 
 from __future__ import annotations
@@ -27,6 +34,8 @@ import yaml
 from md_check.config import ContentConfig, FrontmatterConfig, RequiredTitle, effective_content
 from md_check.directives import directive_lines, misplaced_file_verbs
 from md_check.document import (
+    CONVENTION_ENCODINGS,
+    LINE_ENDING_STYLES,
     Document,
     Heading,
     ParagraphBlock,
@@ -50,6 +59,8 @@ RULE_CJK_SPACING = "content.cjk-latin-spacing"
 RULE_DIRECTIVE_MISPLACED = "content.directive-misplaced"
 RULE_PARAGRAPH_MULTILINE = "content.paragraph-multiline"
 RULE_ALT_SHORT = "content.image-alt-short"
+RULE_ENCODING = "content.encoding-mismatch"
+RULE_LINE_ENDING = "content.line-ending-mismatch"
 
 
 @dataclass(frozen=True)
@@ -198,7 +209,61 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
         findings.extend(_check_misplaced_directives(doc, content))
         findings.extend(_check_paragraph_multiline(doc, content))
         findings.extend(_check_alt_length(doc, content))
+        findings.extend(_check_encoding(doc, content))
+        findings.extend(_check_line_endings(doc, content))
     return findings
+
+
+def _check_encoding(doc: Document, content: ContentConfig) -> list[Finding]:
+    """Flag a document not stored in the project's encoding.
+
+    A document conforms when md-check read it under the convention's
+    codec and mark (mark-less for ``utf-8``: a UTF-8 byte-order mark is
+    not the convention) and its bytes decoded cleanly. A document that did
+    not decode cleanly is flagged with the reason — whatever md-check
+    guessed, the file is not readable text in the convention.
+    """
+    if content.encoding is None:
+        return []
+    expected = CONVENTION_ENCODINGS[content.encoding]
+    if doc.decodable and (doc.encoding.codec, doc.encoding.bom) == (expected.codec, expected.bom):
+        return []
+    if doc.decodable:
+        message = f"file is {doc.encoding.name}; the project encoding is {content.encoding}"
+    else:
+        message = f"{doc.decode_problem()}; the project encoding is {content.encoding}"
+    return [
+        Finding(
+            file=str(doc.path),
+            line=1,
+            severity=Severity.WARN,
+            rule=RULE_ENCODING,
+            message=message,
+        )
+    ]
+
+
+def _check_line_endings(doc: Document, content: ContentConfig) -> list[Finding]:
+    """Flag a document whose lines end in anything but the project's line
+    ending; a mixed file is flagged too. A document with no line break at
+    all has none to judge."""
+    if content.line_ending is None:
+        return []
+    endings = doc.encoding.endings
+    if not endings or endings == frozenset({LINE_ENDING_STYLES[content.line_ending]}):
+        return []
+    return [
+        Finding(
+            file=str(doc.path),
+            line=1,
+            severity=Severity.WARN,
+            rule=RULE_LINE_ENDING,
+            message=(
+                f"file ends its lines with {doc.encoding.line_ending_names}; "
+                f"the project line ending is {content.line_ending}"
+            ),
+        )
+    ]
 
 
 def _check_frontmatter(doc: Document, content: ContentConfig) -> list[Finding]:

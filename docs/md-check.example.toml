@@ -57,6 +57,8 @@ alt_min_length = 0                    # 0 disables the alt-length check
 cjk_latin_spacing = true              # flag (and format fixes) CJK text not exactly one space from Latin
 directive_misplaced = true            # flag a rendered md-check-disable-file below the body top
 paragraph_multiline = false           # flag (and format joins) a paragraph written over several lines
+# encoding = "utf-8"                  # flag a file not stored in this encoding (format stores it this way)
+# line_ending = "lf"                  # flag a file whose lines end otherwise (format writes them this way)
 
 [global.content.frontmatter]
 format = "yaml"             # yaml (--- fences) | toml (+++ fences) | json

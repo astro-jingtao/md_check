@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05
+
+- Added — the storage conventions `encoding` (`utf-8`, `utf-16-le`, `utf-16-be`, `utf-32-le`, `utf-32-be`) and `line_ending` (`lf`, `crlf`, `cr`) under `[global.content]`, off until declared: flag files stored otherwise (`content.encoding-mismatch`, `content.line-ending-mismatch`) and let `mdc format` write them the declared way; without a convention every file keeps the encoding, mark, and line endings it was read with.
+- Changed — a file whose bytes do not decode cleanly earns a stderr warning on `mdc check` too (findings on it may be unreliable), not only on `mdc format`, which never rewrites it; `mdc format --diff` reports a storage change in words before the text diff.
+
 ## 2026-12-02
 
 - Added — the file verb: `<!-- md-check-disable-file [rules] -->` suppresses in the whole file and counts only at the top of the document body (the first non-blank line, or the first after the frontmatter; further file verbs right behind it count too; no `md-check-enable` lifts it). Rendered anywhere else it suppresses nothing and `content.directive-misplaced` reports it at its position.

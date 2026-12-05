@@ -23,7 +23,7 @@ import re
 import tomllib
 from typing import TypeVar
 
-from md_check.document import DollarMath
+from md_check.document import CONVENTION_ENCODINGS, LINE_ENDING_STYLES, DollarMath
 from md_check.finding import LAYER_NAMES, SEVERITY_VALUES, Finding, relevel, rule_admitted
 
 #: File name searched for while walking up from the working directory.
@@ -31,6 +31,17 @@ CONFIG_FILENAME = ".md-check.toml"
 
 #: Sub-tables of ``[global]``.
 GLOBAL_SECTION_NAMES = frozenset({"files", "render", "reference", "content", "lint"})
+
+#: Values of ``[global.content] encoding``: the encoding a project's
+#: documents are stored in — one md-check itself reads (UTF-8, or UTF-16 /
+#: UTF-32 by byte-order mark). Absent, no convention: each file keeps the
+#: encoding it was read with.
+ENCODINGS = frozenset(CONVENTION_ENCODINGS)
+
+#: Values of ``[global.content] line_ending``: the line ending a project's
+#: documents are written with. Absent, no convention: each file keeps its
+#: own.
+LINE_ENDINGS = frozenset(LINE_ENDING_STYLES)
 
 #: Values of ``[global.render] latex_delimiters``: ``parse`` treats
 #: ``\\(…\\)`` / ``\\[…\\]`` as math (shape-checked, KaTeX-compiled),
@@ -288,7 +299,12 @@ class ForbiddenWordGroup:
 
 @dataclass
 class ContentConfig:
-    """Content rules markdownlint does not cover."""
+    """Content rules markdownlint does not cover.
+
+    ``encoding`` and ``line_ending`` are the project's storage conventions
+    (see :data:`ENCODINGS` and :data:`LINE_ENDINGS`); None means none is
+    declared and the two rules do not run.
+    """
 
     forbidden_words: list[ForbiddenWordGroup] = field(default_factory=list)
     alt_min_length: int = 0  # 0 disables the alt-length check
@@ -297,6 +313,8 @@ class ContentConfig:
     paragraph_multiline: bool = False
     frontmatter: FrontmatterConfig = field(default_factory=FrontmatterConfig)
     required_titles: list[RequiredTitle] = field(default_factory=list)
+    encoding: str | None = None
+    line_ending: str | None = None
 
 
 @dataclass
@@ -314,6 +332,8 @@ class ContentOverrides:
     frontmatter_format: str | None = None
     frontmatter_required: list[str] | None = None
     required_titles: list[RequiredTitle] | None = None
+    encoding: str | None = None
+    line_ending: str | None = None
 
     def merged(self, later: ContentOverrides) -> ContentOverrides:
         """Overlay another section's table onto this one."""
@@ -326,6 +346,8 @@ class ContentOverrides:
             frontmatter_format=_last_set(self.frontmatter_format, later.frontmatter_format),
             frontmatter_required=_last_set(self.frontmatter_required, later.frontmatter_required),
             required_titles=_last_set(self.required_titles, later.required_titles),
+            encoding=_last_set(self.encoding, later.encoding),
+            line_ending=_last_set(self.line_ending, later.line_ending),
         )
 
 
@@ -629,6 +651,8 @@ def effective_content(config: Config, file: str) -> ContentConfig:
         required_titles=base.required_titles
         if merged.required_titles is None
         else merged.required_titles,
+        encoding=base.encoding if merged.encoding is None else merged.encoding,
+        line_ending=base.line_ending if merged.line_ending is None else merged.line_ending,
     )
 
 
@@ -884,6 +908,8 @@ def _build_content(path: Path, global_table: dict, config: Config) -> None:
             required=overrides.frontmatter_required or [],
         ),
         required_titles=overrides.required_titles or [],
+        encoding=overrides.encoding,
+        line_ending=overrides.line_ending,
     )
 
 
@@ -902,6 +928,8 @@ def _content_overrides(path: Path, table: dict, where: str) -> ContentOverrides:
         "paragraph_multiline",
         "frontmatter",
         "required_titles",
+        "encoding",
+        "line_ending",
     }
     unknown = set(table) - allowed
     if unknown:
@@ -920,6 +948,7 @@ def _content_overrides(path: Path, table: dict, where: str) -> ContentOverrides:
         overrides.directive_misplaced = _expect_bool(path, table, "directive_misplaced", where)
     if "paragraph_multiline" in table:
         overrides.paragraph_multiline = _expect_bool(path, table, "paragraph_multiline", where)
+    overrides.encoding, overrides.line_ending = _storage_conventions(path, table, where)
     if "frontmatter" in table:
         overrides.frontmatter_format, overrides.frontmatter_required = _frontmatter_overrides(
             path, table, where
@@ -1051,6 +1080,33 @@ def _alt_min_length(path: Path, table: dict, where: str) -> int:
     value = _expect_int(path, table, "alt_min_length", where)
     if value < 0:
         msg = f"{path}: {where}.alt_min_length must be >= 0"
+        raise ConfigError(msg)
+    return value
+
+
+def _storage_conventions(path: Path, table: dict, where: str) -> tuple[str | None, str | None]:
+    """The ``encoding`` and ``line_ending`` keys of a content table, each
+    None when absent."""
+    encoding = (
+        _convention_value(path, table, "encoding", where, ENCODINGS)
+        if "encoding" in table
+        else None
+    )
+    line_ending = (
+        _convention_value(path, table, "line_ending", where, LINE_ENDINGS)
+        if "line_ending" in table
+        else None
+    )
+    return encoding, line_ending
+
+
+def _convention_value(
+    path: Path, table: dict, key: str, where: str, allowed: frozenset[str]
+) -> str:
+    """Read a storage-convention value constrained to its allowed set."""
+    value = _expect_str(path, table, key, where)
+    if value not in allowed:
+        msg = f"{path}: {where}.{key}: {value!r} is not one of {sorted(allowed)}"
         raise ConfigError(msg)
     return value
 

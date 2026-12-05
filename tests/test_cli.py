@@ -113,6 +113,42 @@ class TestFileEncodings:
         assert (code, err) == (0, "")
 
 
+CONVENTIONS = ENGINES_OFF + '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
+
+
+class TestStorageConventions:
+    def test_check_reports_both_conventions_and_format_clears_them(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"\xff\xfe" + "# T\r\n".encode("utf-16-le"))
+        config = tmp_path / "test.toml"
+        config.write_text(CONVENTIONS, encoding="utf-8")
+        code = main(["--json", "--config", str(config), str(doc)])
+        payload = json.loads(capsys.readouterr().out)
+        assert code == 0  # a convention mismatch is a warning by default
+        assert [
+            (finding["rule"], finding["line"], finding["severity"])
+            for finding in payload["findings"]
+        ] == [
+            ("content.encoding-mismatch", 1, "warn"),
+            ("content.line-ending-mismatch", 1, "warn"),
+        ]
+        assert main(["format", "--config", str(config), str(doc)]) == 0
+        capsys.readouterr()
+        assert doc.read_bytes() == b"# T\n"
+        assert main(["--config", str(config), str(doc)]) == 0
+        assert "mismatch" not in capsys.readouterr().out
+
+    def test_conventions_can_be_promoted_to_errors(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"# T\r\n")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            CONVENTIONS + '[global.lint.severity]\n"content.line-ending-mismatch" = "error"\n',
+            encoding="utf-8",
+        )
+        assert main(["--config", str(config), str(doc)]) == 1
+
+
 class TestLayers:
     def test_layer_selection_skips_reference(self, tmp_path, capsys):
         code, out = run(
