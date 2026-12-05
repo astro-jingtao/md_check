@@ -1,6 +1,6 @@
 # Rules reference
 
-Every rule md-check knows: its id, what it flags, whether `mdc check` reports it by default, and whether `mdc format` fixes it — and whether that fix is on by default. Rule ids have the form `<layer>.<name>` — for example `render.fence-unclosed` or `lint.MD013`. The layer is one of **render**, **reference**, **lint**, **content**; markdownlint rules keep their own ids under the `lint.` prefix. Findings carry a severity:
+Every rule md-check knows: its id, what it flags, whether `mdc check` reports it by default, and whether `mdc format` fixes it — and whether that fix is on by default. Rule ids have the form `<layer>.<name>` — for example `render.fence-unclosed` or `lint.MD013`. A rule belongs to one of four layers: **render**, **reference**, and **content** are md-check's own; **lint** is markdownlint's rule set — the one md-check runs rather than implements — and its rules keep their own ids under the `lint.` prefix. Findings carry a severity:
 
 - **error** — a delivery defect; any error finding makes the run exit `1`.
 - **warn** — worth a look; the run still exits `0` with warnings only.
@@ -21,26 +21,26 @@ ignore = ["MD013"]                  # ids, MD names, layer prefixes
 ignore = ["MD013", "content."]
 ```
 
-The complete configuration reference — every section and key, the embedded markdownlint settings surface, and per-file matching — is [config.md](config.md). Three coarser switches exist next to the lint section:
+The complete configuration reference — every section and key, the markdownlint settings surface, and per-file matching — is [config.md](config.md). Three coarser switches exist next to the rule handling:
 
-- **Engines** — `[global.render] math_engine`, `[global.render] mermaid_engine`, `[global.reference] url_check` are booleans; `false` stops that engine's rules only, the built-in rules of the layer keep running. `[global.lint] enabled = false` stops markdownlint entirely.
+- **Engines** — `[global.render] math_engine`, `[global.render] mermaid_engine`, `[global.reference] url_check` are booleans; `false` stops that engine's rules only, the built-in rules of the layer keep running.
 - **Layers** — `--no-render` / `--no-reference` / `--no-lint` / `--no-content`, or `--layers render,reference`.
 - **Content data** — the content rules are driven by their data: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, `directive_misplaced = false` stops the misplaced-directive rule, `paragraph_multiline = true` turns on the one-paragraph-per-line rule (off by default), an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles, and `encoding = "*"` / `line_ending = "*"` (the defaults) accept any storage, so no storage convention is checked.
 
 ## Check and format
 
-Format is the write side of check: what `mdc format` fixes is a subset of what `mdc check` reports, never more. A rule the effective check selection filters out — `enabled`, `select`, `ignore`, per-file sections included — is never fixed. Two families of fixers run:
+Format is the write side of check: what `mdc format` fixes is a subset of what `mdc check` reports, never more. A rule the effective check selection filters out — `select`, `ignore`, per-file sections included — is never fixed. Two families of fixers run:
 
 - **Own formatters** — md-check's deterministic rewrites, each the write side of one content rule: `content.frontmatter-dialect`, `content.cjk-latin-spacing`, and `content.paragraph-multiline`; plus the two storage conversions at the write-back, `content.encoding-mismatch` and `content.line-ending-mismatch`, which change how a file is spelled, not its text.
 - **markdownlint's fixers** — the library's `applyFixes` pass, covering 33 of its 53 rules. Fixes are partial by design: a rule's remaining violations stay the check flow's findings.
 
-A markdownlint fix can uncover own-formatter work — MD009 stripping the trailing spaces of a hard break leaves the wrapped paragraph `content.paragraph-multiline` joins — and an own rewrite can uncover lint work, so the two families alternate, each pass over the documents the previous pass changed, until a pass changes nothing (`[format] max_rounds`, default 10, bounds the alternation); one `mdc format` run converges, and a document no pass touched costs nothing extra.
+A markdownlint fix can uncover own-formatter work — MD009 stripping the trailing spaces of a hard break leaves the wrapped paragraph `content.paragraph-multiline` joins — and an own rewrite can uncover markdownlint work, so the two families alternate, each pass over the documents the previous pass changed, until a pass changes nothing (`[format] max_rounds`, default 10, bounds the alternation); one `mdc format` run converges, and a document no pass touched costs nothing extra.
 
 What fixes by default: both own formatters and every markdownlint fixer except MD010, MD014, and MD044 — three fixers that rewrite content by design, off until `[format] would_format` names them. `[format] not_format` vetoes any fix while the check keeps reporting; the `[format]` keys are documented in [config.md](config.md#format--format-flow). A `would_format` entry that cannot deliver — the named rule's fix is off anyway — prints a warning when format starts.
 
-markdownlint's fixes follow the check selection exactly: rules the effective `ignore` vetoes are not fixed, and a `select` narrower than the whole lint layer is translated for markdownlint as disable-all-then-enable — `default: false` plus one enable per selected rule — so exactly the selected rules fix. A selected rule's markdownlint settings ride its enable unchanged: the fix runs under the parameters the check sees.
+markdownlint's fixes follow the check selection exactly: rules the effective `ignore` vetoes are not fixed, and a `select` narrower than markdownlint's whole layer is translated for markdownlint as disable-all-then-enable — `default: false` plus one enable per selected rule — so exactly the selected rules fix. A selected rule's markdownlint settings ride its enable unchanged: the fix runs under the parameters the check sees.
 
-Leftover `.markdownlint*` files are read by neither flow: the embedded settings govern every document, and each distinct leftover earns a warning pointing at `[global.lint.markdownlint]` and `[per-file]` as the migration path (see [config.md](config.md#globallintmarkdownlint--embedded-markdownlint-settings)).
+Leftover `.markdownlint*` files are read by neither flow: the embedded settings govern every document, and each distinct leftover earns a warning pointing at `[global.markdownlint]` and `[per-file."<glob>".markdownlint]` as the migration path (see [config.md](config.md#globalmarkdownlint--markdownlint-rule-settings)).
 
 ## Inline directives
 
@@ -234,7 +234,7 @@ Reported as: `doc.md:1: warn: reference.mailto-invalid: invalid mailto address: 
 
 ## Lint layer
 
-Lint asks whether the writing follows Markdown conventions. The layer is delegated entirely to [markdownlint](https://github.com/DavidAnson/markdownlint) — the library, driven directly; md-check adds no lint rules of its own. All 53 rules (MD001 through MD060, gaps where markdownlint retired ids) report by default at `warn` — lint is not a delivery defect until the project says so, via `[global.lint.severity]`. 33 of the 53 rules carry a fixer; the table's last column says whether `mdc format` applies it.
+This layer asks whether the writing follows Markdown conventions, and it is [markdownlint](https://github.com/DavidAnson/markdownlint)'s rule set entire — the library, driven directly; md-check adds no rule to it. All 53 rules (MD001 through MD060, gaps where markdownlint retired ids) report by default at `warn` — a convention violation is not a delivery defect until the project says so, via `[global.lint.severity]`. 33 of the 53 rules carry a fixer; the table's last column says whether `mdc format` applies it.
 
 | Rule | What it checks | `mdc format` fixes |
 | --- | --- | --- |
@@ -304,7 +304,7 @@ Reported as: `doc.md:3: warn: lint.MD025: Multiple top-level headings in the sam
 
 MD013 (line length, default 80) exempts what cannot wrap: the last run of non-whitespace may overrun the limit as long as it starts within it — a line with no spaces (one long token or URL) is therefore never flagged — and lines holding only a link or image are exempt too. `strict = true` removes every exemption; `stern` keeps them for spaceless lines. Per-context limits and scopes: `line_length`, `heading_line_length`, `code_block_line_length`, `code_blocks`, `headings`, `tables`.
 
-Rule settings live in `.md-check.toml` under `[global.lint.markdownlint]` — markdownlint settings, embedded verbatim: rule settings under `[global.lint.markdownlint.config]` (rule ids at that level, a rule's options nested under its id) and the other linting-semantics keys (`customRules`, `modulePaths`); per-file rule settings — parameters, per-file enable/disable — live under `[per-file."<glob>".lint.markdownlint]`. The full embedded surface is expanded in [config.md](config.md#globallintmarkdownlint--embedded-markdownlint-settings).
+Rule settings live in `.md-check.toml` under `[global.markdownlint]` — markdownlint's own settings, embedded verbatim: rule ids at that level with a rule's options nested under its id, next to markdownlint's `default`, `extends`, `customRules`, and `modulePaths`. Per-file rule settings — parameters, per-file enable/disable — live under `[per-file."<glob>".markdownlint]`. The full surface is expanded in [config.md](config.md#globalmarkdownlint--markdownlint-rule-settings).
 
 ## Content layer
 

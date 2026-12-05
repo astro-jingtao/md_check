@@ -322,7 +322,7 @@ def _prose_span_map(doc: Document) -> dict[int, list[tuple[int, int]]]:
 def apply(findings: list[Finding], documents: list[Document]) -> list[Finding]:
     """Drop findings an inline directive suppresses.
 
-    Every layer is governed — lint findings filter through the same
+    Every layer is governed — markdownlint findings filter through the same
     directive state as own-rule findings (markdownlint runs with its
     own inline comments off). Findings whose file has no document in the
     list pass through untouched.
@@ -353,7 +353,7 @@ _CLEAR_STATE = (False, frozenset(), frozenset())
 
 
 def lint_suppression(doc: Document) -> dict:
-    """The document's directive state as the lint fixer's filter payload.
+    """The document's directive state as the markdownlint fixer's filter payload.
 
     The fix flow runs markdownlint over the raw document — its own inline
     comments inert, exactly as on the check flow — and drops the errors

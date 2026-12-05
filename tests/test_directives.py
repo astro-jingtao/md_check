@@ -23,7 +23,7 @@ mermaid_engine = false
 url_check = false
 
 [global.lint]
-enabled = false
+ignore = ["lint"]
 
 [global.content]
 forbidden_words = ["WIP"]
@@ -506,7 +506,7 @@ class TestLintSuppression:
 
     def test_own_rule_directives_ride_along_unchanged(self, tmp_path):
         # The payload is the whole state, not a lint projection: the shim's
-        # matching makes own-layer patterns match no lint rule.
+        # matching makes own-layer patterns match no markdownlint rule.
         payload = self.payload(tmp_path, "<!-- md-check-disable content -->\ntext\n")
         assert payload["segments"] == [[0, 2, False, ["content"], []]]
 

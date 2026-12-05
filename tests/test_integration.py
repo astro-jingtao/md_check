@@ -68,7 +68,7 @@ class TestLintEngine:
     def test_markdownlint_finding_mapped(self, run):
         code, out = run("```\nnaked\n```\n")
         assert "lint.MD040" in out
-        assert code == 0  # lint findings default to warn
+        assert code == 0  # markdownlint findings default to warn
 
     def test_clean_document_no_lint_findings(self, run):
         _, out = run("# Title\n\ntext\n")
@@ -76,7 +76,7 @@ class TestLintEngine:
 
     def test_embedded_config_disables_rule(self, monkeypatch, runtime_cache, tmp_path, capsys):
         config = tmp_path / "embedded.toml"
-        config.write_text("[global.lint.markdownlint.config]\nMD040 = false\n", encoding="utf-8")
+        config.write_text("[global.markdownlint]\nMD040 = false\n", encoding="utf-8")
         doc = tmp_path / "doc.md"
         doc.write_text("```\nnaked\n```\n", encoding="utf-8")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
@@ -90,7 +90,7 @@ class TestLintEngine:
     ):
         config = tmp_path / "override.toml"
         config.write_text(
-            '[per-file."*doc.md".lint.markdownlint]\nMD040 = false\n',
+            '[per-file."*doc.md".markdownlint]\nMD040 = false\n',
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"
@@ -110,8 +110,8 @@ class TestLintEngine:
     ):
         config = tmp_path / "reenable.toml"
         config.write_text(
-            "[global.lint.markdownlint.config]\nMD040 = false\n"
-            '[per-file."*doc.md".lint.markdownlint]\nMD040 = true\n',
+            "[global.markdownlint]\nMD040 = false\n"
+            '[per-file."*doc.md".markdownlint]\nMD040 = true\n',
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"
@@ -119,7 +119,7 @@ class TestLintEngine:
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
-        assert code == 0  # lint findings stay warn
+        assert code == 0  # markdownlint findings stay warn
         assert "MD040" in out
 
     def test_per_file_markdownlint_parameter_overrides_base(
@@ -130,8 +130,8 @@ class TestLintEngine:
         # (The fixture line carries spaces — MD013 exempts unbreakable lines.)
         config = tmp_path / "parameter.toml"
         config.write_text(
-            "[global.lint.markdownlint.config]\nMD013 = { line_length = 30 }\n"
-            '[per-file."*doc.md".lint.markdownlint]\nMD013 = { line_length = 120 }\n',
+            "[global.markdownlint]\nMD013 = { line_length = 30 }\n"
+            '[per-file."*doc.md".markdownlint]\nMD013 = { line_length = 120 }\n',
             encoding="utf-8",
         )
         long_line = "# T\n\n" + "word " * 12 + "end\n"
@@ -152,9 +152,7 @@ class TestLintEngine:
         # non-whitespace may overrun the limit it starts within, so a line
         # with no spaces is never flagged; strict removes the exemption.
         config = tmp_path / "md013.toml"
-        config.write_text(
-            "[global.lint.markdownlint.config]\nMD013 = { line_length = 30 }\n", encoding="utf-8"
-        )
+        config.write_text("[global.markdownlint]\nMD013 = { line_length = 30 }\n", encoding="utf-8")
         doc = tmp_path / "doc.md"
         doc.write_text("# T\n\n" + "u" * 60 + "\n", encoding="utf-8")
         other = tmp_path / "other.md"
@@ -169,7 +167,7 @@ class TestLintEngine:
 
         strict = tmp_path / "strict.toml"
         strict.write_text(
-            "[global.lint.markdownlint.config]\nMD013 = { line_length = 30, strict = true }\n",
+            "[global.markdownlint]\nMD013 = { line_length = 30, strict = true }\n",
             encoding="utf-8",
         )
         code = main(["--no-color", "--config", str(strict), str(doc)])
@@ -183,9 +181,7 @@ class TestLintEngine:
         rules = tmp_path / "rules.json"
         rules.write_text('{"MD040": false}\n', encoding="utf-8")
         config = tmp_path / "passthrough.toml"
-        config.write_text(
-            '[global.lint.markdownlint.config]\nextends = "rules.json"\n', encoding="utf-8"
-        )
+        config.write_text('[global.markdownlint]\nextends = "rules.json"\n', encoding="utf-8")
         doc = tmp_path / "doc.md"
         doc.write_text("```\nnaked\n```\n", encoding="utf-8")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
@@ -274,7 +270,7 @@ class TestFullPipeline:
         config = tmp_path / "off.toml"
         config.write_text(
             "[global.render]\nmath_engine = false\nmermaid_engine = false\n"
-            "[global.lint]\nenabled = false\n[global.reference]\nurl_check = false\n",
+            '[global.lint]\nignore = ["lint"]\n[global.reference]\nurl_check = false\n',
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"
@@ -385,7 +381,7 @@ class TestFormatEngine:
 
     def test_engine_config_disabled_rule_is_not_fixed(self, run_format, tmp_path):
         config = tmp_path / "engine-off.toml"
-        config.write_text("[global.lint.markdownlint.config]\nMD009 = false\n", encoding="utf-8")
+        config.write_text("[global.markdownlint]\nMD009 = false\n", encoding="utf-8")
         code, _, _ = run_format(
             "# Title\n\nsome text   \n", extra_args=["--check", "--config", str(config)]
         )
@@ -439,7 +435,9 @@ class TestDiscoveredConfigPolicy:
         warnings = [line for line in err.splitlines() if "warning: discovered" in line]
         assert len(warnings) == 1
         assert ".markdownlint.json" in err
-        assert "[per-file]" in warnings[0]  # the warning points at the migration path
+        # the warning points at the migration path
+        assert "[global.markdownlint]" in warnings[0]
+        assert '[per-file."<glob>".markdownlint]' in warnings[0]
 
     def test_check_json_carries_the_discovered_warning(self, project):
         code, out, err = project("", self.DISCOVERED, self.DOCS, ["check", "--json", "."])
@@ -472,7 +470,7 @@ class TestDiscoveredConfigPolicy:
 
     def test_check_with_lint_off_does_not_warn(self, project):
         code, out, err = project(
-            "[global.lint]\nenabled = false\n",
+            '[global.lint]\nignore = ["lint"]\n',
             self.DISCOVERED,
             self.DOCS,
             ["check", "."],
@@ -493,8 +491,7 @@ class TestDiscoveredConfigPolicy:
     def test_narrow_select_carries_rule_settings(self, run_format, tmp_path):
         config = tmp_path / "params.toml"
         config.write_text(
-            '[global.lint]\nselect = ["MD009"]\n'
-            "[global.lint.markdownlint.config]\nMD009 = { br_spaces = 3 }\n",
+            '[global.lint]\nselect = ["MD009"]\n[global.markdownlint]\nMD009 = { br_spaces = 3 }\n',
             encoding="utf-8",
         )
         code, _, _ = run_format("keep   \n", extra_args=["--config", str(config)])
@@ -531,8 +528,7 @@ class TestDiscoveredConfigPolicy:
         # the rest of the formula; format must leave that break so KaTeX passes.
         config = tmp_path / "paragraphs.toml"
         config.write_text(
-            "[global.content]\nparagraph_multiline = true\n"
-            "[global.lint.markdownlint.config]\nMD013 = false\n",
+            "[global.content]\nparagraph_multiline = true\n[global.markdownlint]\nMD013 = false\n",
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"
@@ -550,8 +546,7 @@ class TestDiscoveredConfigPolicy:
     ):
         config = tmp_path / "paragraphs.toml"
         config.write_text(
-            "[global.content]\nparagraph_multiline = true\n"
-            "[global.lint.markdownlint.config]\nMD013 = false\n",
+            "[global.content]\nparagraph_multiline = true\n[global.markdownlint]\nMD013 = false\n",
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"
@@ -626,8 +621,7 @@ class TestDiscoveredConfigPolicy:
     ):
         config = tmp_path / "paragraphs.toml"
         config.write_text(
-            "[global.content]\nparagraph_multiline = true\n"
-            "[global.lint.markdownlint.config]\nMD013 = false\n",
+            "[global.content]\nparagraph_multiline = true\n[global.markdownlint]\nMD013 = false\n",
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"

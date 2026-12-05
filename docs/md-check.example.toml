@@ -84,19 +84,20 @@ level = 2                   # optional: exact heading level (1-6)
 # parent = "Guide"          # optional: must nest under this heading text
 
 [global.lint]
-enabled = true              # false stops markdownlint entirely
-select = ["all"]            # rule patterns: ids, bare MD names, layer prefixes
-ignore = ["MD024"]          # disabling a rule is ignore, never a severity
+# Rule handling for every rule, md-check's own and markdownlint's: patterns
+# are exact ids, bare MD names, layer prefixes, "all". Disabling a rule is
+# ignore, never a severity; markdownlint as a whole is ignored with ["lint"].
+select = ["all"]
+ignore = ["MD024"]
 
 [global.lint.severity]
-"reference.anchor-missing" = "error"   # error | warn | info
+"reference.anchor-missing" = "error"   # error | warn | info — any rule id
 
-[global.lint.markdownlint.config]
-# Rule settings, the `[global.lint.markdownlint.config]` shape: rule ids at
-# this level, a rule's options nested under its id. The sibling keys
-# `customRules`, `modulePaths` carry markdownlint's own settings — see
-# config.md (front matter needs no key: the library's built-in default
-# strips the ---/+++/{ block shapes md-check detects).
+[global.markdownlint]
+# markdownlint's own settings, as markdownlint spells them: rule ids at this
+# level with a rule's options nested under its id, plus `default`, `extends`,
+# `customRules`, `modulePaths`. Front matter needs no key: the library's
+# built-in default strips the ---/+++/{ block shapes md-check detects.
 MD013 = { line_length = 100 }
 
 # ---- per-file examples -------------------------------------------------
@@ -112,15 +113,15 @@ ignore = ["MD013", "content.forbidden-word"]
 [per-file."docs/legacy/*.md".content]
 forbidden_words = ["XXX"]
 
-# Skip a file entirely — no markdownlint run, no URL checks:
+# Skip markdownlint for a file, and its URL checks:
 [per-file."CHANGELOG.md".lint]
-enabled = false
+ignore = ["lint"]
 
 [per-file."CHANGELOG.md".reference]
 url_check = false
 
-# markdownlint rule settings for one glob only (merged onto the base):
-[per-file."docs/manual/*.md".lint.markdownlint]
+# markdownlint rule settings for one glob only (layered onto the global table):
+[per-file."docs/manual/*.md".markdownlint]
 MD013 = { line_length = 120 }
 
 # Re-level one rule for one glob:

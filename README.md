@@ -4,7 +4,7 @@
 
 Markdown QA for authors, reviewers, and agents. md-check examines whether a finished Markdown delivery has defects: can the target renderer accept it (**render**), do references point at real targets (**reference**), does the writing follow Markdown conventions (**lint**), and are project content rules satisfied (**content**) — not whether the prose reads well.
 
-Not another Markdown linter. Lint is delegated to [markdownlint](https://github.com/DavidAnson/markdownlint) — the library, driven directly — math is compiled by [KaTeX](https://katex.org/) (the renderer GitHub uses), and Mermaid diagrams are parsed by real [Mermaid](https://mermaid.js.org/). Built-in checks exist only where external tools genuinely do not cover the ground — and when an external engine is enabled but unavailable, md-check fails loudly with exit code 2 instead of silently degrading to a built-in substitute.
+Not another Markdown linter. The Markdown-conventions rules are [markdownlint](https://github.com/DavidAnson/markdownlint)'s — the library, driven directly, a rule set next to md-check's own — math is compiled by [KaTeX](https://katex.org/) (the renderer GitHub uses), and Mermaid diagrams are parsed by real [Mermaid](https://mermaid.js.org/). Built-in checks exist only where external tools genuinely do not cover the ground — and when an external engine is enabled but unavailable, md-check fails loudly with exit code 2 instead of silently degrading to a built-in substitute.
 
 ## Install
 
@@ -70,7 +70,7 @@ The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's Ma
 | Content | `content.image-alt-short` | built-in | image alt text shorter than `alt_min_length` (markdownlint's MD045 covers only an absent alt) |
 | Content | `content.encoding-mismatch` / `content.line-ending-mismatch` | built-in | a file not stored in the project's declared encoding / line ending (`encoding`, `line_ending`); `mdc format` writes it the declared way |
 
-Every rule carries an example, its default severity, its configuration switches, and its format story (whether `mdc format` fixes it, and whether that fix is on by default) in **[docs/rules.md](docs/rules.md)** — including the markdownlint MD051 / `reference.anchor-missing` overlap on same-file fragments. Required headings take either tool: markdownlint's MD043 for a document's whole heading sequence, `content.required-title` for one heading that must be present, at a given level or under a given parent. Lint runs at markdownlint's own defaults (for example MD013 line length 80) until tuned under `[global.lint.markdownlint.config]`.
+Every rule carries an example, its default severity, its configuration switches, and its format story (whether `mdc format` fixes it, and whether that fix is on by default) in **[docs/rules.md](docs/rules.md)** — including the markdownlint MD051 / `reference.anchor-missing` overlap on same-file fragments. Required headings take either tool: markdownlint's MD043 for a document's whole heading sequence, `content.required-title` for one heading that must be present, at a given level or under a given parent. markdownlint runs at its own defaults (for example MD013 line length 80) until tuned under `[global.markdownlint]`.
 
 ## Configuration
 
@@ -80,7 +80,7 @@ md-check reads `.md-check.toml` from the working directory or any ancestor (`--c
 [global.files]
 exclude = ["inbox"]            # fnmatch patterns; * crosses directories
 
-[global.lint.markdownlint.config]   # markdownlint settings, embedded here
+[global.markdownlint]          # markdownlint's own settings, embedded here
 MD047 = false                  # rule ids at this level, options nested
 
 [global.content]
@@ -88,7 +88,7 @@ forbidden_words = ["TODO", "FIXME"]
 line_ending = "lf"             # a storage convention ("*" accepts any); `encoding` works the same way
 read_encodings = ["utf-8"]     # codecs a file without a byte-order mark is tried with, in order
 
-[global.lint]                  # ruff-shaped rule handling
+[global.lint]                  # rule handling for every rule, md-check's and markdownlint's
 ignore = ["MD013"]             # rule patterns: ids, MD names, layer prefixes
 
 [per-file."docs/legacy/*.md".lint]
@@ -97,14 +97,14 @@ ignore = ["MD013"]
 [per-file."docs/legacy/*.md".content]
 read_encodings = ["utf-8", "gbk"]   # read the legacy tree; the project's `encoding` converts it
 
-[per-file."CHANGELOG.md".lint.markdownlint]
+[per-file."CHANGELOG.md".markdownlint]
 MD013 = { line_length = 120 }  # markdownlint settings, only for these files
 
 [per-file."docs/guides/*.md".content]
 required_titles = [{ title = "Usage", level = 2 }]
 ```
 
-The complete reference — every section and key, the per-file model, and the embedded markdownlint settings surface — is **[docs/config.md](docs/config.md)**; a fully commented **[docs/md-check.example.toml](docs/md-check.example.toml)** shows every allowed entry. Per-rule examples and every disabling switch: **[docs/rules.md](docs/rules.md)**.
+The complete reference — every section and key, the per-file model, and the markdownlint settings surface — is **[docs/config.md](docs/config.md)**; a fully commented **[docs/md-check.example.toml](docs/md-check.example.toml)** shows every allowed entry. Per-rule examples and every disabling switch: **[docs/rules.md](docs/rules.md)**.
 
 The cache location defaults to the platformdirs user cache (`%LOCALAPPDATA%\md-check\md-check\Cache` on Windows, `~/.cache/md-check` on Linux, `~/Library/Caches/md-check` on macOS) and can be moved with the `MD_CHECK_CACHE` environment variable — CI can pre-populate it with `mdc runtime ensure`.
 

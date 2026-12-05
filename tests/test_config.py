@@ -13,6 +13,8 @@ from md_check.config import (
     ForbiddenWordGroup,
     LintConfig,
     LintOverrides,
+    MarkdownlintConfig,
+    MarkdownlintOverrides,
     PerFileRules,
     ReferenceOverrides,
     RenderConfig,
@@ -22,6 +24,7 @@ from md_check.config import (
     apply_lint_handling,
     effective_content,
     effective_lint,
+    effective_markdownlint,
     effective_reference,
     effective_render,
     load_config,
@@ -48,7 +51,8 @@ class TestDefaults:
         assert config.render.math_engine is True
         assert config.render.mermaid_engine is True
         assert config.render.latex_delimiters == "forbid"
-        assert config.lint.enabled is True
+        assert config.lint.select == ["all"]
+        assert config.markdownlint.config == {}
         assert config.reference.url_check is True
         assert config.runtime.auto_download is True
         assert config.format.would_format == []
@@ -318,17 +322,17 @@ parent = "Guide"
 title = "License"
 
 [global.lint]
-enabled = false
 select = ["all"]
 ignore = ["MD013", "content.forbidden-word"]
 [global.lint.severity]
 "reference.anchor-missing" = "error"
-[global.lint.markdownlint.config]
+[global.markdownlint]
 extends = "lint.jsonc"
+customRules = ["./rules/own.mjs"]
 
 [per-file."docs/legacy/*.md".lint]
 ignore = ["MD013", "content.forbidden-word"]
-[per-file."CHANGELOG.md".lint.markdownlint]
+[per-file."CHANGELOG.md".markdownlint]
 MD013 = { line_length = 120 }
 [per-file."docs/guides/*.md".content]
 required_titles = [{ title = "Usage", level = 2 }]
@@ -340,8 +344,11 @@ url_check = false
 """,
         )
         assert config.render.math_engine is False
-        assert config.lint.enabled is False
-        assert config.lint.markdownlint.settings["config"]["extends"].endswith("lint.jsonc")
+        assert config.markdownlint.config["extends"].endswith("lint.jsonc")
+        assert config.markdownlint.custom_rules == [
+            (tmp_path / "rules" / "own.mjs").resolve().as_posix()
+        ]
+        assert config.markdownlint.module_paths == []
         assert config.reference.url.methods == ["get"]
         assert config.runtime.npm_registry == "https://registry.npmmirror.com"
         assert config.files.exclude == ["inbox"]
@@ -359,7 +366,7 @@ url_check = false
                 lint=LintOverrides(ignore=["MD013", "content.forbidden-word"])
             ),
             "CHANGELOG.md": PerFileRules(
-                lint=LintOverrides(markdownlint={"MD013": {"line_length": 120}}),
+                markdownlint=MarkdownlintOverrides(config={"MD013": {"line_length": 120}}),
                 reference=ReferenceOverrides(url_check=False),
             ),
             "docs/guides/*.md": PerFileRules(
@@ -388,9 +395,33 @@ class TestLintSelection:
         config = load(tmp_path, '[global.lint.severity]\n"lint.MD013" = "info"\n')
         assert config.lint.severity == {"lint.MD013": "info"}
 
-    def test_disabled_engine_still_parses(self, tmp_path):
-        config = load(tmp_path, "[global.lint]\nenabled = false\n")
-        assert config.lint.enabled is False
+    def test_removed_enabled_is_rejected_with_a_hint(self, tmp_path):
+        # The key duplicated ignore = ["lint"] and turned only markdownlint
+        # off under a section that handles every rule; the error says so.
+        with pytest.raises(ConfigError) as excinfo:
+            load(tmp_path, "[global.lint]\nenabled = false\n")
+        message = str(excinfo.value)
+        assert "unknown keys ['enabled']" in message
+        assert 'ignore = ["lint"] vetoes every markdownlint rule' in message
+        with pytest.raises(ConfigError) as excinfo:
+            load(tmp_path, '[per-file."x.md".lint]\nenabled = false\n')
+        assert 'ignore = ["lint"] keeps these files out of the markdownlint run' in str(
+            excinfo.value
+        )
+
+    def test_old_markdownlint_spellings_are_rejected_with_a_hint(self, tmp_path):
+        with pytest.raises(ConfigError) as excinfo:
+            load(tmp_path, "[global.lint.markdownlint]\nMD013 = false\n")
+        assert "markdownlint settings live under [global.markdownlint]" in str(excinfo.value)
+        with pytest.raises(ConfigError) as excinfo:
+            load(tmp_path, '[per-file."x.md".lint.markdownlint]\nMD013 = false\n')
+        assert 'markdownlint rule settings live in [per-file."<glob>".markdownlint]' in str(
+            excinfo.value
+        )
+        for where in ("global.markdownlint", 'per-file."x.md".markdownlint'):
+            with pytest.raises(ConfigError, match="reserved by md-check") as excinfo:
+                load(tmp_path, f"[{where}.config]\nMD013 = false\n")
+            assert "rule settings sit directly in the markdownlint table" in str(excinfo.value)
 
 
 class TestExampleFile:
@@ -411,11 +442,10 @@ class TestExampleFile:
         ]
         assert config.content.frontmatter.required == ["title"]
         assert config.content.required_titles == [RequiredTitle(title="Usage", level=2)]
-        assert config.lint.enabled is True
         assert config.lint.ignore == ["MD024"]
         assert config.lint.severity == {"reference.anchor-missing": "error"}
-        assert config.lint.markdownlint.settings["config"] == {"MD013": {"line_length": 100}}
-        for area in ("lint", "content", "render", "reference"):
+        assert config.markdownlint.config == {"MD013": {"line_length": 100}}
+        for area in ("lint", "markdownlint", "content", "render", "reference"):
             assert any(getattr(entry, area) is not None for entry in config.per_file.values())
 
 
@@ -477,12 +507,23 @@ class TestInvalidValues:
             ('[global.lint]\nselect = "content"\n', "list of strings"),
             ('[global.lint.severity]\n"lint.MD013" = "off"\n', "not one of"),
             ('[global.lint.severity]\n"lint.MD013" = "fatal"\n', "not one of"),
-            ('[global.lint]\nenabled = "yes"\n', "boolean"),
+            ("[global.lint]\nselect = 3\n", "list of strings"),
             ('[per-file."x.md"]\nignore = ["MD013"]\n', "unknown keys"),
             ('[per-file."x.md".lint]\nignore = "MD013"\n', "list of strings"),
             ('[per-file."x.md".lint]\nignor = ["MD013"]\n', "unknown keys"),
-            ('[per-file."x.md".lint]\nmarkdownlint = "MD040"\n', "table of rule settings"),
-            ('[per-file."x.md".lint.markdownlint]\nMD013 = 1979-05-27\n', "representable in JSON"),
+            ('[per-file."x.md"]\nmarkdownlint = "MD040"\n', "table of rule settings"),
+            ('[per-file."x.md".markdownlint]\nMD013 = 1979-05-27\n', "representable in JSON"),
+            (
+                '[per-file."x.md".markdownlint]\ncustomRules = ["./rule.mjs"]\n',
+                "loads code for the whole run",
+            ),
+            ('[global.markdownlint]\ncustomRules = "./rule.mjs"\n', "must be a list"),
+            ('[global.markdownlint]\nmodulePaths = "node_modules"\n', "must be a list"),
+            (
+                "[global.markdownlint]\nnoBanner = true\n",
+                "steered the retired markdownlint-cli2 wrapper",
+            ),
+            ("[global.markdownlint.config]\nMD013 = false\n", "reserved by md-check"),
             ('[per-file."x.md".content]\nforbidden = ["x"]\n', "unknown keys"),
             ('[per-file."x.md".content]\nalt_min_length = -1\n', ">= 0"),
             ('[per-file."x.md".content]\nrequired_titles = "Usage"\n', "array of tables"),
@@ -571,87 +612,103 @@ class TestForbiddenWordGroups:
 
 
 class TestMarkdownlintEmbed:
-    def test_rule_settings_round_trip(self, tmp_path):
+    def test_rule_settings_sit_at_the_top_level(self, tmp_path):
         config = load(
             tmp_path,
-            "[global.lint.markdownlint.config]\nMD013 = false\n"
-            '[global.lint.markdownlint.config.MD025]\nfront_matter_title = ""\n',
+            "[global.markdownlint]\nMD013 = false\ndefault = true\n"
+            '[global.markdownlint.MD025]\nfront_matter_title = ""\n',
         )
-        assert config.lint.markdownlint.settings == {
-            "config": {"MD013": False, "MD025": {"front_matter_title": ""}}
+        assert config.markdownlint.config == {
+            "MD013": False,
+            "MD025": {"front_matter_title": ""},
+            "default": True,
         }
 
-    def test_empty_table_gives_empty_settings(self, tmp_path):
-        config = load(tmp_path, "[global.lint.markdownlint]\n")
-        assert config.lint.markdownlint.settings == {}
+    def test_empty_section_gives_empty_settings(self, tmp_path):
+        config = load(tmp_path, "[global.markdownlint]\n")
+        assert config.markdownlint == MarkdownlintConfig()
 
-    def test_config_extends_relative_resolves_against_config_dir(self, tmp_path):
-        config = load(tmp_path, '[global.lint.markdownlint.config]\nextends = "lint.jsonc"\n')
+    def test_extends_relative_resolves_against_config_dir(self, tmp_path):
+        config = load(tmp_path, '[global.markdownlint]\nextends = "lint.jsonc"\n')
         expected = (tmp_path / "lint.jsonc").resolve().as_posix()
-        assert config.lint.markdownlint.settings["config"]["extends"] == expected
+        assert config.markdownlint.config["extends"] == expected
 
-    def test_config_extends_absolute_and_list_forms(self, tmp_path):
+    def test_extends_absolute_and_list_forms(self, tmp_path):
         absolute = (tmp_path / "elsewhere" / "lint.json").resolve().as_posix()
-        config = load(
-            tmp_path,
-            f'[global.lint.markdownlint.config]\nextends = ["{absolute}", "shared.json"]\n',
-        )
-        extends = config.lint.markdownlint.settings["config"]["extends"]
+        config = load(tmp_path, f'[global.markdownlint]\nextends = ["{absolute}", "shared.json"]\n')
+        extends = config.markdownlint.config["extends"]
         assert extends == [absolute, (tmp_path / "shared.json").resolve().as_posix()]
 
-    def test_per_file_markdownlint_round_trips(self, tmp_path):
+    def test_per_file_markdownlint_round_trips_and_layers_onto_the_base(self, tmp_path):
         config = load(
             tmp_path,
+            "[global.markdownlint]\nMD013 = { line_length = 80 }\nMD040 = false\n"
             '[per-file."docs/**".lint]\nignore = ["MD013"]\n\n'
-            '[per-file."docs/**".lint.markdownlint]\nMD040 = false\n',
+            '[per-file."docs/**".markdownlint]\nMD013 = { line_length = 120 }\n',
         )
         rules = config.per_file["docs/**"]
         assert rules.lint is not None
-        assert rules.lint.markdownlint == {"MD040": False}
-        assert "overrides" not in config.lint.markdownlint.settings
+        assert rules.markdownlint == MarkdownlintOverrides(config={"MD013": {"line_length": 120}})
+        assert effective_markdownlint(config, "docs/a.md") == {
+            "MD013": {"line_length": 120},  # the per-file rule id replaces the global one
+            "MD040": False,
+        }
+        assert effective_markdownlint(config, "other.md") == {
+            "MD013": {"line_length": 80},
+            "MD040": False,
+        }
+
+    def test_later_per_file_sections_replace_a_rule_id(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[per-file."docs/*.md".markdownlint]\nMD013 = { line_length = 100 }\n'
+            '[per-file."docs/manual/*.md".markdownlint]\nMD013 = false\n',
+        )
+        assert effective_markdownlint(config, "docs/manual/a.md") == {"MD013": False}
+        assert effective_markdownlint(config, "docs/other.md") == {"MD013": {"line_length": 100}}
+        assert effective_markdownlint(config, "a.md") == {}
 
     def test_reserved_overrides_key_rejected(self, tmp_path):
         with pytest.raises(ConfigError) as excinfo:
             load(
                 tmp_path,
-                "[[global.lint.markdownlint.overrides]]\n"
+                "[[global.markdownlint.overrides]]\n"
                 'filter = ["doc.md"]\n'
                 'combine = "merge"\n'
-                "[global.lint.markdownlint.overrides.config]\nMD040 = false\n",
+                "[global.markdownlint.overrides.config]\nMD040 = false\n",
             )
         message = str(excinfo.value)
         assert "reserved by md-check" in message
-        assert 'per-file."<glob>".lint.markdownlint' in message
+        assert 'per-file."<glob>".markdownlint' in message
 
     def test_custom_rules_split_packages_from_paths(self, tmp_path):
         config = load(
             tmp_path,
-            '[global.lint.markdownlint]\ncustomRules = ["markdownlint-rule-titlecase", '
+            '[global.markdownlint]\ncustomRules = ["markdownlint-rule-titlecase", '
             '"@scope/pack", "./local-rule.mjs", "rules/other.mjs"]\n',
         )
         base = tmp_path.resolve().as_posix()
-        assert config.lint.markdownlint.settings["customRules"] == [
+        assert config.markdownlint.custom_rules == [
             "markdownlint-rule-titlecase",
             "@scope/pack",
             f"{base}/local-rule.mjs",
             f"{base}/rules/other.mjs",
         ]
+        assert "customRules" not in config.markdownlint.config
 
     def test_module_paths_resolve(self, tmp_path):
-        config = load(
-            tmp_path,
-            '[global.lint.markdownlint]\nmodulePaths = ["node_modules"]\n',
-        )
+        config = load(tmp_path, '[global.markdownlint]\nmodulePaths = ["node_modules"]\n')
         base = tmp_path.resolve().as_posix()
-        assert config.lint.markdownlint.settings["modulePaths"] == [f"{base}/node_modules"]
+        assert config.markdownlint.module_paths == [f"{base}/node_modules"]
+        assert config.markdownlint.config == {}
 
-    def test_markdown_it_plugins_rejected_as_unknown(self, tmp_path):
+    def test_markdown_it_plugins_rejected(self, tmp_path):
         # markdownItPlugins fed the markdown-it parser markdownlint no
-        # longer uses; the key spells nothing the shim translates.
-        with pytest.raises(ConfigError, match="settings keys"):
+        # longer uses; no rule carries the name, so markdownlint would
+        # ignore the key.
+        with pytest.raises(ConfigError, match="configures no rule"):
             load(
-                tmp_path,
-                '[global.lint.markdownlint]\nmarkdownItPlugins = [["markdown-it-footnote"]]\n',
+                tmp_path, '[global.markdownlint]\nmarkdownItPlugins = [["markdown-it-footnote"]]\n'
             )
 
     def test_reserved_keys_rejected(self, tmp_path):
@@ -662,35 +719,28 @@ class TestMarkdownlintEmbed:
             "frontMatter",
             "overrides",
             "noInlineConfig",
+            "config",
         ):
             with pytest.raises(ConfigError, match="reserved"):
-                load(tmp_path, f"[global.lint.markdownlint]\n{key} = true\n")
+                load(tmp_path, f"[global.markdownlint]\n{key} = true\n")
 
-    def test_retired_wrapper_keys_rejected_as_unknown(self, tmp_path):
+    def test_retired_wrapper_keys_rejected(self, tmp_path):
         # Keys that only steered markdownlint-cli2's console output or file
-        # discovery are gone with the wrapper: they spell nothing the shim
-        # translates, so they surface as unknown keys.
-        for key in (
-            "outputFormatters",
-            "noBanner",
-            "noProgress",
-            "showFound",
-            "gitignore",
-        ):
-            with pytest.raises(ConfigError, match="settings keys"):
-                load(tmp_path, f"[global.lint.markdownlint]\n{key} = true\n")
+        # discovery went with the wrapper; markdownlint ignores a key that
+        # names no rule, so md-check rejects them by name.
+        for key in ("outputFormatters", "noBanner", "noProgress", "showFound", "gitignore"):
+            with pytest.raises(ConfigError, match="steered the retired markdownlint-cli2 wrapper"):
+                load(tmp_path, f"[global.markdownlint]\n{key} = true\n")
 
-    def test_unknown_key_rejected_as_typo_net(self, tmp_path):
-        with pytest.raises(ConfigError, match="settings keys"):
-            load(tmp_path, '[global.lint.markdownlint]\nignore = ["x"]\n')
-
-    def test_config_key_as_string_rejected(self, tmp_path):
-        with pytest.raises(ConfigError, match="extends"):
-            load(tmp_path, '[global.lint.markdownlint]\nconfig = "lint.jsonc"\n')
+    def test_custom_rule_settings_pass_through(self, tmp_path):
+        # A key md-check does not know is a rule's setting — a custom rule's
+        # name cannot be told from a misspelling before the rules load.
+        config = load(tmp_path, "[global.markdownlint]\ntitlecase = { keep_whitespace = true }\n")
+        assert config.markdownlint.config == {"titlecase": {"keep_whitespace": True}}
 
     def test_toml_date_rejected(self, tmp_path):
         with pytest.raises(ConfigError, match="not representable in JSON"):
-            load(tmp_path, "[global.lint.markdownlint.config]\nMD025 = 1979-05-27\n")
+            load(tmp_path, "[global.markdownlint]\nMD025 = 1979-05-27\n")
 
 
 class TestApplyLintHandling:
@@ -838,25 +888,17 @@ class TestEffectiveSettings:
 
     def test_effective_lint_merges_all_channels(self):
         config = Config()
-        config.lint = LintConfig(
-            enabled=True, select=["all"], ignore=["MD024"], severity={"lint.MD025": "error"}
-        )
+        config.lint = LintConfig(select=["all"], ignore=["MD024"], severity={"lint.MD025": "error"})
         config.per_file = {
             "*.md": PerFileRules(
-                lint=LintOverrides(
-                    ignore=["MD013"], severity={"lint.MD026": "info"}, markdownlint={"MD040": False}
-                )
+                lint=LintOverrides(ignore=["MD013"], severity={"lint.MD026": "info"})
             ),
-            "docs/*.md": PerFileRules(
-                lint=LintOverrides(enabled=False, markdownlint={"MD041": False})
-            ),
+            "docs/*.md": PerFileRules(lint=LintOverrides(select=["lint"])),
         }
         plain = effective_lint(config, "a.md")
-        assert plain.enabled is True
         assert plain.select == ["all"]
         assert plain.ignore == ["MD024", "MD013"]
         assert plain.severity == {"lint.MD025": "error", "lint.MD026": "info"}
-        assert plain.markdownlint == {"MD040": False}
         docs = effective_lint(config, "docs/a.md")
-        assert docs.enabled is False  # the later matching section wins
-        assert docs.markdownlint == {"MD040": False, "MD041": False}
+        assert docs.select == ["lint"]  # the later matching section wins
+        assert docs.ignore == ["MD024", "MD013"]

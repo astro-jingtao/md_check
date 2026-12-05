@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-06
+
+- Changed — markdownlint is configured as a rule set next to md-check's own: its settings live under `[global.markdownlint]` (rule ids at that level, plus `default`, `extends`, `customRules`, `modulePaths`) and per-glob ones under `[per-file."<glob>".markdownlint]` — the former `[global.lint.markdownlint.config]` and `.lint.markdownlint` spellings stop with a hint. `[global.lint]` is the rule handling for every rule, md-check's own and markdownlint's; its `enabled` key is gone (`ignore = ["lint"]` turns markdownlint off, per file included). The configuration map, R4, and the severity fact say so.
+
 ## 2026-12-05
 
 - Removed — `[format] markdownlint_fix`: it duplicated `not_format = ["lint"]`. Every fix is on by default; `not_format` (`"lint"` for all of markdownlint's fixers, `all` for every fix) is the veto, and a config still carrying the key stops with a hint saying so.

@@ -1,8 +1,8 @@
-"""Lint provider unit tests: effective-table grouping (no engine)."""
+"""markdownlint provider unit tests: effective-table grouping (no engine)."""
 
 from __future__ import annotations
 
-from md_check.config import Config, LintOverrides, PerFileRules
+from md_check.config import Config, LintOverrides, MarkdownlintOverrides, PerFileRules
 from md_check.document import Document
 from md_check.providers.style_markdownlint import (
     DISCOVERED_CONFIG_NAMES,
@@ -18,7 +18,8 @@ from tests.conftest import make_context, write_doc
 def per_file_markdownlint(tables: dict[str, dict]) -> dict[str, PerFileRules]:
     """Wrap rule-settings tables into a per-file mapping."""
     return {
-        glob: PerFileRules(lint=LintOverrides(markdownlint=table)) for glob, table in tables.items()
+        glob: PerFileRules(markdownlint=MarkdownlintOverrides(config=table))
+        for glob, table in tables.items()
     }
 
 
@@ -56,7 +57,8 @@ class TestEngineGroups:
         config = Config()
         config.per_file = {
             "*a.md": PerFileRules(
-                lint=LintOverrides(ignore=["MD013"], markdownlint={"MD040": False})
+                lint=LintOverrides(ignore=["MD013"]),
+                markdownlint=MarkdownlintOverrides(config={"MD040": False}),
             )
         }
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
@@ -83,6 +85,13 @@ class TestEngineGroups:
         assert group.table == {}
         assert _engine_groups([], make_context(tmp_path, Config()), fix=False) == []
 
+    def test_global_table_reaches_the_group_in_check_mode(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "x\n")
+        config = Config()
+        config.markdownlint.config = {"MD013": {"line_length": 100}, "MD040": False}
+        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=False)
+        assert group.table == {"MD013": {"line_length": 100}, "MD040": False}
+
     def test_narrow_select_translates_disable_all_and_enable(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
@@ -100,9 +109,11 @@ class TestEngineGroups:
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
         config.lint.select = ["MD013"]
-        config.lint.markdownlint.settings = {"config": {"MD013": {"line_length": 44}}}
+        config.markdownlint.config = {"MD013": {"line_length": 44}}
         config.per_file = {
-            "*a.md": PerFileRules(lint=LintOverrides(markdownlint={"MD013": {"line_length": 33}}))
+            "*a.md": PerFileRules(
+                markdownlint=MarkdownlintOverrides(config={"MD013": {"line_length": 33}})
+            )
         }
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
         assert group.table == {
@@ -149,10 +160,10 @@ class TestFixable:
 
 
 class TestLintable:
-    def test_per_file_disabled_excludes_document(self, tmp_path):
+    def test_per_file_layer_ignore_excludes_document(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
-        config.per_file = {"*a.md": PerFileRules(lint=LintOverrides(enabled=False))}
+        config.per_file = {"*a.md": PerFileRules(lint=LintOverrides(ignore=["lint"]))}
         assert _lintable([doc], config) == []
 
     def test_per_file_select_without_lint_excludes_document(self, tmp_path):
@@ -239,4 +250,5 @@ class TestDiscoveredConfigs:
         )
         assert len(warnings) == 1
         assert str(config) in warnings[0]
-        assert "[per-file]" in warnings[0]
+        assert "[global.markdownlint]" in warnings[0]
+        assert '[per-file."<glob>".markdownlint]' in warnings[0]

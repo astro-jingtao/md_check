@@ -18,7 +18,7 @@ paragraph_multiline = true
 # visible while the tool is young — nothing re-leveled yet.
 ignore = []
 
-[global.lint.markdownlint.config]
+[global.markdownlint]
 # MD013 (line length 80) conflicts with this project's single-line-paragraph
 # writing style; everything else runs at markdownlint defaults.
 MD013 = false

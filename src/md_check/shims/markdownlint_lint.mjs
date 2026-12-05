@@ -3,8 +3,8 @@
 // file discovery: documents arrive as strings keyed by caller-chosen names
 // and results come back under the same names.
 // input:  { "packageDir": "<npm prefix>", "anchor": "<config file's dir>",
-//           "settings": {"config"?, "customRules"?, "modulePaths"?},
-//           "overrides": {<rule table>}, "strings": {<name>: <text>},
+//           "settings": {"config": <rule table>, "customRules"?, "modulePaths"?},
+//           "strings": {<name>: <text>},
 //           "suppress": {<name>: <lint_suppression payload>} (fix runs only),
 //           "fix": bool }
 // output: { "results": {<name>: [{lineNumber, ruleNames, ruleDescription,
@@ -17,9 +17,11 @@
 // importModule did, and rule exceptions become findings
 // (handleRuleFailures). Front matter needs no option: the library's
 // built-in default strips the ---/+++/{ block shapes md-check detects.
-// extends references inside "settings.config" are resolved with the
-// library's extendConfig against the anchor directory and parse as JSONC
-// (a comment- and trailing-comma-tolerant JSON superset).
+// extends references inside "settings.config" (the group's effective rule
+// table, [global.markdownlint] overlaid by the [per-file] tables and the
+// fix translations) are resolved with the library's extendConfig against
+// the anchor directory and parse as JSONC (a comment- and trailing-comma-
+// tolerant JSON superset).
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -78,9 +80,9 @@ const customRules = Array.isArray(settings.customRules)
   ? (await Promise.all(settings.customRules.map(importModule))).flat()
   : undefined;
 
-// Rule configuration: the group's table layered over the embedded config,
-// then extends references resolved against the anchor (JSONC only).
-const config = { ...settings.config, ...input.overrides };
+// Rule configuration: the group's effective rule table as it arrived, then
+// extends references resolved against the anchor (JSONC only).
+const config = settings.config || {};
 const jsonc = (text) => {
   const errors = [];
   const result = jsoncParse(text, errors, { allowTrailingComma: true });

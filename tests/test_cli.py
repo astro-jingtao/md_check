@@ -1,8 +1,8 @@
 """CLI end-to-end tests over temp documents, with engines off (no network).
 
-The no-degradation contract is asserted here at the process level: the lint
-engine enabled with no package cache and downloads disabled must exit 2
-with guidance — never silently run without markdownlint.
+The no-degradation contract is asserted here at the process level: the
+markdownlint rule set enabled with no package cache and downloads disabled
+must exit 2 with guidance — never silently run without markdownlint.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ math_engine = false
 mermaid_engine = false
 
 [global.lint]
-enabled = false
+ignore = ["lint"]
 
 [global.reference]
 url_check = false
@@ -34,7 +34,7 @@ mermaid_engine = false
 url_check = false
 
 [global.lint]
-enabled = false
+ignore = ["lint"]
 """
 
 
@@ -272,7 +272,9 @@ class TestSeverityOverride:
         doc.write_text("# T\n\n```\nunclosed\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            LINT_OFF_ENGINES + '\nignore = ["render.fence-unclosed"]\n',
+            LINT_OFF_ENGINES.replace(
+                'ignore = ["lint"]', 'ignore = ["lint", "render.fence-unclosed"]'
+            ),
             encoding="utf-8",
         )
         code = main(["--config", str(config), str(doc)])

@@ -5,10 +5,13 @@ here; providers and runtime receive explicit values.
 
 The schema has four top-level sections: ``[runtime]`` (npm tool cache
 behavior), ``[format]`` (format-flow settings), ``[global]`` (check
-settings for every document, one sub-table per check area), and
-``[per-file."<glob>"]`` (the same check settings
-scoped to the files a glob selects — everything ``[global]`` carries except
-``files``, which selects the documents themselves and cannot be scoped).
+settings for every document: one sub-table per rule family — ``render``,
+``reference``, ``content``, ``markdownlint`` — plus ``files``, which
+selects the documents, and ``lint``, the rule handling every family's
+findings pass through), and ``[per-file."<glob>"]`` (the same check
+settings scoped to the files a glob selects — everything ``[global]``
+carries except ``files``, which selects the documents themselves and
+cannot be scoped).
 """
 
 from __future__ import annotations
@@ -29,8 +32,11 @@ from md_check.finding import LAYER_NAMES, SEVERITY_VALUES, Finding, relevel, rul
 #: File name searched for while walking up from the working directory.
 CONFIG_FILENAME = ".md-check.toml"
 
-#: Sub-tables of ``[global]``.
-GLOBAL_SECTION_NAMES = frozenset({"files", "render", "reference", "content", "lint"})
+#: Sub-tables of ``[global]``: the rule handling (``lint``), one sub-table
+#: per rule family, and ``files``, which selects the documents.
+GLOBAL_SECTION_NAMES = frozenset(
+    {"files", "render", "reference", "content", "lint", "markdownlint"}
+)
 
 #: The any-value of the storage conventions ``[global.content] encoding``
 #: and ``line_ending``: every encoding, every line ending is accepted, no
@@ -57,7 +63,7 @@ FRONTMATTER_DIALECTS = frozenset({"yaml", "toml", "json"})
 
 #: Check areas a ``[per-file."<glob>"]`` section may carry — ``[global]``
 #: minus ``files``.
-PER_FILE_SECTION_NAMES = frozenset({"render", "reference", "content", "lint"})
+PER_FILE_SECTION_NAMES = frozenset({"render", "reference", "content", "lint", "markdownlint"})
 
 #: Keys of ``[runtime]``.
 RUNTIME_KEYS = frozenset({"auto_download", "npm_registry", "proxy"})
@@ -65,28 +71,20 @@ RUNTIME_KEYS = frozenset({"auto_download", "npm_registry", "proxy"})
 #: Keys of ``[format]``.
 FORMAT_KEYS = frozenset({"would_format", "not_format", "max_rounds"})
 
-#: markdownlint settings keys md-check passes through to the library:
-#: everything the shim translates into library options. Keys that only
-#: steered the retired markdownlint-cli2 wrapper's console output or file
-#: discovery are gone with it — as is ``markdownItPlugins``, which fed the
-#: markdown-it parser markdownlint no longer uses (its rules parse with
-#: micromark); spellings nobody translates surface as unknown keys below.
-MARKDOWNLINT_ALLOWED_KEYS = frozenset(
-    {
-        "config",
-        "customRules",
-        "modulePaths",
-    }
-)
+#: Keys of a markdownlint table that load code or files for the whole run
+#: instead of configuring a rule: md-check resolves their paths against the
+#: .md-check.toml directory and hands them to the library as its own
+#: options, so they exist only under ``[global.markdownlint]``.
+MARKDOWNLINT_LOADING_KEYS = frozenset({"customRules", "modulePaths"})
 
-#: Reserved markdownlint keys and the reason md-check rejects them:
-#: md-check owns which files get linted (``[global.files]``), keeps fixing
-#: under its own ``format`` command, keeps per-file rule patches in one
-#: place (``[per-file]``), runs inline suppression through its own
-#: ``md-check-`` directives, and never needs a front-matter pattern —
-#: markdownlint's built-in default strips the ``---``/``+++``/``{`` block
-#: shapes md-check itself detects, driven by
-#: ``[global.content.frontmatter] format``.
+#: Keys rejected everywhere a markdownlint table is written, each with the
+#: reason md-check rejects it: md-check owns which files get linted
+#: (``[global.files]``), keeps fixing under its own ``format`` command,
+#: keeps per-file rule patches in one place (``[per-file]``), runs inline
+#: suppression through its own ``md-check-`` directives, never needs a
+#: front-matter pattern — markdownlint's built-in default strips the
+#: ``---``/``+++``/``{`` block shapes md-check itself detects, driven by
+#: ``[global.content.frontmatter] format`` — and nests no ``config`` key.
 _MARKDOWNLINT_RESERVED_REASONS = {
     "fix": "fixing belongs to mdc format, shaped by [format] not_format and would_format",
     "globs": "file selection belongs to md-check's [global.files] section",
@@ -94,10 +92,19 @@ _MARKDOWNLINT_RESERVED_REASONS = {
     "frontMatter": "front matter is not pattern-matched — markdownlint's built-in "
     "default covers the ---/+++/{ block shapes md-check detects via "
     "[global.content.frontmatter] format",
-    "overrides": 'per-glob rule settings belong in [per-file."<glob>".lint.markdownlint]',
+    "overrides": 'per-glob rule settings belong in [per-file."<glob>".markdownlint]',
     "noInlineConfig": "md-check always sets it — inline suppression is the "
     "md-check- directive family, and markdownlint's own comments are inert",
+    "config": "rule settings sit directly in the markdownlint table, not under a config key",
 }
+
+#: Options of the retired markdownlint-cli2 wrapper and of markdownlint's
+#: retired markdown-it parser. No rule carries one of these names, and
+#: markdownlint ignores a configuration key that names no rule — so without
+#: this list a leftover would vanish silently.
+_MARKDOWNLINT_RETIRED_KEYS = frozenset(
+    {"outputFormatters", "noBanner", "noProgress", "showFound", "gitignore", "markdownItPlugins"}
+)
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
@@ -228,7 +235,7 @@ class FormatConfig:
 
     Format is the write side of check — what it fixes is a subset of what
     check reports, never more. Every rule the effective check selection
-    filters out (``select``/``ignore``/``enabled``) is unfixed, whatever
+    filters out (``select``/``ignore``) is unfixed, whatever
     this section says. On top of that, two rule-pattern lists shape the fix
     set: ``not_format`` vetoes fixing (the check keeps reporting) —
     ``lint`` or ``all`` vetoes every markdownlint fixer, an exact id one of
@@ -363,77 +370,87 @@ class ContentOverrides:
 
 @dataclass
 class MarkdownlintConfig:
-    """markdownlint specifics.
+    """The markdownlint rule set's settings (``[global.markdownlint]``).
 
-    ``settings`` carries a project's markdownlint settings written verbatim
-    as TOML under ``[global.lint.markdownlint]`` — the linting-semantics
-    keys (``config``, ``customRules``, ``modulePaths``)
-    the shim translates into library options. This table is the lint
-    layer's one configuration source: ``.markdownlint*`` files are not
-    read, only warned about when discovered. Keys steering file discovery,
-    fixing, per-file patching, or inline comments are reserved and rejected
-    at load time (``noInlineConfig`` among them — md-check always runs
-    markdownlint's inline comments off and governs suppression itself,
-    through ``md-check-`` directives), values must be JSON-representable,
-    and relative paths (``config.extends``, ``customRules``,
-    ``modulePaths``) resolve against the directory of the .md-check.toml
-    they came from — also the anchor module references resolve from at
-    lint time.
+    The table is markdownlint's own configuration written as TOML. Rule ids
+    with their options, ``default``, and ``extends`` sit at its top level
+    and make up ``config`` — what the library reads as its rule
+    configuration. Two keys load code for the whole run and configure no
+    rule: ``custom_rules`` (custom rule modules) and ``module_paths``
+    (directories module references resolve from); their relative paths
+    resolve against the directory of the .md-check.toml they came from —
+    also the anchor module references resolve from at lint time. This table
+    is the rule set's one configuration source: ``.markdownlint*`` files are
+    not read, only warned about when discovered. Keys steering file
+    discovery, fixing, per-file patching, or inline comments are reserved
+    and rejected at load time (``noInlineConfig`` among them — md-check
+    always runs markdownlint's inline comments off and governs suppression
+    itself, through ``md-check-`` directives), and values must be
+    JSON-representable.
     """
 
-    settings: dict = field(default_factory=dict)
+    config: dict = field(default_factory=dict)
+    custom_rules: list = field(default_factory=list)
+    module_paths: list = field(default_factory=list)
 
 
 @dataclass
 class LintConfig:
-    """Lint-layer markdownlint switch and rule handling.
+    """Rule handling for every rule, md-check's own and markdownlint's
+    (``[global.lint]``).
 
-    ``enabled`` turns markdownlint on or off. The rest is the
-    ruff-shaped rule model: ``select`` and ``ignore`` are rule-pattern lists
-    (exact ids, bare markdownlint names, layer prefixes); ``select`` admits
-    (default every rule), ``ignore`` vetoes. ``severity`` re-levels a rule
-    to error, warn, or info — disabling a rule is ``ignore``, never a
-    severity.
+    Lint is md-check's whole check, so the section holds no switch for one
+    rule family: markdownlint is turned off like any family, by ignoring
+    its layer (``ignore = ["lint"]``). The model is ruff-shaped: ``select``
+    and ``ignore`` are rule-pattern lists (exact ids, bare markdownlint
+    names, layer prefixes); ``select`` admits (default every rule),
+    ``ignore`` vetoes. ``severity`` re-levels a rule to error, warn, or
+    info — disabling a rule is ``ignore``, never a severity.
     """
 
-    enabled: bool = True
     select: list[str] = field(default_factory=lambda: ["all"])
     ignore: list[str] = field(default_factory=list)
     severity: dict[str, str] = field(default_factory=dict)
-    markdownlint: MarkdownlintConfig = field(default_factory=MarkdownlintConfig)
 
 
 @dataclass
 class LintOverrides:
-    """Per-file lint settings.
+    """Per-file rule handling.
 
-    ``enabled``, ``select``, and each ``severity`` rule id set here replace
-    the global value for the matching files; ``ignore`` patterns add to the
-    global list; ``markdownlint`` is a rule-settings table merged onto the
-    base ``[global.lint.markdownlint.config]`` for these files alone.
+    ``select`` and each ``severity`` rule id set here replace the global
+    value for the matching files; ``ignore`` patterns add to the global
+    list.
     """
 
-    enabled: bool | None = None
     select: list[str] | None = None
     ignore: list[str] = field(default_factory=list)
     severity: dict[str, str] = field(default_factory=dict)
-    markdownlint: dict | None = None
 
     def merged(self, later: LintOverrides) -> LintOverrides:
         """Overlay another section's table onto this one."""
         severity = dict(self.severity)
         severity.update(later.severity)
-        markdownlint = None
-        if self.markdownlint is not None or later.markdownlint is not None:
-            markdownlint = dict(self.markdownlint or {})
-            markdownlint.update(later.markdownlint or {})
         return LintOverrides(
-            enabled=_last_set(self.enabled, later.enabled),
             select=_last_set(self.select, later.select),
             ignore=[*self.ignore, *later.ignore],
             severity=severity,
-            markdownlint=markdownlint,
         )
+
+
+@dataclass
+class MarkdownlintOverrides:
+    """Per-file markdownlint rule settings — ``[per-file."<glob>".markdownlint]``.
+
+    The table holds the rule configuration these files replace: the keys
+    ``[global.markdownlint]`` configures rules with, minus the two that
+    load code for the whole run.
+    """
+
+    config: dict = field(default_factory=dict)
+
+    def merged(self, later: MarkdownlintOverrides) -> MarkdownlintOverrides:
+        """Overlay another section's table onto this one."""
+        return MarkdownlintOverrides(config={**self.config, **later.config})
 
 
 @dataclass
@@ -451,6 +468,7 @@ class PerFileRules:
     reference: ReferenceOverrides | None = None
     content: ContentOverrides | None = None
     lint: LintOverrides | None = None
+    markdownlint: MarkdownlintOverrides | None = None
 
     def merged(self, later: PerFileRules) -> PerFileRules:
         """Overlay another section's tables onto this one."""
@@ -459,6 +477,9 @@ class PerFileRules:
             reference=_merge_optional(self.reference, later.reference, ReferenceOverrides.merged),
             content=_merge_optional(self.content, later.content, ContentOverrides.merged),
             lint=_merge_optional(self.lint, later.lint, LintOverrides.merged),
+            markdownlint=_merge_optional(
+                self.markdownlint, later.markdownlint, MarkdownlintOverrides.merged
+            ),
         )
 
 
@@ -480,18 +501,17 @@ class Config:
     reference: ReferenceConfig = field(default_factory=ReferenceConfig)
     content: ContentConfig = field(default_factory=ContentConfig)
     lint: LintConfig = field(default_factory=LintConfig)
+    markdownlint: MarkdownlintConfig = field(default_factory=MarkdownlintConfig)
     per_file: dict[str, PerFileRules] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class EffectiveLint:
-    """Lint handling one file runs under: global overlaid by per-file sections."""
+    """Rule handling one file runs under: global overlaid by per-file sections."""
 
-    enabled: bool
     select: list[str]
     ignore: list[str]
     severity: dict[str, str]
-    markdownlint: dict
 
 
 def load_config(path: Path) -> Config:
@@ -554,30 +574,35 @@ def _glob_candidates(file: str) -> list[str]:
 
 
 def effective_lint(config: Config, file: str) -> EffectiveLint:
-    """The lint handling one file runs under.
+    """The rule handling one file runs under.
 
-    ``select``, ``enabled``, and severity rule ids set by a matching
-    section replace the global value (later sections win); ``ignore``
-    patterns accumulate on top of the global list; per-file ``markdownlint``
-    rule-settings tables merge in config order.
+    ``select`` and severity rule ids set by a matching section replace the
+    global value (later sections win); ``ignore`` patterns accumulate on
+    top of the global list.
     """
-    enabled = config.lint.enabled
     select = config.lint.select
     ignore = list(config.lint.ignore)
     severity = dict(config.lint.severity)
-    markdownlint: dict = {}
     for entry in matching_sections(file, config.per_file):
         if entry.lint is None:
             continue
-        if entry.lint.enabled is not None:
-            enabled = entry.lint.enabled
         if entry.lint.select is not None:
             select = entry.lint.select
         ignore.extend(entry.lint.ignore)
         severity.update(entry.lint.severity)
-        if entry.lint.markdownlint is not None:
-            markdownlint.update(entry.lint.markdownlint)
-    return EffectiveLint(enabled, select, ignore, severity, markdownlint)
+    return EffectiveLint(select, ignore, severity)
+
+
+def effective_markdownlint(config: Config, file: str) -> dict:
+    """The markdownlint rule configuration one file runs under:
+    ``[global.markdownlint]``, every matching per-file ``markdownlint``
+    table layered on top in config order (a later table's rule id replaces
+    an earlier one's)."""
+    table = dict(config.markdownlint.config)
+    for entry in matching_sections(file, config.per_file):
+        if entry.markdownlint is not None:
+            table.update(entry.markdownlint.config)
+    return table
 
 
 def effective_render(config: Config, file: str) -> RenderConfig:
@@ -720,6 +745,7 @@ def _build(path: Path, raw: dict) -> Config:
     _build_reference(path, global_table, config)
     _build_content(path, global_table, config)
     _build_lint(path, global_table, config)
+    _build_markdownlint(path, global_table, config)
     per_file = _table(path, raw, "per-file")
     if not isinstance(per_file, dict):
         msg = f"{path}: [per-file] must be a table of per-glob tables"
@@ -1204,23 +1230,37 @@ def _required_titles(path: Path, raw: object, where: str) -> list[RequiredTitle]
 def _build_lint(path: Path, global_table: dict, config: Config) -> None:
     """Validate and apply the [global.lint] section."""
     lint = _table(path, global_table, "lint", "global")
-    unknown = set(lint) - {"enabled", "select", "ignore", "severity", "markdownlint"}
+    unknown = set(lint) - {"select", "ignore", "severity"}
     if unknown:
         msg = f"{path}: global.lint: unknown keys {sorted(unknown)}"
+        if "enabled" in unknown:
+            msg += '; enabled is gone — ignore = ["lint"] vetoes every markdownlint rule'
+        if "markdownlint" in unknown:
+            msg += "; markdownlint settings live under [global.markdownlint]"
         raise ConfigError(msg)
-    if "enabled" in lint:
-        config.lint.enabled = _expect_bool(path, lint, "enabled", "global.lint")
     config.lint.select = _rule_patterns(path, lint, "select", "global.lint", ["all"])
     config.lint.ignore = _rule_patterns(path, lint, "ignore", "global.lint", [])
     if "severity" in lint:
         config.lint.severity = _severity_table(
             path, _table(path, lint, "severity", "global.lint"), "global.lint.severity"
         )
-    if "markdownlint" in lint:
-        markdownlint = _table(path, lint, "markdownlint", "global.lint")
-        config.lint.markdownlint.settings = _markdownlint_settings(
-            path, markdownlint, "global.lint.markdownlint"
-        )
+
+
+def _build_markdownlint(path: Path, global_table: dict, config: Config) -> None:
+    """Validate and apply the [global.markdownlint] section."""
+    table = _table(path, global_table, "markdownlint", "global")
+    where = "global.markdownlint"
+    settings = _markdownlint_table(path, table, where)
+    for key in sorted(MARKDOWNLINT_LOADING_KEYS):
+        if key in settings and not isinstance(settings[key], list):
+            msg = f"{path}: {where}.{key} must be a list"
+            raise ConfigError(msg)
+    _resolve_markdownlint_paths(settings, path.parent.resolve())
+    config.markdownlint.config = {
+        key: value for key, value in settings.items() if key not in MARKDOWNLINT_LOADING_KEYS
+    }
+    config.markdownlint.custom_rules = settings.get("customRules", [])
+    config.markdownlint.module_paths = settings.get("modulePaths", [])
 
 
 def _severity_table(path: Path, severity: dict, where: str) -> dict[str, str]:
@@ -1255,39 +1295,38 @@ def _rule_patterns(
     return patterns
 
 
-def _markdownlint_settings(path: Path, table: dict, where: str) -> dict:
-    """Validate the embedded markdownlint settings and resolve its paths.
+def _markdownlint_table(path: Path, table: dict, where: str, *, loading: bool = True) -> dict:
+    """Validate one markdownlint table — a rule configuration written as
+    TOML — and return a copy of it.
 
-    The table is markdownlint settings in TOML form. Validation enforces
-    the allowed key set (the shim would ignore unknown keys silently, so
-    md-check is the typo net), rejects reserved keys, and checks JSON
-    representability; then every path-bearing entry is made absolute
-    against the config file's directory — the same directory the shim
-    anchors module resolution at, so a relative spelling keeps one meaning
-    end to end.
+    Every key but the loading ones configures a rule and reaches markdownlint
+    as written, so md-check vouches only for what it knows: a reserved key
+    is rejected with the md-check job that owns it, a key of the retired
+    wrapper or parser with the reason no rule carries its name (markdownlint
+    ignores a configuration key that names no rule), and — with ``loading``
+    false, under ``[per-file]`` — a key that loads code for the whole run.
+    Values must be JSON-representable. Whether a key names a rule at all is
+    not judged here: custom rules are loaded later.
     """
     for key in table:
         reason = _MARKDOWNLINT_RESERVED_REASONS.get(key)
         if reason is not None:
             msg = f"{path}: {where}.{key} is reserved by md-check: {reason}"
             raise ConfigError(msg)
-    unknown = set(table) - MARKDOWNLINT_ALLOWED_KEYS
-    if unknown:
-        keys = ", ".join(sorted(unknown))
-        msg = (
-            f"{path}: {where}: {keys}: not markdownlint "
-            f"settings keys (allowed: {', '.join(sorted(MARKDOWNLINT_ALLOWED_KEYS))})"
-        )
-        raise ConfigError(msg)
-    if "config" in table and not isinstance(table["config"], dict):
-        msg = (
-            f"{path}: {where}.config must be a table of rule settings; "
-            'reference a rules file with config = { extends = "file" }'
-        )
-        raise ConfigError(msg)
+        if key in _MARKDOWNLINT_RETIRED_KEYS:
+            msg = (
+                f"{path}: {where}.{key} steered the retired markdownlint-cli2 wrapper or "
+                "its markdown-it parser and configures no rule"
+            )
+            raise ConfigError(msg)
+        if not loading and key in MARKDOWNLINT_LOADING_KEYS:
+            msg = (
+                f"{path}: {where}.{key} loads code for the whole run — "
+                "declare it under [global.markdownlint]"
+            )
+            raise ConfigError(msg)
     settings = dict(table)
     _validate_jsonish(path, settings, where)
-    _resolve_markdownlint_paths(settings, path.parent.resolve())
     return settings
 
 
@@ -1322,30 +1361,26 @@ def _resolve_markdownlint_paths(settings: dict, base: Path) -> None:
     """Absolutize the documented path-bearing markdownlint keys.
 
     Keys whose values resolve relative to the config file they came from
-    (``customRules``, ``modulePaths``, ``config.extends``) are rewritten
-    against ``base`` — the config file's directory, the same anchor the
-    shim resolves module references from, so relative spellings keep one
-    meaning. Everything else passes through untouched.
+    (``customRules``, ``modulePaths``, ``extends``) are rewritten against
+    ``base`` — the config file's directory, the same anchor the shim
+    resolves module references from, so relative spellings keep one meaning.
+    Everything else passes through untouched.
     """
-    if isinstance(settings.get("customRules"), list):
-        settings["customRules"] = [
-            _resolve_module_ref(ref, base) if isinstance(ref, str) else ref
-            for ref in settings["customRules"]
+    settings["customRules"] = [
+        _resolve_module_ref(ref, base) if isinstance(ref, str) else ref
+        for ref in settings.get("customRules", [])
+    ]
+    settings["modulePaths"] = [
+        _resolve_file_ref(ref, base) if isinstance(ref, str) else ref
+        for ref in settings.get("modulePaths", [])
+    ]
+    extends = settings.get("extends")
+    if isinstance(extends, str):
+        settings["extends"] = _resolve_file_ref(extends, base)
+    elif isinstance(extends, list):
+        settings["extends"] = [
+            _resolve_file_ref(ref, base) if isinstance(ref, str) else ref for ref in extends
         ]
-    if isinstance(settings.get("modulePaths"), list):
-        settings["modulePaths"] = [
-            _resolve_file_ref(ref, base) if isinstance(ref, str) else ref
-            for ref in settings["modulePaths"]
-        ]
-    config = settings.get("config")
-    if isinstance(config, dict):
-        extends = config.get("extends")
-        if isinstance(extends, str):
-            config["extends"] = _resolve_file_ref(extends, base)
-        elif isinstance(extends, list):
-            config["extends"] = [
-                _resolve_file_ref(ref, base) if isinstance(ref, str) else ref for ref in extends
-            ]
 
 
 def _resolve_file_ref(ref: str, base: Path) -> str:
@@ -1421,38 +1456,37 @@ def _per_file_section(path: Path, glob: str, entry: object) -> PerFileRules:
         )
     if "lint" in entry:
         rules.lint = _lint_overrides(path, _table(path, entry, "lint", where), f"{where}.lint")
+    if "markdownlint" in entry:
+        table = entry["markdownlint"]
+        if not isinstance(table, dict):
+            msg = f"{path}: {where}.markdownlint must be a table of rule settings"
+            raise ConfigError(msg)
+        rules.markdownlint = MarkdownlintOverrides(
+            config=_markdownlint_table(path, table, f"{where}.markdownlint", loading=False)
+        )
     return rules
 
 
 def _lint_overrides(path: Path, lint: dict, where: str) -> LintOverrides:
     """Parse the ``lint`` sub-table of one per-file section.
 
-    Keys and validation mirror the global ``[global.lint]`` section; the
-    ``markdownlint`` table is the one difference — it holds markdownlint
-    rule settings (the shape of ``[global.lint.markdownlint.config]``),
-    merged onto that base table for the matching files only.
+    Keys and validation mirror the global ``[global.lint]`` section.
     """
-    unknown = set(lint) - {"enabled", "select", "ignore", "severity", "markdownlint"}
+    unknown = set(lint) - {"select", "ignore", "severity"}
     if unknown:
         msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
+        if "enabled" in unknown:
+            msg += '; enabled is gone — ignore = ["lint"] keeps these files out of the markdownlint run'
+        if "markdownlint" in unknown:
+            msg += ' — markdownlint rule settings live in [per-file."<glob>".markdownlint]'
         raise ConfigError(msg)
-    overrides = LintOverrides(
-        enabled=_optional_bool(path, lint, "enabled", where),
-        select=_rule_patterns(path, lint, "select", where, None),
-    )
+    overrides = LintOverrides(select=_rule_patterns(path, lint, "select", where, None))
     if "ignore" in lint:
         overrides.ignore = _rule_patterns(path, lint, "ignore", where, None) or []
     if "severity" in lint:
         overrides.severity = _severity_table(
             path, _table(path, lint, "severity", where), f"{where}.severity"
         )
-    if "markdownlint" in lint:
-        table = lint["markdownlint"]
-        if not isinstance(table, dict):
-            msg = f"{path}: {where}.markdownlint must be a table of rule settings"
-            raise ConfigError(msg)
-        _validate_jsonish(path, table, f"{where}.markdownlint")
-        overrides.markdownlint = dict(table)
     return overrides
 
 

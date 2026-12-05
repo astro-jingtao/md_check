@@ -26,7 +26,7 @@ mermaid_engine = false
 url_check = false
 
 [global.lint]
-enabled = false
+ignore = ["lint"]
 
 [format]
 not_format = ["lint"]
@@ -432,8 +432,8 @@ class TestStorageConventions:
         config = (
             "[global.render]\nmath_engine = false\nmermaid_engine = false\n"
             "[global.reference]\nurl_check = false\n"
-            "[global.lint]\nenabled = false\n"
-            'ignore = ["content.encoding-mismatch", "content.line-ending-mismatch"]\n'
+            "[global.lint]\n"
+            'ignore = ["lint", "content.encoding-mismatch", "content.line-ending-mismatch"]\n'
             '[format]\nnot_format = ["lint"]\n'
             '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
         )
@@ -772,7 +772,7 @@ mermaid_engine = false
 url_check = false
 
 [global.lint]
-enabled = false
+ignore = ["lint"]
 """
 
 
@@ -809,12 +809,16 @@ class TestDeadWouldFormat:
         )
         assert any("lint.MD010" in line for line in dead_would_format(config))
 
-    def test_lint_engine_off_warns(self):
+    def test_ignored_layer_warns(self):
+        # markdownlint off the one way there is — its layer ignored — is a
+        # selection that never reports the rule.
         config = self.config(
-            lint=self.lint(enabled=False),
+            lint=self.lint(ignore=["lint"]),
             format=self.fmt(would_format=["MD010"]),
         )
-        assert any("the lint layer is off" in line for line in dead_would_format(config))
+        assert any(
+            "the check selection never reports it" in line for line in dead_would_format(config)
+        )
 
     def test_vetoed_fixer_warns(self):
         config = self.config(

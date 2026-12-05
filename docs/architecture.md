@@ -43,7 +43,7 @@ flowchart LR
 
 ## The two flows
 
-`mdc check` ensures every npm package an enabled engine needs before any checking starts, reads the discovered documents, runs the providers of the enabled layers, filters their findings through the directive state and the lint rule handling, and reports.
+`mdc check` ensures every npm package an enabled engine needs before any checking starts, reads the discovered documents, runs the providers of the enabled layers, filters their findings through the directive state and the rule handling (`[global.lint]`), and reports.
 
 `mdc format` runs md-check's own formatters first — each one re-parsing the document the previous one rewrote — then markdownlint's fixers in memory, then alternates the two over the documents each pass changed until a pass changes nothing (a fix can uncover own-formatter work and the reverse; `[format] max_rounds` bounds the alternation), and writes each changed document back once, in the encoding, byte-order mark, and line endings it was read with — or in the encoding and line ending `[global.content] encoding` / `line_ending` declare, when the project has a storage convention. A document that changes only its storage counts as changed. `--check` and `--diff` run the same phases and drop the result.
 

@@ -10,7 +10,7 @@ pass changes nothing (:func:`_converge`, bounded by ``[format]
 max_rounds``). A markdownlint fix can uncover own-formatter work (MD009
 strips the trailing spaces of a hard break, and the two lines become the
 wrapped paragraph ``content.paragraph-multiline`` joins); an own rewrite
-can uncover lint work. Neither phase writes the documents before the
+can uncover markdownlint work. Neither phase writes the documents before the
 final write-back: markdownlint fixes in memory and returns text
 (``style_markdownlint.fix_documents``), so ``--check`` and ``--diff``
 preview the exact phases over a pristine tree and differ from a write
@@ -26,9 +26,9 @@ A file whose bytes did not decode cleanly is never rewritten — the text
 md-check holds is not what the file says, and a rewrite would spell the
 difference into it.
 
-markdownlint fixes only what the lint flow would report: rules the
-effective ``ignore`` vetoes are disabled for the fix, and a ``select``
-narrower than the lint layer is translated for markdownlint as
+markdownlint fixes only what the check flow would report from it: rules
+the effective ``ignore`` vetoes are disabled for the fix, and a ``select``
+narrower than markdownlint's layer is translated for markdownlint as
 disable-all-then-enable, so exactly the selected rules fix.
 
 Leftover ``.markdownlint*`` files from earlier setups are not read by
@@ -186,13 +186,13 @@ def dead_would_format(config: Config) -> list[str]:
     A ``would_format`` pattern only ever re-enables the fixes of
     markdownlint's fix-off rules and the own formatters' rules — the
     rules whose fix state it can change. When such a rule's fix is off
-    anyway (``not_format`` vetoes every lint fix, the lint layer is off,
-    or the global check selection never reports the rule), the re-enable
-    is dead weight and
-    almost certainly a configuration mistake, so the format flow surfaces
-    one warning per dead rule. Per-file selections are deliberately not
-    consulted: a section that shapes some files' selection is legitimate
-    shaping, while a global contradiction is a mistake.
+    anyway (``not_format`` vetoes every markdownlint fix, or the global
+    check selection never reports the rule), the re-enable is dead weight
+    and almost certainly a configuration mistake, so the format flow
+    surfaces one warning per dead rule. Per-file selections are
+    deliberately not consulted: a section that shapes some files'
+    selection is legitimate shaping, while a global contradiction is a
+    mistake.
     """
     rules = [
         *(f"lint.{rule}" for rule in sorted(style_markdownlint.FIX_OFF_RULES)),
@@ -204,8 +204,6 @@ def dead_would_format(config: Config) -> list[str]:
             continue
         if rule.startswith("lint.") and style_markdownlint.lint_fix_vetoed(config.format):
             reason = 'not_format vetoes every markdownlint fix (not_format = ["lint"] or ["all"])'
-        elif rule.startswith("lint.") and not config.lint.enabled:
-            reason = "the lint layer is off ([global.lint] enabled = false)"
         elif not rule_admitted(rule, config.lint.select, config.lint.ignore):
             reason = "the check selection never reports it (a fix is always a subset of check)"
         else:
@@ -428,7 +426,7 @@ def _converge(docs: list[Document], context: CheckContext) -> dict[Path, str]:
     changed: a fix can uncover own-formatter work (MD009 strips the
     trailing spaces of a hard break, and the two lines become the wrapped
     paragraph ``content.paragraph-multiline`` joins) and an own rewrite
-    can uncover lint work, so the two families take turns until a pass
+    can uncover markdownlint work, so the two families take turns until a pass
     leaves every document as it found it — at most ``[format] max_rounds``
     fixer passes, each a document re-parsed only when its text changed.
     Returns the final text of every document the fixer was allowed to

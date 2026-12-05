@@ -253,21 +253,18 @@ def _enabled_layers(args: argparse.Namespace) -> set[str]:
 def _lint_wanted(config: Config, layers: set[str]) -> bool:
     """True when markdownlint can report for any file.
 
-    A per-file section can enable or re-select lint for its files, so it
-    counts too — conservative by construction, without knowing the file
-    list. When no selection can admit a lint rule, markdownlint would
-    lint only for every finding to be filtered away, so it is
-    not started at all.
+    A per-file section can re-select markdownlint's layer for its files, so
+    it counts too — conservative by construction, without knowing the file
+    list. When no selection can admit a markdownlint rule, the library
+    would lint only for every finding to be filtered away, so it is not
+    started at all.
     """
     if "lint" not in layers:
         return False
-    if config.lint.enabled and selection_admits_layer(
-        config.lint.select, config.lint.ignore, "lint"
-    ):
+    if selection_admits_layer(config.lint.select, config.lint.ignore, "lint"):
         return True
     return any(
         entry.lint is not None
-        and entry.lint.enabled is not False
         and (
             entry.lint.select is None
             or selection_admits_layer(entry.lint.select, entry.lint.ignore, "lint")
