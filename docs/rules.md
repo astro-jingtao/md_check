@@ -25,7 +25,7 @@ The complete configuration reference — every section and key, the embedded mar
 
 - **Engines** — `[global.render] math_engine`, `[global.render] mermaid_engine`, `[global.reference] url_check` are booleans; `false` stops that engine's rules only, the built-in rules of the layer keep running. `[global.lint] enabled = false` stops markdownlint entirely.
 - **Layers** — `--no-render` / `--no-reference` / `--no-lint` / `--no-content`, or `--layers render,reference`.
-- **Content data** — the content rules are driven by their lists: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, `directive_misplaced = false` stops the misplaced-directive rule, `paragraph_multiline = true` turns on the one-paragraph-per-line rule (off by default), an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles, and with no `encoding` or `line_ending` declared no storage convention is checked.
+- **Content data** — the content rules are driven by their data: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, `directive_misplaced = false` stops the misplaced-directive rule, `paragraph_multiline = true` turns on the one-paragraph-per-line rule (off by default), an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles, and `encoding = "*"` / `line_ending = "*"` (the defaults) accept any storage, so no storage convention is checked.
 
 ## Check and format
 
@@ -321,8 +321,8 @@ Content asks whether project rules on the document's content are satisfied. Each
 | `content.directive-misplaced` | a rendered `md-check-disable-file` comment below the top of the document body | on | — |
 | `content.paragraph-multiline` | a paragraph written over more than one source line | off — `paragraph_multiline = true` turns it on | yes — own formatter joins the lines, hard breaks kept |
 | `content.image-alt-short` | image alt text shorter than `alt_min_length` | on when `alt_min_length > 0` | — |
-| `content.encoding-mismatch` | a file not stored in the project's declared encoding | on when `encoding` is declared | yes — the write-back stores the file in the declared encoding |
-| `content.line-ending-mismatch` | a file whose lines end in anything but the project's declared line ending, a mixed file included | on when `line_ending` is declared | yes — the write-back spells every line the declared way |
+| `content.encoding-mismatch` | a file not stored in the project's declared encoding | on unless `encoding = "*"` (the default) | yes — the write-back stores the file in the declared encoding |
+| `content.line-ending-mismatch` | a file whose lines end in anything but the project's declared line ending, a mixed file included | on unless `line_ending = "*"` (the default) | yes — the write-back spells every line the declared way |
 
 ### `content.frontmatter-invalid` — built-in
 
@@ -457,7 +457,7 @@ Reported as: `doc.md:1: warn: content.image-alt-short: image alt text too short 
 
 ### `content.encoding-mismatch` — built-in
 
-Flags a document that is not stored in the project's encoding, declared with `[global.content] encoding`: one of `utf-8`, `utf-16-le`, `utf-16-be`, `utf-32-le`, `utf-32-be` — the encodings md-check itself reads, UTF-16 and UTF-32 by their byte-order mark. `utf-8` means mark-less UTF-8: a file carrying a UTF-8 byte-order mark is a mismatch too. A file whose bytes md-check cannot decode — a legacy code page such as GBK or Windows-1252 (none of them carries a mark md-check could recognize), or UTF-16 text without a mark — is flagged with the reason. Absent, no convention runs and `mdc format` writes every file back the way it was read. Declared, `mdc format` writes a flagged file in the declared encoding, and never a file whose bytes did not decode cleanly: it stays as written, with a warning. Per file: `[per-file."<glob>".content] encoding = "utf-16-le"`.
+Flags a document that is not stored in the project's encoding, declared with `[global.content] encoding`: any Python text encoding — `utf-8`, `gbk`, `shift_jis`, `cp1252`, … — with `-bom` appended for the marked form of a UTF codec (`utf-8-bom`, `utf-16-le-bom`); the plain name is the mark-less spelling, so a UTF-8 file carrying a byte-order mark is a mismatch under `utf-8` and conforms under `utf-8-bom`. A document conforms when its bytes are exactly the mark plus its text in that codec, line endings as stored: a pure-ASCII file conforms to every ASCII-superset encoding at once and is never flagged under `gbk` or `cp1252`. A file whose bytes md-check cannot decode — a legacy code page such as GBK or Windows-1252 (none of them carries a mark md-check could recognize), or UTF-16 text without a mark — is flagged with the reason. `*`, the default, accepts any encoding: the rule reports nothing and `mdc format` writes every file back the way it was read. With a codec declared, `mdc format` writes a flagged file in that encoding — unless `[format] not_format` vetoes the fix — and never a file whose bytes did not decode cleanly or whose text the codec cannot carry: each stays as written, with a warning. Per file: `[per-file."<glob>".content] encoding = "utf-16-le-bom"`.
 
 ```toml
 [global.content]
@@ -468,7 +468,7 @@ Reported as: `doc.md:1: warn: content.encoding-mismatch: file is utf-16-le with 
 
 ### `content.line-ending-mismatch` — built-in
 
-Flags a document whose lines end in anything but the project's line ending, declared with `[global.content] line_ending`: `lf`, `crlf`, or `cr`. A mixed file — some lines CRLF, others LF — is a mismatch whatever the convention and is reported naming every style it holds; a document with no line break at all has none to judge. Absent, no convention runs and the write-back keeps the file's own style. Declared, `mdc format` writes a flagged file with the declared line ending throughout. Per file: `[per-file."<glob>".content] line_ending = "crlf"`.
+Flags a document whose lines end in anything but the project's line ending, declared with `[global.content] line_ending`: `lf`, `crlf`, or `cr`. A mixed file — some lines CRLF, others LF — is a mismatch whatever the convention and is reported naming every style it holds; a document with no line break at all has none to judge. `*`, the default, accepts any line ending: the rule reports nothing and the write-back keeps the file's own style. Declared, `mdc format` writes a flagged file with the declared line ending throughout, unless `[format] not_format` vetoes the fix. Per file: `[per-file."<glob>".content] line_ending = "crlf"`.
 
 ```toml
 [global.content]

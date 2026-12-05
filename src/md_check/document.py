@@ -21,6 +21,7 @@ headings, links, math, or fences.
 from __future__ import annotations
 
 from bisect import bisect_right
+import codecs
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
@@ -48,6 +49,24 @@ _BOM_CODECS: tuple[tuple[bytes, str], ...] = (
     (b"\xff\xfe", "utf-16-le"),
     (b"\xef\xbb\xbf", "utf-8"),
 )
+
+#: The byte-order mark of each UTF codec, by canonical codec name.
+BOM_BY_CODEC: dict[str, bytes] = {codec: mark for mark, codec in _BOM_CODECS}
+
+#: Suffix of an encoding named in configuration that asks for the
+#: byte-order mark: ``utf-8-bom``, ``utf-16-le-bom``. Without it the name
+#: is the mark-less spelling.
+BOM_SUFFIX = "-bom"
+
+#: Codecs that carry the byte-order mark inside themselves — ``utf-16``
+#: and ``utf-32`` pick a byte order and write a mark, ``utf-8-sig`` strips
+#: and adds one — with the spellings that say the same thing explicitly.
+#: An encoding named in configuration uses the explicit spellings.
+_BOM_INSIDE_CODECS: dict[str, tuple[str, ...]] = {
+    "utf-8-sig": ("utf-8", "utf-8-bom"),
+    "utf-16": ("utf-16-le", "utf-16-le-bom", "utf-16-be", "utf-16-be-bom"),
+    "utf-32": ("utf-32-le", "utf-32-le-bom", "utf-32-be", "utf-32-be-bom"),
+}
 
 
 @dataclass(frozen=True)
@@ -93,21 +112,67 @@ class FileEncoding:
         return f"{self.name}, {self.line_ending_names} line endings"
 
 
-#: The encodings a document convention can name (``[global.content]
-#: encoding``): the ones md-check itself reads — UTF-8, and UTF-16 or
-#: UTF-32 by byte-order mark — each with the mark a file in it carries
-#: (none for UTF-8: the convention asks for mark-less UTF-8).
-CONVENTION_ENCODINGS: dict[str, FileEncoding] = {
-    "utf-8": FileEncoding(),
-    **{codec: FileEncoding(mark, codec) for mark, codec in _BOM_CODECS if codec != "utf-8"},
-}
-
 #: The line endings a document convention can name (``[global.content]
 #: line_ending``), as the style each spells.
 LINE_ENDING_STYLES: dict[str, str] = {"lf": "\n", "crlf": "\r\n", "cr": "\r"}
 
 #: The reverse of :data:`LINE_ENDING_STYLES`, for finding messages.
 LINE_ENDING_NAMES: dict[str, str] = {style: name for name, style in LINE_ENDING_STYLES.items()}
+
+
+def _split_mark(value: str) -> tuple[str, bool]:
+    """An encoding name split into its codec and whether it asks for the
+    byte-order mark (the :data:`BOM_SUFFIX`, any letter case)."""
+    stem, separator, suffix = value.rpartition("-")
+    if separator and suffix.lower() == BOM_SUFFIX[1:]:
+        return stem, True
+    return value, False
+
+
+def encoding_name(value: str, *, mark_allowed: bool) -> str:
+    """The canonical spelling of an encoding named in configuration: a
+    Python text encoding (``utf-8``, ``utf-16-le``, ``gbk`` …), with
+    :data:`BOM_SUFFIX` appended when it asks for the byte-order mark and
+    ``mark_allowed`` admits the suffix. Raises :class:`ValueError` naming
+    what is wrong with ``value``: not a text encoding Python knows, a
+    codec that carries the mark inside itself, a ``-bom`` suffix on a
+    codec that has no mark, or a mark where none is consulted.
+    """
+    codec, marked = _split_mark(value)
+    if marked and not mark_allowed:
+        raise ValueError(f"{value!r}: the byte-order mark is recognized on its own; name {codec!r}")
+    try:
+        info = codecs.lookup(codec)
+    except LookupError:
+        raise ValueError(f"{codec!r} is not a text encoding Python knows") from None
+    try:
+        # bytes.decode refuses a bytes-to-bytes codec (base64, hex, zlib)
+        # on any non-empty input; an empty one slips through.
+        b"a".decode(info.name)
+    except LookupError:
+        raise ValueError(f"{codec!r} is not a text encoding Python knows") from None
+    except UnicodeError:
+        pass  # a text encoding that rejects the probe byte (utf-16 wants two)
+    if info.name in _BOM_INSIDE_CODECS:
+        explicit = ", ".join(_BOM_INSIDE_CODECS[info.name])
+        raise ValueError(
+            f"{value!r} carries its byte-order mark inside the codec; "
+            f"name the byte order and the mark instead: {explicit}"
+        )
+    if marked and info.name not in BOM_BY_CODEC:
+        raise ValueError(
+            f"{value!r}: only {', '.join(sorted(BOM_BY_CODEC))} take a {BOM_SUFFIX} suffix"
+        )
+    return info.name + (BOM_SUFFIX if marked else "")
+
+
+def convention_encoding(value: str) -> FileEncoding:
+    """The spelling a storage convention names (``[global.content]
+    encoding``): the mark a file in it carries and its codec — ``utf-8``
+    and ``utf-8-bom`` are different spellings, ``gbk`` a mark-less one.
+    ``value`` is a canonical name as :func:`encoding_name` returns it."""
+    codec, marked = _split_mark(value)
+    return FileEncoding(BOM_BY_CODEC[codec] if marked else b"", codec)
 
 
 def _line_endings_in(text: str) -> frozenset[str]:
@@ -1982,11 +2047,13 @@ class Document:
         self.math = math if math is not None else DollarMath()
         #: How the file spells its text and whether its bytes decoded
         #: cleanly; text handed in is its own reference — UTF-8, LF, no
-        #: mark.
+        #: mark — and leaves ``data`` None.
         self.encoding = FileEncoding()
         self.decodable = True
+        self.data: bytes | None = None
         if text is None:
-            text, self.encoding, self.decodable = decode_document(path.read_bytes())
+            self.data = data = path.read_bytes()
+            text, self.encoding, self.decodable = decode_document(data)
         self.text = text
         self.lines = split_lf_lines(text)
         self.frontmatter_opener = self.lines[0].strip() if self.lines else ""
@@ -2047,6 +2114,21 @@ class Document:
         if "\x00" in self.text:
             return "its text holds NUL bytes (UTF-16 or UTF-32 without a byte-order mark reads this way)"
         return f"its bytes are not clean {self.encoding.codec} text"
+
+    def stored_in(self, encoding: FileEncoding) -> bool:
+        """True when the file is stored in ``encoding``: its bytes are
+        exactly that mark followed by its own text in that codec, line
+        endings as stored, and the bytes decoded cleanly. A pure-ASCII
+        file is stored in every ASCII-superset encoding at once; a file
+        whose text the codec cannot carry, or that did not decode
+        cleanly, is stored in none of these spellings."""
+        if not self.decodable or self.data is None:
+            return False
+        raw = self.data[len(self.encoding.bom) :].decode(self.encoding.codec)
+        try:
+            return self.data == encoding.bom + raw.encode(encoding.codec)
+        except UnicodeEncodeError:
+            return False
 
     @property
     def base_dir(self) -> Path:

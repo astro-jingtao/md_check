@@ -56,8 +56,14 @@ alt_min_length = 0                    # 0 disables the alt-length check
 cjk_latin_spacing = true              # flag (and format fixes) CJK text not exactly one space from Latin
 directive_misplaced = true            # flag a rendered md-check-disable-file below the body top
 paragraph_multiline = false           # flag (and format joins) a paragraph written over several lines
-# encoding = "utf-8"                  # flag a file not stored in this encoding (format stores it this way)
-# line_ending = "lf"                  # flag a file whose lines end otherwise (format writes them this way)
+# The storage conventions. "*" (the default) accepts any encoding or line
+# ending and the two rules report nothing. encoding names any Python text
+# encoding — "utf-8", "gbk", "utf-16-le" — with "-bom" for the marked form
+# of a UTF codec ("utf-8-bom", "utf-16-le-bom"); a file not stored that way
+# is flagged and mdc format stores it that way, unless [format] not_format
+# vetoes the conversion.
+encoding = "*"
+line_ending = "*"
 
 [global.content.frontmatter]
 format = "yaml"             # yaml (--- fences) | toml (+++ fences) | json

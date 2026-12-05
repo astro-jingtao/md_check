@@ -281,6 +281,7 @@ class TestStorageConventions:
     way, storage alone included; an ignored rule keeps the file as written."""
 
     UTF8_LF = ENGINES_OFF + '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
+    UTF16_BOM = ENGINES_OFF + '[global.content]\nencoding = "utf-16-le-bom"\n'
     UTF16 = ENGINES_OFF + '[global.content]\nencoding = "utf-16-le"\n'
     CRLF = ENGINES_OFF + '[global.content]\nline_ending = "crlf"\n'
 
@@ -308,10 +309,47 @@ class TestStorageConventions:
         )
         assert (code, after) == (0, b"# T\nbody\n")
 
-    def test_utf8_lf_file_becomes_utf16_with_its_mark(self, tmp_path, capsys):
+    def test_utf8_file_becomes_utf16_with_its_mark(self, tmp_path, capsys):
         # The line ending stays the file's own: only an encoding is declared.
-        code, _, _, after = self.format_bytes(tmp_path, capsys, b"# T\r\n", self.UTF16)
+        code, _, _, after = self.format_bytes(tmp_path, capsys, b"# T\r\n", self.UTF16_BOM)
         assert (code, after) == (0, b"\xff\xfe" + "# T\r\n".encode("utf-16-le"))
+
+    def test_utf8_file_becomes_mark_less_utf16(self, tmp_path, capsys):
+        code, _, _, after = self.format_bytes(tmp_path, capsys, b"# T\r\n", self.UTF16)
+        assert (code, after) == (0, "# T\r\n".encode("utf-16-le"))
+
+    def test_marked_utf8_file_conforms_to_utf8_bom_and_is_untouched(self, tmp_path, capsys):
+        data = b"\xef\xbb\xbf# T\r\n"
+        config = ENGINES_OFF + '[global.content]\nencoding = "utf-8-bom"\n'
+        code, _, err, after = self.format_bytes(tmp_path, capsys, data, config)
+        assert (code, err, after) == (0, "", data)
+
+    def test_ascii_file_under_an_ascii_superset_convention_is_not_rewritten(self, tmp_path, capsys):
+        # Pure ASCII is the same bytes in gbk as in utf-8: nothing to convert.
+        data = b"# T\r\n\r\nbody\r\n"
+        config = ENGINES_OFF + '[global.content]\nencoding = "gbk"\n'
+        code, out, err, after = self.format_bytes(tmp_path, capsys, data, config, "--check")
+        assert (code, out, err, after) == (0, "", "", data)
+
+    def test_text_the_convention_cannot_carry_is_left_as_written(self, tmp_path, capsys):
+        # The emoji has no gbk spelling: the file is flagged by check, and
+        # format refuses the conversion it cannot spell, saying why.
+        data = "# T\r\n\r\ntitle \U0001f600\r\n".encode()
+        config = ENGINES_OFF + '[global.content]\nencoding = "gbk"\n'
+        code, _, err, after = self.format_bytes(tmp_path, capsys, data, config)
+        assert (code, after) == (0, data)
+        assert err == (
+            f"warning: left {tmp_path / 'doc.md'} as written — its text holds '\U0001f600', "
+            "which gbk cannot write; a rewrite would lose what the file says\n"
+        )
+        assert main(["--config", str(tmp_path / "test.toml"), str(tmp_path / "doc.md")]) == 0
+        assert "content.encoding-mismatch" in capsys.readouterr().out
+
+    def test_any_convention_converts_nothing(self, tmp_path, capsys):
+        data = b"\xff\xfe" + "# T\r\n".encode("utf-16-le")
+        config = ENGINES_OFF + '[global.content]\nencoding = "*"\nline_ending = "*"\n'
+        code, out, err, after = self.format_bytes(tmp_path, capsys, data, config, "--check")
+        assert (code, out, err, after) == (0, "", "", data)
 
     def test_cr_only_file_becomes_lf(self, tmp_path, capsys):
         code, _, _, after = self.format_bytes(tmp_path, capsys, b"# T\r\rbody\r", self.UTF8_LF)
@@ -393,6 +431,23 @@ class TestStorageConventions:
         out = capsys.readouterr().out
         assert "content.encoding-mismatch" in out  # the check keeps reporting
         assert "content.line-ending-mismatch" not in out  # fixed, hence gone
+
+    def test_not_format_vetoes_the_line_ending_fix_while_check_reports(self, tmp_path, capsys):
+        # The content key is the check's convention; whether format acts on
+        # the finding is [format]'s decision, per rule.
+        config = (
+            ENGINES_OFF.replace(
+                'not_format = ["lint"]', 'not_format = ["lint", "content.line-ending-mismatch"]'
+            )
+            + '[global.content]\nline_ending = "lf"\n'
+        )
+        (tmp_path / "test.toml").write_text(config, encoding="utf-8")
+        doc = tmp_path / "doc.md"
+        doc.write_bytes("中文a\r\n".encode())
+        assert main(["format", "--config", str(tmp_path / "test.toml"), str(doc)]) == 0
+        assert doc.read_bytes() == "中文 a\r\n".encode()  # the text fixed, CRLF kept
+        assert main(["--config", str(tmp_path / "test.toml"), str(doc)]) == 0
+        assert "content.line-ending-mismatch" in capsys.readouterr().out
 
     def test_per_file_convention_leaves_the_legacy_directory_its_own(self, tmp_path, capsys):
         config = self.UTF8_LF + '[per-file."*legacy.md".content]\nline_ending = "crlf"\n'

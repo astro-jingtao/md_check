@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from time import perf_counter
 
 import pytest
@@ -13,8 +14,10 @@ from md_check.document import (
     FileEncoding,
     _ProseUnit,
     _unit_column,
+    convention_encoding,
     decode_document,
     discover,
+    encoding_name,
     github_slug,
     href_to_pure_posix,
     iter_inline_math,
@@ -214,6 +217,101 @@ class TestFileEncoding:
         # UTF-16 without a mark decodes as UTF-8 with NULs: not the file's text.
         assert decode_document("[a]\n".encode("utf-16-le"))[2] is False
         assert decode_document(b"\xff\xfea\x00")[2] is True
+
+
+def stored_in(tmp_path, data: bytes, *encodings: FileEncoding) -> list[bool]:
+    """Whether one file's bytes are stored in each of the given spellings."""
+    path = tmp_path / "a.md"
+    path.write_bytes(data)
+    doc = Document(path)
+    return [doc.stored_in(encoding) for encoding in encodings]
+
+
+class TestStoredIn:
+    """A file is stored in an encoding exactly when its bytes are that
+    encoding's mark plus its text in its codec, line endings as stored."""
+
+    def test_marked_and_mark_less_spellings_differ(self, tmp_path):
+        data = b"\xff\xfe" + "# T\r\n".encode("utf-16-le")
+        assert stored_in(tmp_path, data, FileEncoding(b"\xff\xfe", "utf-16-le")) == [True]
+        assert stored_in(tmp_path, data, FileEncoding(b"", "utf-16-le")) == [False]
+        assert stored_in(tmp_path, data, FileEncoding()) == [False]
+        assert stored_in(tmp_path, b"# T\r\n", FileEncoding(b"\xef\xbb\xbf", "utf-8")) == [False]
+        assert stored_in(
+            tmp_path, b"\xef\xbb\xbf# T\r\n", FileEncoding(b"\xef\xbb\xbf", "utf-8")
+        ) == [True]
+
+    def test_ascii_is_stored_in_every_ascii_superset_encoding(self, tmp_path):
+        spellings = [FileEncoding(b"", codec) for codec in ("utf-8", "gbk", "latin-1", "cp1252")]
+        assert stored_in(tmp_path, b"# T\r\n", *spellings) == [True] * 4
+        assert stored_in(tmp_path, "标题\n".encode(), FileEncoding(b"", "gbk")) == [False]
+        assert stored_in(tmp_path, "标题\n".encode("gbk"), FileEncoding(b"", "gbk")) == [False]
+
+    def test_line_endings_are_not_the_encoding_rule_to_judge(self, tmp_path):
+        assert stored_in(tmp_path, b"a\r\nb\n", FileEncoding()) == [True]
+        assert stored_in(tmp_path, b"a\rb\r", FileEncoding()) == [True]
+
+    def test_text_the_codec_cannot_carry_is_stored_in_no_spelling_of_it(self, tmp_path):
+        assert stored_in(tmp_path, "🙂\n".encode(), FileEncoding(b"", "gbk")) == [False]
+
+    def test_undecodable_file_is_stored_in_nothing(self, tmp_path):
+        assert stored_in(tmp_path, "中文\n".encode() + b"\xff", FileEncoding()) == [False]
+        assert stored_in(tmp_path, "[a]\n".encode("utf-16-le"), FileEncoding()) == [False]
+
+    def test_text_built_document_has_no_bytes_to_judge(self, tmp_path):
+        doc = Document(tmp_path / "a.md", "# T\n")
+        assert doc.data is None
+        assert doc.stored_in(FileEncoding()) is False
+
+
+class TestEncodingName:
+    """Configuration names an encoding by its canonical codec name, with
+    -bom for the marked form of a UTF codec."""
+
+    @pytest.mark.parametrize(
+        ("written", "canonical"),
+        [
+            ("utf-8", "utf-8"),
+            ("UTF8", "utf-8"),
+            ("utf-8-bom", "utf-8-bom"),
+            ("UTF-16-LE-BOM", "utf-16-le-bom"),
+            ("gbk", "gbk"),
+            ("latin-1", "iso8859-1"),
+        ],
+    )
+    def test_canonical_name(self, written, canonical):
+        assert encoding_name(written, mark_allowed=True) == canonical
+
+    @pytest.mark.parametrize(
+        ("written", "problem"),
+        [
+            (
+                "utf-8-sig",
+                "carries its byte-order mark inside the codec; name the byte order and the mark instead: utf-8, utf-8-bom",
+            ),
+            (
+                "utf-16",
+                "name the byte order and the mark instead: utf-16-le, utf-16-le-bom, utf-16-be, utf-16-be-bom",
+            ),
+            (
+                "gbk-bom",
+                "only utf-16-be, utf-16-le, utf-32-be, utf-32-le, utf-8 take a -bom suffix",
+            ),
+            ("base64", "'base64' is not a text encoding Python knows"),
+            ("nope-8", "'nope-8' is not a text encoding Python knows"),
+            ("utf-16-le-bom", "the byte-order mark is recognized on its own; name 'utf-16-le'"),
+        ],
+    )
+    def test_rejected_names_say_why(self, written, problem):
+        mark_allowed = written != "utf-16-le-bom"
+        with pytest.raises(ValueError, match=re.escape(problem)):
+            encoding_name(written, mark_allowed=mark_allowed)
+
+    def test_convention_encoding_spells_the_mark(self):
+        assert convention_encoding("utf-8") == FileEncoding()
+        assert convention_encoding("utf-8-bom") == FileEncoding(b"\xef\xbb\xbf", "utf-8")
+        assert convention_encoding("utf-16-le-bom") == FileEncoding(b"\xff\xfe", "utf-16-le")
+        assert convention_encoding("gbk") == FileEncoding(b"", "gbk")
 
 
 class TestProseLineSpans:

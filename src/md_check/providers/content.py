@@ -16,10 +16,12 @@ project — is detected (:func:`assess_frontmatter`) and flagged under
 declared dialect (:func:`emit_frontmatter`).
 
 A project declares how its documents are stored with ``[global.content]
-encoding`` and ``line_ending``; a document stored otherwise is flagged
+encoding`` and ``line_ending`` (``"*"``, the default, accepts any storage
+and the two rules report nothing); a document stored otherwise is flagged
 under ``content.encoding-mismatch`` or ``content.line-ending-mismatch``,
 and ``mdc format`` writes it the convention's way
-(:func:`md_check.format._target_storage`).
+(:func:`md_check.format._target_storage`) unless ``[format] not_format``
+vetoes the conversion.
 """
 
 from __future__ import annotations
@@ -31,16 +33,22 @@ import re
 import tomli_w
 import yaml
 
-from md_check.config import ContentConfig, FrontmatterConfig, RequiredTitle, effective_content
+from md_check.config import (
+    ANY_VALUE,
+    ContentConfig,
+    FrontmatterConfig,
+    RequiredTitle,
+    effective_content,
+)
 from md_check.directives import directive_lines, misplaced_file_verbs
 from md_check.document import (
-    CONVENTION_ENCODINGS,
     LINE_ENDING_STYLES,
     Document,
     Heading,
     ParagraphBlock,
     ProseLine,
     canonical_frontmatter_opener,
+    convention_encoding,
     detect_frontmatter_dialect,
     iter_paragraphs,
     parse_frontmatter_body,
@@ -217,16 +225,17 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
 def _check_encoding(doc: Document, content: ContentConfig) -> list[Finding]:
     """Flag a document not stored in the project's encoding.
 
-    A document conforms when md-check read it under the convention's
-    codec and mark (mark-less for ``utf-8``: a UTF-8 byte-order mark is
-    not the convention) and its bytes decoded cleanly. A document that did
-    not decode cleanly is flagged with the reason — whatever md-check
-    guessed, the file is not readable text in the convention.
+    A document conforms when its bytes are exactly the convention's mark
+    followed by its text in the convention's codec
+    (:meth:`Document.stored_in`) — ``utf-8`` asks for mark-less UTF-8, so
+    a UTF-8 byte-order mark is a mismatch, and a pure-ASCII file conforms
+    to every ASCII-superset encoding. A document that did not decode
+    cleanly is flagged with the reason — whatever md-check guessed, the
+    file is not readable text in the convention.
     """
-    if content.encoding is None:
+    if content.encoding == ANY_VALUE:
         return []
-    expected = CONVENTION_ENCODINGS[content.encoding]
-    if doc.decodable and (doc.encoding.codec, doc.encoding.bom) == (expected.codec, expected.bom):
+    if doc.stored_in(convention_encoding(content.encoding)):
         return []
     if doc.decodable:
         message = f"file is {doc.encoding.name}; the project encoding is {content.encoding}"
@@ -247,7 +256,7 @@ def _check_line_endings(doc: Document, content: ContentConfig) -> list[Finding]:
     """Flag a document whose lines end in anything but the project's line
     ending; a mixed file is flagged too. A document with no line break at
     all has none to judge."""
-    if content.line_ending is None:
+    if content.line_ending == ANY_VALUE:
         return []
     endings = doc.encoding.endings
     if not endings or endings == frozenset({LINE_ENDING_STYLES[content.line_ending]}):

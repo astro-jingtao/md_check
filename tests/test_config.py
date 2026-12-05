@@ -151,11 +151,16 @@ class TestContentSection:
         with pytest.raises(ConfigError, match="paragraph_multiline must be a boolean"):
             load(tmp_path, '[global.content]\nparagraph_multiline = "yes"\n')
 
-    def test_storage_conventions_are_absent_by_default(self, tmp_path):
+    def test_storage_conventions_default_to_any(self, tmp_path):
+        # An absent key is the value "*": any encoding, any line ending.
         config = load(tmp_path, "")
-        assert (config.content.encoding, config.content.line_ending) == (None, None)
+        assert (config.content.encoding, config.content.line_ending) == ("*", "*")
         effective = effective_content(config, "a.md")
-        assert (effective.encoding, effective.line_ending) == (None, None)
+        assert (effective.encoding, effective.line_ending) == ("*", "*")
+
+    def test_star_round_trips_as_the_any_convention(self, tmp_path):
+        config = load(tmp_path, '[global.content]\nencoding = "*"\nline_ending = "*"\n')
+        assert (config.content.encoding, config.content.line_ending) == ("*", "*")
 
     def test_storage_conventions_round_trip_and_scope_per_file(self, tmp_path):
         config = load(
@@ -168,11 +173,44 @@ class TestContentSection:
         assert (legacy.encoding, legacy.line_ending) == ("utf-8", "crlf")
         assert effective_content(config, "other.md").line_ending == "lf"
 
-    @pytest.mark.parametrize("value", ["utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"])
-    def test_every_encoding_md_check_reads_is_a_valid_convention(self, tmp_path, value):
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "utf-8",
+            "utf-16-le",
+            "utf-16-be",
+            "utf-32-le",
+            "utf-32-be",
+            "utf-8-bom",
+            "utf-16-le-bom",
+            "utf-16-be-bom",
+            "utf-32-le-bom",
+            "utf-32-be-bom",
+        ],
+    )
+    def test_every_marked_and_mark_less_utf_spelling_is_a_convention(self, tmp_path, value):
         assert load(tmp_path, f'[global.content]\nencoding = "{value}"\n').content.encoding == value
 
-    @pytest.mark.parametrize("value", ["lf", "crlf", "cr"])
+    @pytest.mark.parametrize(
+        ("written", "canonical"),
+        [
+            ("gbk", "gbk"),
+            ("GBK", "gbk"),
+            ("shift_jis", "shift_jis"),
+            ("cp1252", "cp1252"),
+            ("latin-1", "iso8859-1"),
+            ("UTF-8", "utf-8"),
+            ("utf8", "utf-8"),
+            ("UTF-16-LE-BOM", "utf-16-le-bom"),
+        ],
+    )
+    def test_any_text_encoding_is_a_convention_under_its_canonical_name(
+        self, tmp_path, written, canonical
+    ):
+        config = load(tmp_path, f'[global.content]\nencoding = "{written}"\n')
+        assert config.content.encoding == canonical
+
+    @pytest.mark.parametrize("value", ["lf", "crlf", "cr", "*"])
     def test_every_line_ending_is_a_valid_convention(self, tmp_path, value):
         assert (
             load(tmp_path, f'[global.content]\nline_ending = "{value}"\n').content.line_ending
@@ -429,13 +467,16 @@ class TestInvalidValues:
             ('[per-file."x.md".content]\nforbidden = ["x"]\n', "unknown keys"),
             ('[per-file."x.md".content]\nalt_min_length = -1\n', ">= 0"),
             ('[per-file."x.md".content]\nrequired_titles = "Usage"\n', "array of tables"),
-            ('[global.content]\nencoding = "gbk"\n', "is not one of"),
-            ('[global.content]\nencoding = "UTF-8"\n', "is not one of"),
+            ('[global.content]\nencoding = "utf-8-sig"\n', "carries its byte-order mark inside"),
+            ('[global.content]\nencoding = "utf-16"\n', "carries its byte-order mark inside"),
+            ('[global.content]\nencoding = "utf-32"\n', "carries its byte-order mark inside"),
+            ('[global.content]\nencoding = "gbk-bom"\n', "take a -bom suffix"),
+            ('[global.content]\nencoding = "base64"\n', "not a text encoding Python knows"),
+            ('[global.content]\nencoding = "utf-8-bomm"\n', "not a text encoding Python knows"),
             ("[global.content]\nencoding = 3\n", "must be a string"),
             ('[global.content]\nline_ending = "LF"\n', "is not one of"),
             ('[global.content]\nline_ending = "newline"\n', "is not one of"),
             ("[global.content]\nline_ending = true\n", "must be a string"),
-            ('[per-file."x.md".content]\nencoding = "cp1252"\n', "is not one of"),
             ('[per-file."x.md".content]\nline_ending = "lf\\n"\n', "is not one of"),
             ('[per-file."x.md".render]\nmath_engine = "off"\n', "boolean"),
             ('[per-file."x.md".reference]\nurl_check = "off"\n', "boolean"),

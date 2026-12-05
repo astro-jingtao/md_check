@@ -699,14 +699,18 @@ def check_bytes(tmp_path, data: bytes, content_cfg: ContentConfig) -> list[tuple
 
 UTF8 = ContentConfig(encoding="utf-8")
 UTF16_LE = ContentConfig(encoding="utf-16-le")
+UTF16_LE_BOM = ContentConfig(encoding="utf-16-le-bom")
 LF = ContentConfig(line_ending="lf")
 CRLF = ContentConfig(line_ending="crlf")
 
 
 class TestEncodingConvention:
-    def test_no_convention_no_finding(self, tmp_path):
+    def test_any_convention_reports_nothing(self, tmp_path):
+        # "*" is the default: any storage passes, a mixed or undecodable file included.
         data = b"\xff\xfe" + "# T\n".encode("utf-16-le")
         assert check_bytes(tmp_path, data, ContentConfig()) == []
+        assert check_bytes(tmp_path, "标题\n".encode("gbk"), ContentConfig()) == []
+        assert check_bytes(tmp_path, data, ContentConfig(encoding="*")) == []
 
     def test_utf16_file_under_utf8_is_flagged_naming_both(self, tmp_path):
         data = b"\xfe\xff" + "# T\n".encode("utf-16-be")
@@ -730,17 +734,45 @@ class TestEncodingConvention:
         assert check_bytes(tmp_path, "标题 T\n".encode(), UTF8) == []
 
     def test_utf16_convention_flags_utf8_and_the_other_endianness(self, tmp_path):
-        assert check_bytes(tmp_path, b"# T\n", UTF16_LE) == [
-            ("content.encoding-mismatch", "file is utf-8; the project encoding is utf-16-le")
+        assert check_bytes(tmp_path, b"# T\n", UTF16_LE_BOM) == [
+            ("content.encoding-mismatch", "file is utf-8; the project encoding is utf-16-le-bom")
         ]
         data = b"\xfe\xff" + "# T\n".encode("utf-16-be")
-        assert check_bytes(tmp_path, data, UTF16_LE) == [
+        assert check_bytes(tmp_path, data, UTF16_LE_BOM) == [
             (
                 "content.encoding-mismatch",
-                "file is utf-16-be with a byte-order mark; the project encoding is utf-16-le",
+                "file is utf-16-be with a byte-order mark; the project encoding is utf-16-le-bom",
             )
         ]
-        assert check_bytes(tmp_path, b"\xff\xfe" + "# T\n".encode("utf-16-le"), UTF16_LE) == []
+        assert check_bytes(tmp_path, b"\xff\xfe" + "# T\n".encode("utf-16-le"), UTF16_LE_BOM) == []
+
+    def test_the_mark_is_part_of_the_convention(self, tmp_path):
+        # utf-16-le names the mark-less spelling: a marked file is not it,
+        # and the message says the file carries the mark. utf-8-bom is the
+        # marked UTF-8: the mark-less file is not it.
+        assert check_bytes(tmp_path, b"\xff\xfe" + "# T\n".encode("utf-16-le"), UTF16_LE) == [
+            (
+                "content.encoding-mismatch",
+                "file is utf-16-le with a byte-order mark; the project encoding is utf-16-le",
+            )
+        ]
+        assert check_bytes(tmp_path, b"# T\n", ContentConfig(encoding="utf-8-bom")) == [
+            ("content.encoding-mismatch", "file is utf-8; the project encoding is utf-8-bom")
+        ]
+        assert (
+            check_bytes(tmp_path, b"\xef\xbb\xbf# T\n", ContentConfig(encoding="utf-8-bom")) == []
+        )
+
+    def test_conformance_is_byte_exact(self, tmp_path):
+        # A pure-ASCII file is stored in every ASCII-superset encoding at
+        # once: it conforms to gbk as much as to utf-8 and is never flagged.
+        assert check_bytes(tmp_path, b"# T\n", ContentConfig(encoding="gbk")) == []
+        # A character the codec cannot carry is a mismatch like any other.
+        assert check_bytes(tmp_path, "标题\n".encode(), ContentConfig(encoding="gbk")) == [
+            ("content.encoding-mismatch", "file is utf-8; the project encoding is gbk")
+        ]
+        # The line endings are not the encoding rule's to judge.
+        assert check_bytes(tmp_path, b"# T\r\n", UTF8) == []
 
     def test_undecodable_file_is_flagged_with_its_reason(self, tmp_path):
         # A legacy encoding has no byte-order mark and is not UTF-8: the
@@ -774,7 +806,7 @@ class TestEncodingConvention:
         config = Config()
         config.content = UTF8
         config.per_file = {
-            "*legacy.md": PerFileRules(content=ContentOverrides(encoding="utf-16-le"))
+            "*legacy.md": PerFileRules(content=ContentOverrides(encoding="utf-16-le-bom"))
         }
         legacy = write_doc_bytes(tmp_path, "legacy.md", b"\xff\xfe" + "# T\n".encode("utf-16-le"))
         main = write_doc_bytes(tmp_path, "main.md", b"\xff\xfe" + "# T\n".encode("utf-16-le"))
@@ -783,8 +815,10 @@ class TestEncodingConvention:
 
 
 class TestLineEndingConvention:
-    def test_no_convention_no_finding(self, tmp_path):
+    def test_any_convention_reports_nothing(self, tmp_path):
+        # "*" is the default: every style passes, a mixed file included.
         assert check_bytes(tmp_path, b"a\r\nb\r\n", ContentConfig()) == []
+        assert check_bytes(tmp_path, b"a\r\nb\n", ContentConfig(line_ending="*")) == []
 
     def test_lf_convention_flags_crlf_and_cr(self, tmp_path):
         assert check_bytes(tmp_path, b"# T\r\n\r\nbody\r\n", LF) == [

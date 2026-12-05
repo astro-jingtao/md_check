@@ -41,13 +41,19 @@ from dataclasses import dataclass
 import difflib
 from pathlib import Path
 
-from md_check.config import Config, effective_content, effective_lint, effective_render
+from md_check.config import (
+    ANY_VALUE,
+    Config,
+    effective_content,
+    effective_lint,
+    effective_render,
+)
 from md_check.directives import suppression_for
 from md_check.document import (
-    CONVENTION_ENCODINGS,
     LINE_ENDING_STYLES,
     Document,
     FileEncoding,
+    convention_encoding,
     discover,
     split_lf_lines,
 )
@@ -294,10 +300,15 @@ class _Storage:
     def changes(self, original: Document) -> bool:
         """Whether spelling ``original``'s own text back this way changes
         the file's bytes: a convention converts it, or the line-ending
-        convention spells its mixed line endings one way."""
+        convention spells its mixed line endings one way. A text the
+        codec cannot carry counts as changed — a conversion is due and
+        impossible."""
         if self.line_convention and original.encoding.endings - {self.encoding.newline}:
             return True
-        return self.encoding.encode(original.text) != original.encoding.encode(original.text)
+        try:
+            return self.encoding.encode(original.text) != original.encoding.encode(original.text)
+        except UnicodeEncodeError:
+            return True
 
 
 def _target_storage(config: Config, doc: Document) -> _Storage:
@@ -310,10 +321,10 @@ def _target_storage(config: Config, doc: Document) -> _Storage:
     """
     rules = effective_content(config, str(doc.path))
     bom, codec, newline = doc.encoding.bom, doc.encoding.codec, doc.encoding.newline
-    if rules.encoding is not None and _fix_admits(config, doc, content.RULE_ENCODING):
-        expected = CONVENTION_ENCODINGS[rules.encoding]
+    if rules.encoding != ANY_VALUE and _fix_admits(config, doc, content.RULE_ENCODING):
+        expected = convention_encoding(rules.encoding)
         bom, codec = expected.bom, expected.codec
-    line_convention = rules.line_ending is not None and _fix_admits(
+    line_convention = rules.line_ending != ANY_VALUE and _fix_admits(
         config, doc, content.RULE_LINE_ENDING
     )
     if line_convention:
@@ -329,21 +340,36 @@ def _changed_documents(
     notify: Callable[[str], None],
 ) -> dict[Path, str]:
     """The documents format would write, with their final text: those whose
-    text changed or whose storage a convention converts — minus the
-    documents whose bytes did not decode cleanly: each of those earns a
-    warning and stays as written."""
+    text changed or whose storage a convention converts, where the bytes
+    the write-back spells differ from the file's — a pure-ASCII file under
+    an ASCII-superset convention is not rewritten. Two kinds of document
+    stay as written instead, each with a warning: one whose bytes did not
+    decode cleanly, and one whose text the convention's codec cannot
+    carry."""
     changed: dict[Path, str] = {}
     for absolute, text in final.items():
         original = originals[absolute]
-        if text == original.text and not storages[absolute].changes(original):
+        storage = storages[absolute]
+        if text == original.text and not storage.changes(original):
             continue
-        if original.decodable:
-            changed[absolute] = text
-        else:
+        if not original.decodable:
             notify(
                 f"warning: left {display[absolute]} as written — {original.decode_problem()}; "
                 "a rewrite would change what the file says"
             )
+            continue
+        try:
+            target = storage.encoding.encode(text)
+        except UnicodeEncodeError as err:
+            character = err.object[err.start : err.end]
+            notify(
+                f"warning: left {display[absolute]} as written — its text holds "
+                f"{character!r}, which {storage.encoding.codec} cannot write; "
+                "a rewrite would lose what the file says"
+            )
+            continue
+        if target != original.data:
+            changed[absolute] = text
     return changed
 
 

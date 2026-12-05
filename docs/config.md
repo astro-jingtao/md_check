@@ -34,8 +34,8 @@ methods = ["head", "get"]
 [global.content]
 forbidden_words = ["TODO", "FIXME"]
 alt_min_length = 0
-encoding = "utf-8"             # flag (and format stores) files not in this encoding
-line_ending = "lf"             # flag (and format writes) lines not ending this way
+encoding = "*"                 # any encoding; "utf-8" or "utf-16-le-bom" flags (and format stores) files not in it
+line_ending = "*"              # any line ending; "lf", "crlf", or "cr" flags (and format writes) files not that way
 
 [global.content.frontmatter]
 format = "yaml"              # yaml | toml | json
@@ -114,8 +114,8 @@ Three keys shape the inline `$` pairing grammar:
 - `frontmatter.format` — the dialect a project's frontmatter blocks are written in: `yaml` (the default; `---` … `---`), `toml` (`+++` … `+++`), or `json` (`---` … `---` with a JSON body). A block written in another dialect is detected and flagged under `content.frontmatter-dialect`, and `mdc format` rewrites it in the declared dialect; a block already valid in it is never rewritten.
 - `frontmatter.required` — list of keys a frontmatter block must carry; checked only when the document has frontmatter.
 - `required_titles` — array of tables (`[[global.content.required_titles]]`): `title` (required, the heading text), `level` (optional, exact heading level 1-6), `parent` (optional, the text of a heading this one must nest under — transitively). A requirement is met when any one heading with the text satisfies every constraint; the empty list runs no check.
-- `encoding` — the encoding every document of the project is stored in: `utf-8`, `utf-16-le`, `utf-16-be`, `utf-32-le`, or `utf-32-be`, the encodings md-check itself reads (UTF-16 and UTF-32 by byte-order mark); `utf-8` is mark-less, so a UTF-8 byte-order mark is a mismatch. Flag a document stored otherwise — or one whose bytes md-check cannot decode — under `content.encoding-mismatch`, and let `mdc format` write it in this encoding. Absent (the default): no convention, and each file keeps the encoding it was read with.
-- `line_ending` — the line ending every document of the project is written with: `lf`, `crlf`, or `cr`. Flag a document whose lines end in anything else, a mixed file included, under `content.line-ending-mismatch`, and let `mdc format` write every line of it this way. Absent (the default): no convention, and each file keeps its own line ending.
+- `encoding` — the encoding every document of the project is stored in. `*` (the default) accepts any encoding: the rule reports nothing and each file keeps the encoding it was read with. Any other value is a Python text encoding — `utf-8`, `gbk`, `shift_jis`, `cp1252`, … — spelled by its codec name, with `-bom` appended for the marked form of a UTF codec (`utf-8-bom`, `utf-16-le-bom`); the plain name is the mark-less spelling, so `utf-16-le` and `utf-16-le-bom` are two different conventions. Codecs that carry the mark inside themselves (`utf-8-sig`, `utf-16`, `utf-32`) are rejected — name the byte order and the mark explicitly; aliases are accepted and normalized (`GBK` is `gbk`, `latin-1` is `iso8859-1`). A document conforms when its bytes are exactly the mark plus its text in that codec, line endings as stored — a pure-ASCII file conforms to every ASCII-superset encoding at once. Flag a document stored otherwise, or one whose bytes md-check cannot decode, under `content.encoding-mismatch`. The key is the check's convention; whether `mdc format` acts on the finding is `[format]`'s decision — on by default, `not_format = ["content.encoding-mismatch"]` keeps every file as stored — and a flagged file whose text the codec cannot carry is left as written with a warning.
+- `line_ending` — the line ending every document of the project is written with: `lf`, `crlf`, or `cr`; `*` (the default) accepts any, the rule reports nothing, and each file keeps its own line ending. Flag a document whose lines end in anything else, a mixed file included, under `content.line-ending-mismatch`, and let `mdc format` write every line of it this way — unless `not_format` vetoes the rule's fix, which is on by default.
 
 ## `[global.lint]` — markdownlint and rule handling
 
