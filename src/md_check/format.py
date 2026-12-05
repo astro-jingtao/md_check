@@ -67,7 +67,7 @@ Formatter = Callable[[Document, Config], str]
 #: fix-subset contract — a formatter runs only when its rule is one the
 #: check flow reports for that file. The two storage rules
 #: (``content.encoding-mismatch``, ``content.line-ending-mismatch``) fix at
-#: the write-back instead (:func:`_target_encoding`) and are not listed.
+#: the write-back instead (:func:`_target_storage`) and are not listed.
 OWN_FORMATTERS: list[tuple[str, Formatter]] = []
 
 
