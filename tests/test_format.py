@@ -7,6 +7,8 @@ injected formatter, so nothing needs the npm runtime.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from md_check.cli import main
@@ -369,7 +371,8 @@ class TestStorageConventions:
 
     def test_diff_states_the_unified_line_endings_of_a_mixed_file(self, tmp_path, capsys):
         # No line-ending convention reports the mixed file, yet the text
-        # change spells it CRLF throughout: --diff says so above the hunk.
+        # change spells it CRLF throughout: --diff says so above the hunk,
+        # whose removed lines keep each line's ending as stored.
         code, out, _, after = self.format_bytes(
             tmp_path, capsys, b"one\r\ntwo\nthree\r\n", PARAGRAPHS_ON, "--diff"
         )
@@ -377,7 +380,7 @@ class TestStorageConventions:
         assert code == 1
         assert out == (
             f"{doc}: utf-8, lf, crlf line endings -> utf-8, crlf line endings\n"
-            f"--- {doc}\n+++ {doc}\n@@ -1,3 +1 @@\n-one\n-two\n-three\n+one two three\n"
+            f"--- {doc}\n+++ {doc}\n@@ -1,3 +1 @@\n-one\r\n-two\n-three\r\n+one two three\r\n"
         )
         assert after == b"one\r\ntwo\nthree\r\n"
 
@@ -401,8 +404,14 @@ class TestStorageConventions:
         assert out == f"would reformat: {tmp_path / 'doc.md'}\n"
         code, out, _, after = self.format_bytes(tmp_path, capsys, data, self.UTF8_LF, "--diff")
         assert (code, after) == (1, data)
+        doc = tmp_path / "doc.md"
         # The report ends with its own last line: no blank line after it.
-        assert out == f"{tmp_path / 'doc.md'}: utf-8, crlf line endings -> utf-8, lf line endings\n"
+        # Only the line endings change, so the hunk covers every line, as
+        # git diff prints a byte change.
+        assert out == (
+            f"{doc}: utf-8, crlf line endings -> utf-8, lf line endings\n"
+            f"--- {doc}\n+++ {doc}\n@@ -1,3 +1,3 @@\n-# T\r\n-\r\n-body\r\n+# T\n+\n+body\n"
+        )
 
     def test_diff_names_the_storage_change_above_the_text_diff(self, tmp_path, capsys):
         data = b"\xff\xfe" + "中文a\r\n".encode("utf-16-le")
@@ -411,7 +420,7 @@ class TestStorageConventions:
         assert code == 1
         assert out == (
             f"{doc}: utf-16-le with a byte-order mark, crlf line endings -> utf-8, lf line endings\n"
-            f"--- {doc}\n+++ {doc}\n@@ -1 +1 @@\n-中文a\n+中文 a\n"
+            f"--- {doc}\n+++ {doc}\n@@ -1 +1 @@\n-中文a\r\n+中文 a\n"
         )
 
     def test_diff_names_a_mixed_file_spelled_one_way(self, tmp_path, capsys):
@@ -419,7 +428,8 @@ class TestStorageConventions:
         doc = tmp_path / "doc.md"
         assert (code, out) == (
             1,
-            f"{doc}: utf-8, lf, crlf line endings -> utf-8, crlf line endings\n",
+            f"{doc}: utf-8, lf, crlf line endings -> utf-8, crlf line endings\n"
+            f"--- {doc}\n+++ {doc}\n@@ -1,2 +1,2 @@\n a\r\n-b\n+b\r\n",
         )
 
     def test_conversion_composes_with_the_own_formatters(self, tmp_path, capsys):
@@ -615,7 +625,7 @@ class TestPreviewModes:
         # before and two after, and the untouched line stays one context line.
         with_formatter(monkeypatch)
         doc = tmp_path / "doc.md"
-        doc.write_text("a\u2028b\n", encoding="utf-8")
+        doc.write_bytes("a\u2028b\n".encode("utf-8"))
         config = tmp_path / "test.toml"
         config.write_text(ENGINES_OFF, encoding="utf-8")
         code = main(["format", "--diff", "--config", str(config), str(doc)])
@@ -630,7 +640,7 @@ class TestPreviewModes:
         with_formatter(monkeypatch)
         first, second = tmp_path / "a.md", tmp_path / "b.md"
         for doc in (first, second):
-            doc.write_text("# T\n", encoding="utf-8")
+            doc.write_bytes(b"# T\n")
         config = tmp_path / "test.toml"
         config.write_text(ENGINES_OFF, encoding="utf-8")
         code = main(["format", "--diff", "--config", str(config), str(first), str(second)])
@@ -640,6 +650,45 @@ class TestPreviewModes:
             f"--- {first}\n+++ {first}\n@@ -1 +1,2 @@\n # T\n+<formatted>\n"
             f"--- {second}\n+++ {second}\n@@ -1 +1,2 @@\n # T\n+<formatted>\n"
         )
+
+    def test_diff_marks_a_last_line_without_a_newline(self, tmp_path, capsys, monkeypatch):
+        # git's marker after a last line that carries no newline: without
+        # it git apply reads the line as terminated and rejects the patch.
+        with_formatter(monkeypatch)
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"# T")
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--diff", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 1
+        assert out == (
+            f"--- {doc}\n+++ {doc}\n@@ -1 +1 @@\n-# T\n"
+            "\\ No newline at end of file\n+# T<formatted>\n"
+        )
+
+    def test_patch_headers_name_the_path_relative_to_the_working_directory(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        # git apply resolves a patch's paths against the working directory
+        # and refuses an absolute one, so the header spells the document
+        # the way git diff does; a document outside it keeps its display path.
+        with_formatter(monkeypatch)
+        project = tmp_path / "project"
+        project.mkdir()
+        (project / "doc.md").write_bytes(b"# T\n")
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        monkeypatch.chdir(project)
+        code = main(["format", "--diff", "--config", str(config), str(Path(".") / "doc.md")])
+        out = capsys.readouterr().out
+        assert code == 1
+        assert out == "--- doc.md\n+++ doc.md\n@@ -1 +1,2 @@\n # T\n+<formatted>\n"
+        outside = tmp_path / "outside.md"
+        outside.write_bytes(b"# T\n")
+        code = main(["format", "--diff", "--config", str(config), str(outside)])
+        assert code == 1
+        assert f"--- {outside}\n" in capsys.readouterr().out
 
     def test_check_and_diff_are_mutually_exclusive(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"

@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -396,6 +397,56 @@ class TestFormatEngine:
         assert code == 0
 
 
+class TestDiffAppliesWithGit:
+    """`mdc format --diff` is a patch git accepts: its hunks spell the bytes
+    the write-back would write, so `git apply` on the preview yields what
+    `mdc format` yields — for a CRLF file, for a last line without a
+    newline, and for a pure line-ending conversion."""
+
+    def git_apply(self, cwd: Path, patch: str, *options: str) -> subprocess.CompletedProcess:
+        try:
+            return subprocess.run(
+                ["git", "apply", *options, "-"],
+                cwd=cwd,
+                input=patch.encode("utf-8"),
+                capture_output=True,
+                check=False,
+            )
+        except FileNotFoundError as err:
+            raise AssertionError("git is not on PATH; this test applies the patch with it") from err
+
+    @pytest.mark.parametrize(
+        ("data", "config"),
+        [
+            ("中文a\r\n", ""),
+            ("# Title\n\nsome text   ", ""),
+            ("# Title\r\n\r\nsome text   ", ""),
+            ("# Title\r\n\r\nbody\r\n", '[global.content]\nline_ending = "lf"\n'),
+        ],
+    )
+    def test_patch_applies_and_matches_the_write(
+        self, monkeypatch, runtime_cache, tmp_path, capsys, data, config
+    ):
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(data.encode("utf-8"))
+        (tmp_path / "mdc.toml").write_text(
+            "[global.reference]\nurl_check = false\n" + config, encoding="utf-8"
+        )
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        monkeypatch.chdir(tmp_path)
+        assert main(["format", "--diff", "--config", "mdc.toml", "doc.md"]) == 1
+        patch = capsys.readouterr().out
+        checked = self.git_apply(tmp_path, patch, "--check")
+        assert checked.returncode == 0, checked.stderr.decode("utf-8", "replace")
+        assert doc.read_bytes() == data.encode("utf-8")  # the preview wrote nothing
+        self.git_apply(tmp_path, patch)
+        applied = doc.read_bytes()
+        doc.write_bytes(data.encode("utf-8"))
+        assert main(["format", "--config", "mdc.toml", "doc.md"]) == 0
+        capsys.readouterr()
+        assert doc.read_bytes() == applied
+
+
 class TestDiscoveredConfigPolicy:
     """A leftover .markdownlint* is warned about, never read: the embedded
     settings govern every document in both flows."""
@@ -574,7 +625,7 @@ class TestDiscoveredConfigPolicy:
         config.write_text("[global.content]\nparagraph_multiline = true\n", encoding="utf-8")
         doc = tmp_path / "doc.md"
         original = "# Title\n\na   \nb\n"
-        doc.write_text(original, encoding="utf-8")
+        doc.write_bytes(original.encode("utf-8"))
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         assert main(["format", "--diff", "--config", str(config), str(doc)]) == 1
         out = capsys.readouterr().out

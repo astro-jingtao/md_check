@@ -39,6 +39,7 @@ path (:func:`md_check.providers.style_markdownlint.warn_discovered`).
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 import difflib
 from pathlib import Path
@@ -254,6 +255,7 @@ def run_format(
         return 0
     originals = {doc.absolute_path: doc for doc in documents}
     display = {absolute: doc.path for absolute, doc in originals.items()}
+    patch_paths = {absolute: _patch_path(doc.path) for absolute, doc in originals.items()}
     storages = {absolute: _target_storage(config, doc) for absolute, doc in originals.items()}
     docs = documents
     engine_armed = bool(runtimes)
@@ -279,7 +281,7 @@ def run_format(
     if diff:
         emit(
             "".join(
-                _format_report(originals[absolute], storages[absolute], text)
+                _format_report(originals[absolute], storages[absolute], patch_paths[absolute], text)
                 for absolute, text in sorted(changed.items())
             )
         )
@@ -396,11 +398,16 @@ def _changed_documents(
     return changed
 
 
-def _format_report(original: Document, storage: _Storage, new: str) -> str:
+def _format_report(original: Document, storage: _Storage, patch_path: str, new: str) -> str:
     """One document's change for ``--diff``: its storage change in words —
     a convention's conversion, or the one-way spelling a text change
-    gives a mixed file — then the unified diff of its text when the text
-    changed."""
+    gives a mixed file — then the unified diff of the bytes the write-back
+    spells, the way ``git diff`` prints a byte change: the removed lines
+    carry the file's line endings as stored, the added lines the
+    write-back's, so a pure line-ending conversion is a whole-file hunk,
+    and a last line without a newline carries git's marker. The patch
+    headers name ``patch_path`` and the output applies with ``git apply``;
+    the line in words comes before the patch and is no part of it."""
     report = ""
     if storage.changes(original) or (
         new != original.text and storage.unifies_mixed_endings(original)
@@ -408,9 +415,21 @@ def _format_report(original: Document, storage: _Storage, new: str) -> str:
         report += (
             f"{original.path}: {original.encoding.describe()} -> {storage.encoding.describe()}\n"
         )
-    if new != original.text:
-        report += _render_diff(original.path, original.text, new)
+    before = original.data[len(original.encoding.bom) :].decode(original.encoding.codec)
+    after = new.replace("\n", storage.encoding.newline)
+    if before != after:
+        report += _render_diff(patch_path, before, after)
     return report
+
+
+def _patch_path(path: Path) -> str:
+    """The path a patch header names: the document's path relative to the
+    working directory with forward slashes — the spelling ``git diff``
+    prints and ``git apply`` resolves — or the display path when the
+    document sits outside the working directory."""
+    with suppress(ValueError):
+        return path.resolve().relative_to(Path.cwd()).as_posix()
+    return str(path)
 
 
 def _reparse_if_changed(doc: Document, text: str) -> Document:
@@ -471,13 +490,20 @@ def _write(path: Path, text: str, encoding: FileEncoding) -> None:
     path.write_bytes(encoding.encode(text))
 
 
-def _render_diff(path: Path, original: str, new: str) -> str:
-    """A unified diff of one document's format change."""
+#: The line ``git diff`` prints after a last line that carries no newline.
+_NO_NEWLINE_MARKER = "\\ No newline at end of file\n"
+
+
+def _render_diff(patch_path: str, before: str, after: str) -> str:
+    """A unified diff of one document's stored text before and after, shaped
+    like ``git diff``: every line keeps its line ending, and a last line
+    without one is followed by git's marker."""
     return "".join(
-        difflib.unified_diff(
-            split_lf_lines(original, keepends=True),
-            split_lf_lines(new, keepends=True),
-            fromfile=str(path),
-            tofile=str(path),
+        line if line.endswith("\n") else line + "\n" + _NO_NEWLINE_MARKER
+        for line in difflib.unified_diff(
+            split_lf_lines(before, keepends=True),
+            split_lf_lines(after, keepends=True),
+            fromfile=patch_path,
+            tofile=patch_path,
         )
     )
