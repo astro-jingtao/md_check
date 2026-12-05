@@ -51,7 +51,8 @@ class TestDefaults:
         assert config.lint.enabled is True
         assert config.reference.url_check is True
         assert config.runtime.auto_download is True
-        assert config.format.markdownlint_fix is True
+        assert config.format.would_format == []
+        assert config.format.not_format == []
         assert config.content.forbidden_words == []
         assert config.content.cjk_latin_spacing is True
         assert config.lint.select == ["all"]
@@ -180,9 +181,14 @@ class TestContentSection:
 
 
 class TestFormatSection:
-    def test_markdownlint_fix_can_be_disabled(self, tmp_path):
-        config = load(tmp_path, "[format]\nmarkdownlint_fix = false\n")
-        assert config.format.markdownlint_fix is False
+    def test_removed_markdownlint_fix_is_rejected_with_a_hint(self, tmp_path):
+        # The key duplicated not_format = ["lint"]; the error says where
+        # the veto lives now.
+        with pytest.raises(ConfigError) as excinfo:
+            load(tmp_path, "[format]\nmarkdownlint_fix = false\n")
+        message = str(excinfo.value)
+        assert "unknown keys ['markdownlint_fix']" in message
+        assert 'not_format = ["lint"] vetoes every markdownlint fixer' in message
 
     def test_rule_constraint_lists_round_trip(self, tmp_path):
         config = load(
@@ -194,10 +200,6 @@ class TestFormatSection:
     def test_unknown_key_is_rejected(self, tmp_path):
         with pytest.raises(ConfigError, match=r"\[format\]: unknown keys"):
             load(tmp_path, "[format]\nreformat = true\n")
-
-    def test_non_boolean_value_is_rejected(self, tmp_path):
-        with pytest.raises(ConfigError, match="must be a boolean"):
-            load(tmp_path, "[format]\nmarkdownlint_fix = 'nope'\n")
 
     def test_unknown_layer_prefix_is_rejected(self, tmp_path):
         with pytest.raises(ConfigError, match="unknown layer 'lintt'"):
@@ -339,7 +341,6 @@ class TestExampleFile:
         example = Path(__file__).resolve().parents[1] / "docs" / "md-check.example.toml"
         config = load_config(example)
         assert config.runtime.auto_download is True
-        assert config.format.markdownlint_fix is True
         assert config.files.exclude == ["inbox", "drafts/*.md"]
         assert (config.render.math_engine, config.render.mermaid_engine) == (True, True)
         assert config.render.latex_delimiters == "forbid"

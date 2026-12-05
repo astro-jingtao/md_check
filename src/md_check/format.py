@@ -2,14 +2,14 @@
 
 ``mdc format`` rewrites the discovered documents in two phases: the
 own formatters first — deterministic rewrites md-check itself owns,
-registered in :data:`OWN_FORMATTERS` — then markdownlint's fixers
-(``[format] markdownlint_fix``, default on: markdownlint's fixes preserve
-rendering by design). A markdownlint fix can uncover own-formatter work
-(MD009 strips the trailing spaces of a hard break, and the two lines
-become the wrapped paragraph ``content.paragraph-multiline`` joins), so
-the own formatters run once more over the documents the fixes changed —
-and over no other document. Neither phase writes the documents before
-the final write-back: markdownlint fixes in memory and returns text
+registered in :data:`OWN_FORMATTERS` — then markdownlint's fixers (on by
+default: markdownlint's fixes preserve rendering by design; ``[format]
+not_format`` shapes or vetoes them). A markdownlint fix can uncover
+own-formatter work (MD009 strips the trailing spaces of a hard break, and
+the two lines become the wrapped paragraph ``content.paragraph-multiline``
+joins), so the own formatters run once more over the documents the fixes
+changed — and over no other document. Neither phase writes the documents
+before the final write-back: markdownlint fixes in memory and returns text
 (``style_markdownlint.fix_documents``), so ``--check`` and ``--diff``
 preview the exact phases over a pristine tree and differ from a write
 run only in not keeping the result.
@@ -178,7 +178,7 @@ def dead_would_format(config: Config) -> list[str]:
     A ``would_format`` pattern only ever re-enables the fixes of
     markdownlint's fix-off rules and the own formatters' rules — the
     rules whose fix state it can change. When such a rule's fix is off
-    anyway (the markdownlint fixer is off, the lint layer is off,
+    anyway (``not_format`` vetoes every lint fix, the lint layer is off,
     or the global check selection never reports the rule), the re-enable
     is dead weight and
     almost certainly a configuration mistake, so the format flow surfaces
@@ -194,8 +194,8 @@ def dead_would_format(config: Config) -> list[str]:
     for rule in dict.fromkeys(rules):
         if not rule_admitted(rule, config.format.would_format, []):
             continue
-        if rule.startswith("lint.") and not config.format.markdownlint_fix:
-            reason = "the markdownlint fixer is off ([format] markdownlint_fix = false)"
+        if rule.startswith("lint.") and style_markdownlint.lint_fix_vetoed(config.format):
+            reason = 'not_format vetoes every markdownlint fix (not_format = ["lint"] or ["all"])'
         elif rule.startswith("lint.") and not config.lint.enabled:
             reason = "the lint layer is off ([global.lint] enabled = false)"
         elif not rule_admitted(rule, config.lint.select, config.lint.ignore):
@@ -246,7 +246,7 @@ def run_format(
     display = {absolute: doc.path for absolute, doc in originals.items()}
     storages = {absolute: _target_storage(config, doc) for absolute, doc in originals.items()}
     docs = documents
-    engine_armed = config.format.markdownlint_fix and bool(runtimes)
+    engine_armed = bool(runtimes)
     if engine_armed:
         style_markdownlint.warn_discovered(docs, config, notify)
     docs = _apply_own_formatters(docs, config)

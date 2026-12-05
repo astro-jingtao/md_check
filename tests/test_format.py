@@ -28,7 +28,7 @@ url_check = false
 enabled = false
 
 [format]
-markdownlint_fix = false
+not_format = ["lint"]
 """
 
 
@@ -372,7 +372,7 @@ class TestStorageConventions:
             "[global.reference]\nurl_check = false\n"
             "[global.lint]\nenabled = false\n"
             'ignore = ["content.encoding-mismatch", "content.line-ending-mismatch"]\n'
-            "[format]\nmarkdownlint_fix = false\n"
+            '[format]\nnot_format = ["lint"]\n'
             '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
         )
         data = b"\xff\xfe" + "# T\r\n".encode("utf-16-le")
@@ -381,8 +381,7 @@ class TestStorageConventions:
 
     def test_not_format_vetoes_the_conversion_while_check_reports(self, tmp_path, capsys):
         config = (
-            CHECKS_OFF
-            + '[format]\nmarkdownlint_fix = false\nnot_format = ["content.encoding-mismatch"]\n'
+            CHECKS_OFF + '[format]\nnot_format = ["lint", "content.encoding-mismatch"]\n'
             '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
         )
         data = b"\xff\xfe" + "# T\r\n".encode("utf-16-le")
@@ -674,11 +673,13 @@ class TestDeadWouldFormat:
         )
         assert any("the lint layer is off" in line for line in dead_would_format(config))
 
-    def test_engine_fixer_off_warns(self):
+    def test_vetoed_fixer_warns(self):
         config = self.config(
-            format=self.fmt(markdownlint_fix=False, would_format=["MD010"]),
+            format=self.fmt(not_format=["lint"], would_format=["MD010"]),
         )
-        assert any("the markdownlint fixer is off" in line for line in dead_would_format(config))
+        assert any(
+            "not_format vetoes every markdownlint fix" in line for line in dead_would_format(config)
+        )
 
     def test_healthy_reenable_warns_nothing(self):
         config = self.config(format=self.fmt(would_format=["MD010"]))
@@ -718,7 +719,7 @@ class TestWouldFormatWarning:
         doc.write_text("# T\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            '[format]\nmarkdownlint_fix = false\nwould_format = ["content.test-marker"]\n'
+            '[format]\nnot_format = ["lint"]\nwould_format = ["content.test-marker"]\n'
             '[global.lint]\nignore = ["content.test-marker"]\n',
             encoding="utf-8",
         )
@@ -734,15 +735,19 @@ class TestFixSelection:
     ``[format] not_format`` vetoes the fix without silencing the check."""
 
     def run(
-        self, tmp_path, capsys, monkeypatch, config_extra: str = "", fmt_extra: str = ""
+        self,
+        tmp_path,
+        capsys,
+        monkeypatch,
+        config_extra: str = "",
+        fmt_extra: str = "",
+        base: str = '[format]\nnot_format = ["lint"]\n',
     ) -> tuple[int, str]:
         with_formatter(monkeypatch)
         doc = tmp_path / "doc.md"
         doc.write_text("# T\n", encoding="utf-8")
         config = tmp_path / "test.toml"
-        config.write_text(
-            f"[format]\nmarkdownlint_fix = false\n{fmt_extra}{config_extra}", encoding="utf-8"
-        )
+        config.write_text(f"{base}{fmt_extra}{config_extra}", encoding="utf-8")
         code = main(["format", "--config", str(config), str(doc)])
         capsys.readouterr()
         return code, doc.read_text(encoding="utf-8")
@@ -795,7 +800,11 @@ class TestFixSelection:
 
     def test_not_format_vetoes_the_fix(self, tmp_path, capsys, monkeypatch):
         code, text = self.run(
-            tmp_path, capsys, monkeypatch, fmt_extra='not_format = ["content.test-marker"]\n'
+            tmp_path,
+            capsys,
+            monkeypatch,
+            fmt_extra='not_format = ["lint", "content.test-marker"]\n',
+            base="[format]\n",
         )
         assert code == 0
         assert text == "# T\n"
@@ -961,8 +970,8 @@ class TestParagraphFormat:
         config = tmp_path / "test.toml"
         config.write_text(
             PARAGRAPHS_ON.replace(
-                "markdownlint_fix = false",
-                'markdownlint_fix = false\nnot_format = ["content.paragraph-multiline"]',
+                'not_format = ["lint"]',
+                'not_format = ["lint", "content.paragraph-multiline"]',
             ),
             encoding="utf-8",
         )

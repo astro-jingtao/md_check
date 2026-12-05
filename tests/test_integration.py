@@ -448,7 +448,7 @@ class TestDiscoveredConfigPolicy:
 
     def test_format_without_the_engine_still_formats_discovered_files(self, project, tmp_path):
         code, _, err = project(
-            "[format]\nmarkdownlint_fix = false\n",
+            '[format]\nnot_format = ["lint"]\n',
             {"sub/.markdownlint.json": "{}"},
             {"sub/cjk.md": "中文a\n"},
             ["format", "."],

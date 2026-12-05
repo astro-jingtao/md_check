@@ -68,7 +68,7 @@ PER_FILE_SECTION_NAMES = frozenset({"render", "reference", "content", "lint"})
 RUNTIME_KEYS = frozenset({"auto_download", "npm_registry", "proxy"})
 
 #: Keys of ``[format]``.
-FORMAT_KEYS = frozenset({"markdownlint_fix", "would_format", "not_format"})
+FORMAT_KEYS = frozenset({"would_format", "not_format"})
 
 #: markdownlint settings keys md-check passes through to the library:
 #: everything the shim translates into library options. Keys that only
@@ -93,7 +93,7 @@ MARKDOWNLINT_ALLOWED_KEYS = frozenset(
 #: shapes md-check itself detects, driven by
 #: ``[global.content.frontmatter] format``.
 _MARKDOWNLINT_RESERVED_REASONS = {
-    "fix": "fixing belongs to mdc format ([format] markdownlint_fix)",
+    "fix": "fixing belongs to mdc format, shaped by [format] not_format and would_format",
     "globs": "file selection belongs to md-check's [global.files] section",
     "ignores": "file selection belongs to md-check's [global.files] section",
     "frontMatter": "front matter is not pattern-matched — markdownlint's built-in "
@@ -235,16 +235,16 @@ class FormatConfig:
     check reports, never more. Every rule the effective check selection
     filters out (``select``/``ignore``/``enabled``) is unfixed, whatever
     this section says. On top of that, two rule-pattern lists shape the fix
-    set: ``not_format`` vetoes fixing (the check keeps reporting), and
-    ``would_format`` re-enables rules whose fixes are off by default — the
-    content-touching markdownlint fixers MD010 (tabs inside code blocks
-    become spaces), MD014 (``$`` command prompts stripped), and MD044
-    (proper names rewritten). Everything else md-check can fix — both own
-    formatters and markdownlint's rendering-preserving fixers — is
+    set: ``not_format`` vetoes fixing (the check keeps reporting) —
+    ``lint`` or ``all`` vetoes every markdownlint fixer, an exact id one of
+    them — and ``would_format`` re-enables rules whose fixes are off by
+    default — the content-touching markdownlint fixers MD010 (tabs inside
+    code blocks become spaces), MD014 (``$`` command prompts stripped),
+    and MD044 (proper names rewritten). Everything else md-check can fix —
+    both own formatters and markdownlint's rendering-preserving fixers — is
     fixed by default.
     """
 
-    markdownlint_fix: bool = True
     would_format: list[str] = field(default_factory=list)
     not_format: list[str] = field(default_factory=list)
 
@@ -737,9 +737,12 @@ def _build_format(path: Path, raw: dict, config: Config) -> None:
     unknown = set(fmt) - FORMAT_KEYS
     if unknown:
         msg = f"{path}: [format]: unknown keys {sorted(unknown)}"
+        if "markdownlint_fix" in unknown:
+            msg += (
+                '; markdownlint_fix is gone — not_format = ["lint"] vetoes every '
+                "markdownlint fixer, and no entry lets them run (the default)"
+            )
         raise ConfigError(msg)
-    if "markdownlint_fix" in fmt:
-        config.format.markdownlint_fix = _expect_bool(path, fmt, "markdownlint_fix", "format")
     config.format.would_format = _format_rule_patterns(path, fmt, "would_format")
     config.format.not_format = _format_rule_patterns(path, fmt, "not_format")
 

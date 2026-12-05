@@ -38,7 +38,7 @@ Exit codes: `0` no errors (warnings allowed), `1` error findings — or, for `fo
 
 Every flag and exit code of all three commands: **[docs/cli.md](docs/cli.md)**.
 
-`mdc format` runs md-check's own safe formatters and, when `[format] markdownlint_fix` is on (the default — markdownlint's fixes preserve rendering by design), markdownlint's fixers under the same rule selection the check flow reports.
+`mdc format` runs md-check's own safe formatters and markdownlint's fixers (on by default — markdownlint's fixes preserve rendering by design; `[format] not_format` vetoes any fix by rule pattern, `lint` all of markdownlint's) under the same rule selection the check flow reports.
 
 ### Claude Code skill
 

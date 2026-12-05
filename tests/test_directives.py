@@ -29,7 +29,7 @@ enabled = false
 forbidden_words = ["WIP"]
 
 [format]
-markdownlint_fix = false
+not_format = ["lint"]
 """
 
 RULE = "content.forbidden-word"

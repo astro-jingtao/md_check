@@ -13,7 +13,8 @@ npm_registry = ""            # e.g. https://registry.npmmirror.com
 proxy = ""                   # e.g. http://127.0.0.1:10800
 
 [format]
-markdownlint_fix = true      # let mdc format run markdownlint's fixers
+not_format = []              # vetoes fixes by rule pattern; "lint" skips every markdownlint fixer
+would_format = []            # re-enables the fix-off content rewriters (MD010, MD014, MD044)
 
 [global.files]
 exclude = ["inbox"]
@@ -72,13 +73,12 @@ required_titles = [{ title = "Usage", level = 2 }]
 
 ## `[format]` — format flow
 
-Format is the write side of check: what it fixes is a subset of what check reports, never more. A rule the effective check selection filters out — `enabled`, `select`, `ignore`, per-file sections included — is never fixed, whatever this section says. On top of that:
+Format is the write side of check: what it fixes is a subset of what check reports, never more. A rule the effective check selection filters out — `enabled`, `select`, `ignore`, per-file sections included — is never fixed, whatever this section says. On top of that, two rule-pattern lists shape the fix set — every fix md-check has is on by default:
 
-- `markdownlint_fix` (default `true`) — run markdownlint's fixers alongside md-check's own formatters.
-- `not_format` (default `[]`) — rule patterns whose fixes are vetoed; the check keeps reporting them. `lint` vetoes markdownlint's whole fix phase, `content` the own formatters and the two storage conversions.
+- `not_format` (default `[]`) — rule patterns whose fixes are vetoed; the check keeps reporting them. `lint` (or `all`) vetoes markdownlint's whole fix phase — the one switch that turns markdownlint's fixers off — `content` the own formatters and the two storage conversions, an exact id one fixer.
 - `would_format` (default `[]`) — rule patterns re-enabling fixes that are off by default.
 
-A `would_format` pattern that cannot deliver — the named rule's fix is off anyway because the markdownlint fixer is off, the lint layer is off, or the global check selection (`select`/`ignore`) never reports the rule — prints one warning per dead rule when `mdc format` starts, since the re-enable is then dead weight and almost certainly a configuration mistake. Per-file selections shape individual files legitimately and never trigger the warning.
+A `would_format` pattern that cannot deliver — the named rule's fix is off anyway because `not_format` vetoes every lint fix, the lint layer is off, or the global check selection (`select`/`ignore`) never reports the rule — prints one warning per dead rule when `mdc format` starts, since the re-enable is then dead weight and almost certainly a configuration mistake. Per-file selections shape individual files legitimately and never trigger the warning.
 
 Which rules `mdc format` fixes and which fixes are on by default — the per-rule table for every layer — is [rules.md](rules.md#check-and-format); markdownlint's fixes follow the check selection exactly, including the narrow-select translation documented there.
 

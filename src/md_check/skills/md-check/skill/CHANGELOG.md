@@ -2,6 +2,8 @@
 
 ## 2026-12-05
 
+- Removed — `[format] markdownlint_fix`: it duplicated `not_format = ["lint"]`. Every fix is on by default; `not_format` (`"lint"` for all of markdownlint's fixers, `all` for every fix) is the veto, and a config still carrying the key stops with a hint saying so.
+- Changed — `mdc format --diff` is shaped like `git diff` output: one report per file, ending on the last diff line (no trailing blank line).
 - Added — the storage conventions `encoding` (`utf-8`, `utf-16-le`, `utf-16-be`, `utf-32-le`, `utf-32-be`) and `line_ending` (`lf`, `crlf`, `cr`) under `[global.content]`, off until declared: flag files stored otherwise (`content.encoding-mismatch`, `content.line-ending-mismatch`) and let `mdc format` write them the declared way; without a convention every file keeps the encoding, mark, and line endings it was read with.
 - Changed — a file whose bytes do not decode cleanly earns a stderr warning on `mdc check` too (findings on it may be unreliable), not only on `mdc format`, which never rewrites it; `mdc format --diff` reports a storage change in words before the text diff.
 - Changed — `mdc format` runs md-check's own formatters once more over the files markdownlint's fixers changed, so one run converges where a fix uncovers own-formatter work (MD009 strips a hard break's trailing spaces, then the paragraph join runs).

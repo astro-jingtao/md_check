@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **BREAKING** — `[format] markdownlint_fix` is removed: it duplicated what `[format] not_format` already says. Every fix md-check has is on by default, and `not_format = ["lint"]` (or `["all"]`) vetoes markdownlint's fixers as a whole — exactly what `markdownlint_fix = false` did, down to not starting markdownlint at all — while an exact id vetoes one fixer and `content` the own formatters and the two storage conversions. A config still carrying the key stops with exit 2 and a hint naming the veto. Projects drop the line; `markdownlint_fix = false` becomes `not_format = ["lint"]`.
+
 - `mdc format --diff` is shaped like `git diff` output: one report per file, back to back, ending on the last diff line. It used to end with a blank line — every report closes with its own newline and the output routine printed a second one.
 
 - `mdc format` converges in one run where a markdownlint fix uncovers work for md-check's own formatters: the own formatters run once more over the documents markdownlint's fixes changed, and over no other document. The case that needed two runs before: three or more trailing spaces end a line for `content.paragraph-multiline`, MD009's fixer strips them, and the two lines left behind are a wrapped paragraph — the next check flagged it and a second format joined it. Now the same run joins them.
