@@ -34,7 +34,7 @@ from pathlib import Path
 
 from md_check.config import Config, effective_content, effective_lint, effective_render
 from md_check.directives import suppression_for
-from md_check.document import Document, FileEncoding, discover
+from md_check.document import Document, FileEncoding, discover, split_lf_lines
 from md_check.finding import rule_admitted
 from md_check.providers import content, style_markdownlint
 from md_check.providers.base import CheckContext
@@ -299,8 +299,8 @@ def _render_diff(path: Path, original: str, new: str) -> str:
     """A unified diff of one document's format change."""
     return "".join(
         difflib.unified_diff(
-            original.splitlines(keepends=True),
-            new.splitlines(keepends=True),
+            split_lf_lines(original, keepends=True),
+            split_lf_lines(new, keepends=True),
             fromfile=str(path),
             tofile=str(path),
         )

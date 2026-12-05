@@ -100,6 +100,23 @@ def decode_document(data: bytes) -> tuple[str, FileEncoding, bool]:
     return text, FileEncoding(bom, codec, newline), decodable
 
 
+def split_lf_lines(text: str, *, keepends: bool = False) -> list[str]:
+    """The CommonMark lines of LF-ended ``text``: split on ``\\n`` alone.
+
+    ``str.splitlines`` also breaks at U+0085, U+2028, U+2029, ``\\f``,
+    ``\\v``, and ``\\x1c`` through ``\\x1e``; CommonMark takes only ``\\n``,
+    ``\\r\\n``, and ``\\r`` as line endings (already normalized to ``\\n``
+    here), so those characters stay inside their line and line numbers and
+    columns never drift. A trailing ``\\n`` closes its line without opening
+    another; with ``keepends`` each line keeps its ``\\n``.
+    """
+    parts = text.split("\n")
+    if keepends:
+        lines = [part + "\n" for part in parts[:-1]]
+        return [*lines, parts[-1]] if parts[-1] else lines
+    return parts[:-1] if parts[-1] == "" else parts
+
+
 def github_slug(text: str) -> str:
     """Slugify heading text the GitHub anchor way.
 
@@ -1867,7 +1884,7 @@ class Document:
         if text is None:
             text, self.encoding, self.decodable = decode_document(path.read_bytes())
         self.text = text
-        self.lines = self.text.splitlines()
+        self.lines = split_lf_lines(text)
         self.frontmatter_opener = self.lines[0].strip() if self.lines else ""
         if self.frontmatter_opener in ("---", "+++"):
             self.frontmatter_range = self._find_frontmatter()

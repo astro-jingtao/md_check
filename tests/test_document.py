@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from md_check.directives import misplaced_file_verbs
 from md_check.document import (
     Document,
     DollarMath,
@@ -282,6 +283,30 @@ class TestScannerSemantics:
         doc = write_doc(tmp_path, "a.md", "$$\nx\n")
         assert doc.math_blocks == []
         assert [text for _, text in prose_line_spans(doc)] == ["$$", "x"]
+
+    def test_unicode_line_separators_stay_inside_their_line(self, tmp_path):
+        # CommonMark line endings are \n, \r\n, and \r alone; U+2028, U+0085,
+        # \f, \v are ordinary characters, so line numbers and columns never
+        # drift — str.splitlines would have broken the line at each of them.
+        for separator in ("\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e"):
+            doc = write_doc(tmp_path, "a.md", f"first{separator}second\n\n[x](gone.md)\n")
+            assert len(doc.lines) == 3, repr(separator)
+            assert [line.text for line in prose_lines(doc)] == [
+                f"first{separator}second",
+                "",
+                "[x](gone.md)",
+            ]
+            assert list(iter_links(doc)) == [("gone.md", 3)]
+            doc = write_doc(
+                tmp_path, "a.md", f"# T{separator}x\n\n<!-- md-check-disable-file -->\n"
+            )
+            assert misplaced_file_verbs(doc) == [(2, 0)], repr(separator)
+
+    def test_empty_and_trailing_newline_shapes(self, tmp_path):
+        assert [line.text for line in prose_lines(write_doc(tmp_path, "a.md", ""))] == []
+        assert write_doc(tmp_path, "a.md", "\n").lines == [""]
+        assert write_doc(tmp_path, "a.md", "a\n\n").lines == ["a", ""]
+        assert write_doc(tmp_path, "a.md", "a").lines == ["a"]
 
     def test_math_block_content_is_the_raw_slice(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "  $$\n  x\n  $$\n")

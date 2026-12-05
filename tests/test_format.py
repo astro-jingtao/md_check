@@ -236,6 +236,20 @@ class TestPreviewModes:
         assert "+<formatted>" in out
         assert doc.read_bytes() == original
 
+    def test_diff_lines_are_lf_delimited_only(self, tmp_path, capsys, monkeypatch):
+        # U+2028 inside a line is no line ending: the hunk counts one line
+        # before and two after, and the untouched line stays one context line.
+        with_formatter(monkeypatch)
+        doc = tmp_path / "doc.md"
+        doc.write_text("a\u2028b\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--diff", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 1
+        assert "@@ -1 +1,2 @@" in out
+        assert "\n a\u2028b\n+<formatted>\n" in out
+
     def test_check_and_diff_are_mutually_exclusive(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
         doc.write_text("# T\n", encoding="utf-8")
