@@ -126,6 +126,15 @@ class TestRequiredTitles:
         cfg = ContentConfig(required_titles=[RequiredTitle(title="Setup", level=3)])
         assert check(tmp_path, "## Setup\n\n# Other\n\n### Setup\n", cfg) == []
 
+    def test_title_with_brackets_that_are_no_link(self, tmp_path):
+        # The heading text keeps the brackets the link syntax did not
+        # consume, so the exact match sees them too.
+        cfg = ContentConfig(required_titles=[RequiredTitle(title="[not a link] x")])
+        assert check(tmp_path, "# [not a link] x\n", cfg) == []
+        assert [r for r, _ in check(tmp_path, "# not a link] x\n", cfg)] == [
+            "content.required-title"
+        ]
+
 
 class TestForbiddenWords:
     def test_word_in_prose_flagged_with_position(self, tmp_path):
