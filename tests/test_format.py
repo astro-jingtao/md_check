@@ -197,6 +197,83 @@ class TestWriteMode:
         assert capsys.readouterr().out == ""
         assert doc.read_bytes() == original
 
+    def format_bytes(self, tmp_path, capsys, data: bytes, config_text: str = ENGINES_OFF):
+        """Run format over one file's bytes; return (code, stdout, stderr, bytes after)."""
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(data)
+        config = tmp_path / "test.toml"
+        config.write_text(config_text, encoding="utf-8")
+        code = main(["format", "--config", str(config), str(doc)])
+        captured = capsys.readouterr()
+        return code, captured.out, captured.err, doc.read_bytes()
+
+    def test_mixed_line_endings_write_back_as_crlf(self, tmp_path, capsys):
+        # Any CRLF in the file spells CRLF for the whole write-back.
+        code, _, _, after = self.format_bytes(
+            tmp_path, capsys, b"one\r\ntwo\nthree\r\n", PARAGRAPHS_ON
+        )
+        assert (code, after) == (0, b"one two three\r\n")
+
+    def test_lone_cr_among_lf_lines_writes_back_as_lf(self, tmp_path, capsys):
+        # A stray CR among LF lines is the line ending CommonMark takes it
+        # for; the file's own style is LF, and the write-back spells LF.
+        code, _, _, after = self.format_bytes(tmp_path, capsys, b"one\rtwo\nthree\n", PARAGRAPHS_ON)
+        assert (code, after) == (0, b"one two three\n")
+
+    def test_utf16be_with_cr_only_line_endings_through_every_formatter(self, tmp_path, capsys):
+        # Frontmatter repair, paragraph join, and CJK spacing all rewrite
+        # the decoded text; the file stays UTF-16BE with CR line endings.
+        original = b"\xfe\xff" + '+++\rtitle = "T"\r+++\r\r中文a\r\rone\rtwo\r'.encode("utf-16-be")
+        code, _, _, after = self.format_bytes(tmp_path, capsys, original, PARAGRAPHS_ON)
+        expected = b"\xfe\xff" + "---\rtitle: T\r---\r\r中文 a\r\rone two\r".encode("utf-16-be")
+        assert (code, after) == (0, expected)
+
+    def test_bom_and_missing_final_newline_both_preserved(self, tmp_path, capsys):
+        original = b"\xff\xfe\x00\x00" + "中文a".encode("utf-32-le")
+        code, _, _, after = self.format_bytes(tmp_path, capsys, original)
+        assert (code, after) == (0, b"\xff\xfe\x00\x00" + "中文 a".encode("utf-32-le"))
+
+    def test_legacy_encoded_file_with_a_pending_fix_is_left_as_written(self, tmp_path, capsys):
+        # GBK bytes are not UTF-8: the rules ran over replacement characters,
+        # and a paragraph join they ask for is not the file's text — no write.
+        original = "# T\n\n中文第一行\n中文第二行\n".encode("gbk")
+        code, _, err, after = self.format_bytes(tmp_path, capsys, original, PARAGRAPHS_ON)
+        assert code == 0
+        assert err == (
+            f"warning: left {tmp_path / 'doc.md'} as written — its bytes are not clean "
+            "utf-8 text; a rewrite would change what the file says\n"
+        )
+        assert after == original
+
+    def test_undecodable_marked_file_is_left_as_written_naming_its_codec(self, tmp_path, capsys):
+        # The unpaired surrogate makes the UTF-16LE file undecodable, so the
+        # pending CJK fix is not written, and the warning names the codec.
+        original = b"\xff\xfe" + "中文a\n".encode("utf-16-le") + b"\x00\xd8"
+        code, _, err, after = self.format_bytes(tmp_path, capsys, original)
+        assert code == 0
+        assert err == (
+            f"warning: left {tmp_path / 'doc.md'} as written — its bytes are not clean "
+            "utf-16-le text; a rewrite would change what the file says\n"
+        )
+        assert after == original
+
+    def test_preview_modes_see_a_utf16_file_like_any_other(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        original = b"\xff\xfe" + "中文a\r\n".encode("utf-16-le")
+        doc.write_bytes(original)
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["format", "--check", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 1
+        assert out == f"would reformat: {doc}\n"
+        code = main(["format", "--diff", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 1
+        assert "-中文a" in out
+        assert "+中文 a" in out
+        assert doc.read_bytes() == original
+
 
 class TestPreviewModes:
     def test_check_reports_and_keeps_file(self, tmp_path, capsys, monkeypatch):

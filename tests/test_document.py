@@ -146,6 +146,53 @@ class TestFileEncoding:
     def test_unmarked_bytes_are_utf8(self):
         assert decode_document(b"# T\n") == ("# T\n", FileEncoding(), True)
 
+    def test_empty_file_and_bare_mark(self):
+        assert decode_document(b"") == ("", FileEncoding(), True)
+        assert decode_document(b"\xfe\xff") == ("", FileEncoding(b"\xfe\xff", "utf-16-be"), True)
+        assert decode_document(b"\xef\xbb\xbf") == (
+            "",
+            FileEncoding(b"\xef\xbb\xbf", "utf-8"),
+            True,
+        )
+
+    def test_undecodable_code_unit_under_a_mark(self):
+        # An unpaired surrogate is no UTF-16 text: the marked codec fails on
+        # it, and the file is as undecodable as invalid UTF-8 would be.
+        _, encoding, decodable = decode_document(b"\xff\xfe" + b"a\x00\x00\xd8")
+        assert (encoding.codec, decodable) == ("utf-16-le", False)
+
+    def test_bom_like_prefix_on_other_bytes_is_taken_at_face_value(self):
+        # The mark is a Unicode concept: a legacy encoding has no way to
+        # declare itself, so bytes that open like a mark are read under that
+        # encoding — a four-byte ASCII body as UTF-16LE code units.
+        text, encoding, decodable = decode_document(b"\xff\xfe# T\n")
+        assert (encoding.codec, decodable, text) == ("utf-16-le", True, chr(0x2023) + chr(0x0A54))
+        # A body the marked codec cannot decode is the undecodable case.
+        assert decode_document(b"\xff\xfe# T\n\n")[2] is False
+
+    @pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+    @pytest.mark.parametrize(
+        ("codec", "bom"),
+        [
+            ("utf-8", b""),
+            ("utf-8", b"\xef\xbb\xbf"),
+            ("utf-16-le", b"\xff\xfe"),
+            ("utf-16-be", b"\xfe\xff"),
+            ("utf-32-le", b"\xff\xfe\x00\x00"),
+            ("utf-32-be", b"\x00\x00\xfe\xff"),
+        ],
+    )
+    def test_decode_then_encode_is_the_identity(self, codec, bom, newline):
+        # What a file says is exactly what md-check spells back: mark, codec,
+        # and line ending all survive a decode/encode round trip.
+        text = "---\ntitle: 标题\n---\n\n# 标題 日本語 한글\n\n[link](gone.md) and $a_1$ «»\n"
+        data = bom + text.replace("\n", newline).encode(codec)
+        decoded, encoding, decodable = decode_document(data)
+        assert decodable
+        assert decoded == text
+        assert encoding == FileEncoding(bom, codec, newline)
+        assert encoding.encode(decoded) == data
+
     def test_line_ending_of_the_file_is_recorded(self):
         assert decode_document(b"a\r\nb\r\n")[1].newline == "\r\n"
         assert decode_document(b"a\rb\r")[1].newline == "\r"

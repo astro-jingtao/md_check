@@ -336,16 +336,30 @@ class TestFormatEngine:
         assert code == 0
         assert doc.read_bytes() == b"\xef\xbb\xbf# Title\n\nsome text\n"
 
-    def test_engine_fix_keeps_utf16_le_mark_and_crlf(
-        self, monkeypatch, runtime_cache, tmp_path, capsys
+    @pytest.mark.parametrize(
+        ("codec", "bom", "newline"),
+        [
+            ("utf-16-le", b"\xff\xfe", "\r\n"),
+            ("utf-16-be", b"\xfe\xff", "\n"),
+            ("utf-32-le", b"\xff\xfe\x00\x00", "\r"),
+            ("utf-32-be", b"\x00\x00\xfe\xff", "\r\n"),
+        ],
+    )
+    def test_engine_fix_keeps_mark_codec_and_line_endings(
+        self, monkeypatch, runtime_cache, tmp_path, capsys, codec, bom, newline
     ):
+        # markdownlint's fixer works on the decoded text; the write-back
+        # spells the file the way it was read, in every encoding md-check
+        # recognizes and with each line-ending style.
         doc = tmp_path / "doc.md"
-        doc.write_bytes(b"\xff\xfe" + "# Title\r\n\r\nsome text   \r\n".encode("utf-16-le"))
+        doc.write_bytes(bom + "# Title\n\nsome text   \n".replace("\n", newline).encode(codec))
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["format", str(doc)])
         capsys.readouterr()
         assert code == 0
-        assert doc.read_bytes() == b"\xff\xfe" + "# Title\r\n\r\nsome text\r\n".encode("utf-16-le")
+        assert doc.read_bytes() == bom + "# Title\n\nsome text\n".replace("\n", newline).encode(
+            codec
+        )
 
     def test_check_clean_file_exits_zero(self, run_format):
         code, out, _ = run_format("# Title\n\ntext\n", extra_args=["--check"])
