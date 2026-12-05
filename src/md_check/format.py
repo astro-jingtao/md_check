@@ -4,10 +4,14 @@
 own formatters first — deterministic rewrites md-check itself owns,
 registered in :data:`OWN_FORMATTERS` — then markdownlint's fixers
 (``[format] markdownlint_fix``, default on: markdownlint's fixes preserve
-rendering by design). Neither phase writes the documents before the final
-write-back: markdownlint fixes in memory and returns text
+rendering by design). A markdownlint fix can uncover own-formatter work
+(MD009 strips the trailing spaces of a hard break, and the two lines
+become the wrapped paragraph ``content.paragraph-multiline`` joins), so
+the own formatters run once more over the documents the fixes changed —
+and over no other document. Neither phase writes the documents before
+the final write-back: markdownlint fixes in memory and returns text
 (``style_markdownlint.fix_documents``), so ``--check`` and ``--diff``
-preview the exact two phases over a pristine tree and differ from a write
+preview the exact phases over a pristine tree and differ from a write
 run only in not keeping the result.
 
 The write-back spells each file the way it was read: its byte-order mark,
@@ -255,7 +259,8 @@ def run_format(
             cache_root=cache_root,
             runtimes=runtimes,
         )
-        final.update(style_markdownlint.fix_documents(docs, context))
+        fixed = style_markdownlint.fix_documents(docs, context)
+        final.update(_refixed(docs, fixed, config))
     changed = _changed_documents(final, originals, storages, display, notify)
     if check:
         lines = [f"would reformat: {display[absolute]}" for absolute in sorted(changed)]
@@ -360,6 +365,22 @@ def _reparse_if_changed(doc: Document, text: str) -> Document:
     if text == doc.text:
         return doc
     return Document(doc.path, text, math=doc.math)
+
+
+def _refixed(docs: list[Document], fixed: dict[Path, str], config: Config) -> dict[Path, str]:
+    """The fixed texts with the own formatters run once more over the
+    documents markdownlint's fixes changed — so one format run converges
+    where a fix uncovers own-formatter work. The fixer returns a text for
+    every document it was allowed to rewrite, changed or not; only the
+    changed ones are re-parsed and re-formatted."""
+    final = dict(fixed)
+    touched = [doc for doc in docs if fixed.get(doc.absolute_path, doc.text) != doc.text]
+    if not touched:
+        return final
+    reparsed = [Document(doc.path, fixed[doc.absolute_path], math=doc.math) for doc in touched]
+    for doc in _apply_own_formatters(reparsed, config):
+        final[doc.absolute_path] = doc.text
+    return final
 
 
 def _write(path: Path, text: str, encoding: FileEncoding) -> None:

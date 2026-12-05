@@ -965,6 +965,35 @@ def _rendered(doc: Document) -> list[str]:
     return [doc._inline[id(unit)].text for unit in doc._scanner.units if unit.kind == "paragraph"]
 
 
+class TestOwnFormattersAfterEngine:
+    """markdownlint's fixes can uncover own-formatter work; the own
+    formatters run once more, and only over the documents the fixes changed."""
+
+    def test_rerun_over_changed_documents_only(self, tmp_path, monkeypatch):
+        calls: list[list[str]] = []
+        apply = md_check.format._apply_own_formatters
+
+        def counting(docs, config):
+            calls.append([doc.path.name for doc in docs])
+            return apply(docs, config)
+
+        monkeypatch.setattr(md_check.format, "_apply_own_formatters", counting)
+        config = Config()
+        config.content.paragraph_multiline = True
+        changed = Document(tmp_path / "a.md", "# T\n\na   \nb\n")
+        same = Document(tmp_path / "b.md", "# U\n\nx   \ny\n")
+        fixed = {
+            changed.absolute_path: "# T\n\na\nb\n",  # what MD009's fixer returns
+            same.absolute_path: "# U\n\nx   \ny\n",  # nothing applied: the text is the document's
+        }
+        result = md_check.format._refixed([changed, same], fixed, config)
+        assert result == {
+            changed.absolute_path: "# T\n\na b\n",
+            same.absolute_path: "# U\n\nx   \ny\n",
+        }
+        assert calls == [["a.md"]]
+
+
 class TestParagraphFormatEdgeCases:
     """Exhaustive soft-break repair matrix: hard breaks, CJK boundaries,
     containers, inline spans, directives, composition, and invariants."""
