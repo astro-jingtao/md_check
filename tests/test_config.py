@@ -217,6 +217,21 @@ class TestContentSection:
             == value
         )
 
+    def test_read_encodings_default_to_utf8(self, tmp_path):
+        config = load(tmp_path, "")
+        assert config.content.read_encodings == ["utf-8"]
+        assert effective_content(config, "a.md").read_encodings == ["utf-8"]
+
+    def test_read_encodings_round_trip_canonicalized_and_per_file(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[global.content]\nread_encodings = ["utf-8", "GBK"]\n'
+            '[per-file."legacy/*.md".content]\nread_encodings = ["gbk"]\n',
+        )
+        assert config.content.read_encodings == ["utf-8", "gbk"]
+        assert effective_content(config, "legacy/a.md").read_encodings == ["gbk"]
+        assert effective_content(config, "other.md").read_encodings == ["utf-8", "gbk"]
+
 
 class TestFormatSection:
     def test_removed_markdownlint_fix_is_rejected_with_a_hint(self, tmp_path):
@@ -474,6 +489,19 @@ class TestInvalidValues:
             ('[global.content]\nencoding = "base64"\n', "not a text encoding Python knows"),
             ('[global.content]\nencoding = "utf-8-bomm"\n', "not a text encoding Python knows"),
             ("[global.content]\nencoding = 3\n", "must be a string"),
+            ("[global.content]\nread_encodings = []\n", "must not be empty"),
+            ('[global.content]\nread_encodings = "utf-8"\n', "list of strings"),
+            ("[global.content]\nread_encodings = [3]\n", "list of strings"),
+            ('[global.content]\nread_encodings = ["*"]\n', "'*' is not a text encoding"),
+            (
+                '[global.content]\nread_encodings = ["utf-8-sig"]\n',
+                "carries its byte-order mark inside",
+            ),
+            (
+                '[global.content]\nread_encodings = ["utf-16-le-bom"]\n',
+                "the byte-order mark is recognized on its own; name 'utf-16-le'",
+            ),
+            ('[global.content]\nread_encodings = ["base64"]\n', "not a text encoding"),
             ('[global.content]\nline_ending = "LF"\n', "is not one of"),
             ('[global.content]\nline_ending = "newline"\n', "is not one of"),
             ("[global.content]\nline_ending = true\n", "must be a string"),

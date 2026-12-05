@@ -688,7 +688,9 @@ def write_doc_bytes(tmp_path, name: str, data: bytes) -> Document:
 
 def check_bytes(tmp_path, data: bytes, content_cfg: ContentConfig) -> list[tuple[str, str]]:
     """Run the content provider over a document's bytes; return (rule, message)."""
-    doc = write_doc_bytes(tmp_path, "a.md", data)
+    path = tmp_path / "a.md"
+    path.write_bytes(data)
+    doc = Document(path, read_encodings=content_cfg.read_encodings)
     config = Config()
     config.content = content_cfg
     return [
@@ -773,6 +775,44 @@ class TestEncodingConvention:
         ]
         # The line endings are not the encoding rule's to judge.
         assert check_bytes(tmp_path, b"# T\r\n", UTF8) == []
+
+    def test_read_encodings_make_a_legacy_file_checkable(self, tmp_path):
+        # Told to try gbk after utf-8, md-check reads the GBK file as GBK:
+        # it is a clean gbk file, and under a utf-8 convention a mismatch
+        # naming both — the file md-check can convert.
+        read_gbk = ContentConfig(encoding="utf-8", read_encodings=["utf-8", "gbk"])
+        assert check_bytes(tmp_path, "标题\n".encode("gbk"), read_gbk) == [
+            ("content.encoding-mismatch", "file is gbk; the project encoding is utf-8")
+        ]
+        stays_gbk = ContentConfig(encoding="gbk", read_encodings=["utf-8", "gbk"])
+        assert check_bytes(tmp_path, "标题\n".encode("gbk"), stays_gbk) == []
+        assert check_bytes(tmp_path, "标题\n".encode(), stays_gbk) == [
+            ("content.encoding-mismatch", "file is utf-8; the project encoding is gbk")
+        ]
+        # Without the chain the same file is undecodable, as before.
+        assert check_bytes(tmp_path, "标题\n".encode("gbk"), UTF8) == [
+            (
+                "content.encoding-mismatch",
+                "its bytes are not clean utf-8 text; the project encoding is utf-8",
+            )
+        ]
+
+    def test_undecodable_under_a_chain_names_every_encoding_tried(self, tmp_path):
+        # A half-width katakana is one byte in Shift_JIS (0xB1) that no
+        # codec in the chain reads: utf-8 rejects it and gbk wants a
+        # second byte before the newline — the reason lists the chain.
+        # (Double-byte text of another CJK encoding usually does decode
+        # under gbk, as mojibake: the chain is the project's declaration,
+        # not a detector.)
+        shift_jis = "ｱ\n".encode("shift_jis")
+        chain = ContentConfig(encoding="utf-8", read_encodings=["utf-8", "gbk"])
+        assert check_bytes(tmp_path, shift_jis, chain) == [
+            (
+                "content.encoding-mismatch",
+                "its bytes are not text in any read encoding (tried utf-8, gbk); "
+                "the project encoding is utf-8",
+            )
+        ]
 
     def test_undecodable_file_is_flagged_with_its_reason(self, tmp_path):
         # A legacy encoding has no byte-order mark and is not UTF-8: the

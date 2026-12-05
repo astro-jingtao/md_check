@@ -243,7 +243,11 @@ def run_format(
     for warning in dead_would_format(config):
         notify(warning)
     documents = [
-        Document(path, math=effective_render(config, str(path)).dollar_math())
+        Document(
+            path,
+            math=effective_render(config, str(path)).dollar_math(),
+            read_encodings=effective_content(config, str(path)).read_encodings,
+        )
         for path in discover(paths, config.files.exclude)
     ]
     if not documents:
@@ -290,12 +294,20 @@ def run_format(
 
 @dataclass(frozen=True)
 class _Storage:
-    """How one document is written back: the encoding, and whether the
-    line-ending convention's fix applies to it — a mixed file is then
-    spelled one way, which a text change alone would not do."""
+    """How one document is written back: the encoding, and which storage
+    conventions apply their fix to it — a mixed file under the line-ending
+    convention is then spelled one way, which a text change alone would
+    not do."""
 
     encoding: FileEncoding
+    encoding_convention: bool = False
     line_convention: bool = False
+
+    @property
+    def constrains(self) -> bool:
+        """Whether a storage convention applies to the document — then the
+        check flow judges its storage even when nothing else would change."""
+        return self.encoding_convention or self.line_convention
 
     def changes(self, original: Document) -> bool:
         """Whether spelling ``original``'s own text back this way changes
@@ -321,7 +333,10 @@ def _target_storage(config: Config, doc: Document) -> _Storage:
     """
     rules = effective_content(config, str(doc.path))
     bom, codec, newline = doc.encoding.bom, doc.encoding.codec, doc.encoding.newline
-    if rules.encoding != ANY_VALUE and _fix_admits(config, doc, content.RULE_ENCODING):
+    encoding_convention = rules.encoding != ANY_VALUE and _fix_admits(
+        config, doc, content.RULE_ENCODING
+    )
+    if encoding_convention:
         expected = convention_encoding(rules.encoding)
         bom, codec = expected.bom, expected.codec
     line_convention = rules.line_ending != ANY_VALUE and _fix_admits(
@@ -329,7 +344,7 @@ def _target_storage(config: Config, doc: Document) -> _Storage:
     )
     if line_convention:
         newline = LINE_ENDING_STYLES[rules.line_ending]
-    return _Storage(FileEncoding(bom, codec, newline), line_convention)
+    return _Storage(FileEncoding(bom, codec, newline), encoding_convention, line_convention)
 
 
 def _changed_documents(
@@ -344,19 +359,21 @@ def _changed_documents(
     the write-back spells differ from the file's — a pure-ASCII file under
     an ASCII-superset convention is not rewritten. Two kinds of document
     stay as written instead, each with a warning: one whose bytes did not
-    decode cleanly, and one whose text the convention's codec cannot
-    carry."""
+    decode cleanly (whenever a rewrite was due or a convention flags it),
+    and one whose text the convention's codec cannot carry."""
     changed: dict[Path, str] = {}
     for absolute, text in final.items():
         original = originals[absolute]
         storage = storages[absolute]
-        if text == original.text and not storage.changes(original):
-            continue
+        due = text != original.text or storage.changes(original)
         if not original.decodable:
-            notify(
-                f"warning: left {display[absolute]} as written — {original.decode_problem()}; "
-                "a rewrite would change what the file says"
-            )
+            if due or storage.constrains:
+                notify(
+                    f"warning: left {display[absolute]} as written — "
+                    f"{original.decode_problem()}; a rewrite would change what the file says"
+                )
+            continue
+        if not due:
             continue
         try:
             target = storage.encoding.encode(text)

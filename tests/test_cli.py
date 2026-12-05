@@ -112,6 +112,42 @@ class TestFileEncodings:
         code, _, err = self.check_bytes(tmp_path, capsys, b"\xff\xfe" + "# T\n".encode("utf-16-le"))
         assert (code, err) == (0, "")
 
+    def test_read_encodings_make_a_legacy_file_reliable(self, tmp_path, capsys):
+        # Told to try gbk after utf-8, md-check reads the GBK file as GBK:
+        # no warning, and its findings are computed over the real text.
+        doc = tmp_path / "doc.md"
+        doc.write_bytes("# 标题\n\n[missing](gone.md)\n".encode("gbk"))
+        config = tmp_path / "test.toml"
+        config.write_text(
+            ENGINES_OFF + '[global.content]\nread_encodings = ["utf-8", "gbk"]\n', encoding="utf-8"
+        )
+        code = main(["--json", "--config", str(config), str(doc)])
+        captured = capsys.readouterr()
+        assert code == 1
+        findings = json.loads(captured.out)["findings"]
+        assert [(f["rule"], f["line"]) for f in findings] == [("reference.link-missing", 3)]
+        assert captured.err == ""
+
+    def test_anchor_targets_are_read_through_read_encodings(self, tmp_path, capsys):
+        # A link target parsed on demand for anchor verification is read
+        # under its own effective read encodings.
+        target = tmp_path / "target.md"
+        target.write_bytes("# 标题\n\n正文\n".encode("gbk"))
+        doc = tmp_path / "doc.md"
+        doc.write_text("[x](target.md#标题)\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["--json", "--config", str(config), str(doc)])
+        payload = json.loads(capsys.readouterr().out)
+        assert code == 0
+        assert [f["rule"] for f in payload["findings"]] == ["reference.anchor-missing"]
+        config.write_text(
+            ENGINES_OFF + '[global.content]\nread_encodings = ["utf-8", "gbk"]\n', encoding="utf-8"
+        )
+        code = main(["--json", "--config", str(config), str(doc)])
+        payload = json.loads(capsys.readouterr().out)
+        assert (code, payload["findings"]) == (0, [])
+
 
 CONVENTIONS = ENGINES_OFF + '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
 

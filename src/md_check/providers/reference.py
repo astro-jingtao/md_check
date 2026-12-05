@@ -15,7 +15,7 @@ from pathlib import Path, PurePosixPath
 import re
 from urllib.parse import urlsplit
 
-from md_check.config import Config, effective_render
+from md_check.config import Config, effective_content, effective_render
 from md_check.document import Document, href_to_pure_posix, iter_links
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
@@ -191,7 +191,9 @@ class _LinkResolver:
             return self.parsed[resolved]
         try:
             document = Document(
-                resolved, math=effective_render(self.config, str(resolved)).dollar_math()
+                resolved,
+                math=effective_render(self.config, str(resolved)).dollar_math(),
+                read_encodings=effective_content(self.config, str(resolved)).read_encodings,
             )
         except OSError:
             return None

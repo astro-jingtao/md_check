@@ -31,7 +31,7 @@ flowchart LR
 | --- | --- |
 | `cli.py` | Argument parsing, configuration discovery, runtime ensurement, and orchestration of the check and format flows; the only module reading environment variables (`MD_CHECK_CACHE`) |
 | `config.py` | The `.md-check.toml` schema — `[runtime]`, `[format]`, `[global.<area>]`, `[per-file."<glob>".<area>]` — its discovery and validation, and the effective per-file settings |
-| `document.py` | File decoding (byte-order mark, line endings), the block scan (containers, fences, `$$` blocks, HTML blocks, headings, tables, link reference definitions), and the inline pass (code spans, `$…$` math, links, images, autolinks), every position placed on the raw lines |
+| `document.py` | File decoding (byte-order mark, then the `read_encodings` chain in order; line endings), the block scan (containers, fences, `$$` blocks, HTML blocks, headings, tables, link reference definitions), and the inline pass (code spans, `$…$` math, links, images, autolinks), every position placed on the raw lines |
 | `directives.py` | The `md-check-` HTML-comment suppression family and the suppression state every layer's findings pass through |
 | `finding.py` | The finding record, severities, rule patterns, and selection |
 | `format.py` | The format flow: md-check's own formatters, the markdownlint fixer, and the write-back in each file's own encoding — or in the project's declared storage convention (`[global.content] encoding`, `line_ending`) |

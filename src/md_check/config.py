@@ -23,7 +23,7 @@ import re
 import tomllib
 from typing import TypeVar
 
-from md_check.document import LINE_ENDING_STYLES, DollarMath, encoding_name
+from md_check.document import DEFAULT_READ_ENCODINGS, LINE_ENDING_STYLES, DollarMath, encoding_name
 from md_check.finding import LAYER_NAMES, SEVERITY_VALUES, Finding, relevel, rule_admitted
 
 #: File name searched for while walking up from the working directory.
@@ -303,6 +303,10 @@ class ContentConfig:
     storage is accepted and the two rules report nothing. The keys are
     the check's: whether ``mdc format`` converts a file the rule reports
     is ``[format]``'s decision (``not_format``), on by default.
+    ``read_encodings`` names the codecs a file without a byte-order mark
+    is tried with, in order — how md-check reads, independent of what it
+    expects (``encoding``) — so a legacy directory can be read (``["utf-8",
+    "gbk"]``) and, under a convention, converted.
     """
 
     forbidden_words: list[ForbiddenWordGroup] = field(default_factory=list)
@@ -314,6 +318,7 @@ class ContentConfig:
     required_titles: list[RequiredTitle] = field(default_factory=list)
     encoding: str = ANY_VALUE
     line_ending: str = ANY_VALUE
+    read_encodings: list[str] = field(default_factory=lambda: list(DEFAULT_READ_ENCODINGS))
 
 
 @dataclass
@@ -333,6 +338,7 @@ class ContentOverrides:
     required_titles: list[RequiredTitle] | None = None
     encoding: str | None = None
     line_ending: str | None = None
+    read_encodings: list[str] | None = None
 
     def merged(self, later: ContentOverrides) -> ContentOverrides:
         """Overlay another section's table onto this one."""
@@ -347,6 +353,7 @@ class ContentOverrides:
             required_titles=_last_set(self.required_titles, later.required_titles),
             encoding=_last_set(self.encoding, later.encoding),
             line_ending=_last_set(self.line_ending, later.line_ending),
+            read_encodings=_last_set(self.read_encodings, later.read_encodings),
         )
 
 
@@ -652,6 +659,9 @@ def effective_content(config: Config, file: str) -> ContentConfig:
         else merged.required_titles,
         encoding=base.encoding if merged.encoding is None else merged.encoding,
         line_ending=base.line_ending if merged.line_ending is None else merged.line_ending,
+        read_encodings=list(
+            base.read_encodings if merged.read_encodings is None else merged.read_encodings
+        ),
     )
 
 
@@ -912,6 +922,9 @@ def _build_content(path: Path, global_table: dict, config: Config) -> None:
         required_titles=overrides.required_titles or [],
         encoding=overrides.encoding if overrides.encoding is not None else ANY_VALUE,
         line_ending=overrides.line_ending if overrides.line_ending is not None else ANY_VALUE,
+        read_encodings=list(
+            DEFAULT_READ_ENCODINGS if overrides.read_encodings is None else overrides.read_encodings
+        ),
     )
 
 
@@ -932,6 +945,7 @@ def _content_overrides(path: Path, table: dict, where: str) -> ContentOverrides:
         "required_titles",
         "encoding",
         "line_ending",
+        "read_encodings",
     }
     unknown = set(table) - allowed
     if unknown:
@@ -951,6 +965,8 @@ def _content_overrides(path: Path, table: dict, where: str) -> ContentOverrides:
     if "paragraph_multiline" in table:
         overrides.paragraph_multiline = _expect_bool(path, table, "paragraph_multiline", where)
     overrides.encoding, overrides.line_ending = _storage_conventions(path, table, where)
+    if "read_encodings" in table:
+        overrides.read_encodings = _read_encodings(path, table, where)
     if "frontmatter" in table:
         overrides.frontmatter_format, overrides.frontmatter_required = _frontmatter_overrides(
             path, table, where
@@ -1090,7 +1106,9 @@ def _storage_conventions(path: Path, table: dict, where: str) -> tuple[str | Non
     """The ``encoding`` and ``line_ending`` keys of a content table, each
     None when absent."""
     encoding = (
-        _encoding_value(path, table, "encoding", where, mark_allowed=True)
+        _encoding_value(
+            path, f"{where}.encoding", table["encoding"], any_allowed=True, mark_allowed=True
+        )
         if "encoding" in table
         else None
     )
@@ -1098,16 +1116,41 @@ def _storage_conventions(path: Path, table: dict, where: str) -> tuple[str | Non
     return encoding, line_ending
 
 
-def _encoding_value(path: Path, table: dict, key: str, where: str, *, mark_allowed: bool) -> str:
-    """Read an encoding value: :data:`ANY_VALUE`, or a text encoding's
-    canonical name (:func:`md_check.document.encoding_name`)."""
-    value = _expect_str(path, table, key, where)
-    if value == ANY_VALUE:
+def _encoding_value(
+    path: Path, where: str, value: object, *, any_allowed: bool, mark_allowed: bool
+) -> str:
+    """One encoding value as configuration accepts it: :data:`ANY_VALUE`
+    when ``any_allowed``, or a text encoding's canonical name
+    (:func:`md_check.document.encoding_name`); ``where`` names the key
+    for the error."""
+    if not isinstance(value, str):
+        raise ConfigError(f"{path}: {where} must be a string")
+    if any_allowed and value == ANY_VALUE:
         return value
     try:
         return encoding_name(value, mark_allowed=mark_allowed)
     except ValueError as err:
-        raise ConfigError(f"{path}: {where}.{key}: {err}") from None
+        raise ConfigError(f"{path}: {where}: {err}") from None
+
+
+def _read_encodings(path: Path, table: dict, where: str) -> list[str]:
+    """Read the ``read_encodings`` list: the codecs a mark-less file is
+    tried with, in order, each a text encoding's canonical name — the
+    mark is recognized before the list is consulted, so no ``-bom``
+    entry means anything here."""
+    values = _expect_str_list(path, table, "read_encodings", where)
+    if not values:
+        raise ConfigError(f"{path}: {where}.read_encodings must not be empty")
+    return [
+        _encoding_value(
+            path,
+            f"{where}.read_encodings[{index}]",
+            value,
+            any_allowed=False,
+            mark_allowed=False,
+        )
+        for index, value in enumerate(values)
+    ]
 
 
 def _line_ending_value(path: Path, table: dict, where: str) -> str:

@@ -19,6 +19,7 @@ from md_check.config import (
     ConfigError,
     apply_lint_handling,
     discover_and_load,
+    effective_content,
     effective_render,
 )
 from md_check.directives import apply as apply_directives
@@ -188,7 +189,11 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
 
     paths = args.paths or [Path(".")]
     documents = [
-        Document(path, math=effective_render(config, str(path)).dollar_math())
+        Document(
+            path,
+            math=effective_render(config, str(path)).dollar_math(),
+            read_encodings=effective_content(config, str(path)).read_encodings,
+        )
         for path in discover(paths, config.files.exclude)
     ]
     for doc in documents:

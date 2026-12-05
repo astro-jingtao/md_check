@@ -219,6 +219,69 @@ class TestFileEncoding:
         assert decode_document(b"\xff\xfea\x00")[2] is True
 
 
+class TestReadEncodings:
+    """A mark-less file is tried under ``read_encodings`` in order; the
+    first clean decode (strict, no NUL character) reads it."""
+
+    def test_first_clean_codec_reads_the_file(self):
+        text, encoding, decodable = decode_document("标题\n".encode("gbk"), ("utf-8", "gbk"))
+        assert (text, encoding, decodable) == ("标题\n", FileEncoding(b"", "gbk"), True)
+        # Alone, the same bytes are not UTF-8: replacement characters.
+        text, encoding, decodable = decode_document("标题\n".encode("gbk"))
+        assert (text, encoding.codec, decodable) == ("\ufffd\ufffd\ufffd\ufffd\n", "utf-8", False)
+
+    def test_the_default_chain_reads_utf8_first_so_utf8_files_stay_utf8(self):
+        text, encoding, decodable = decode_document("标题\n".encode(), ("utf-8", "gbk"))
+        assert (text, encoding, decodable) == ("标题\n", FileEncoding(), True)
+
+    def test_order_decides_when_a_codec_never_fails(self):
+        latin = "café\n".encode("latin-1")
+        assert decode_document(latin, ("utf-8", "latin-1"))[1:] == (
+            FileEncoding(b"", "latin-1"),
+            True,
+        )
+        # latin-1 first swallows even a UTF-8 file, as mojibake.
+        text, encoding, _ = decode_document("标题\n".encode(), ("latin-1", "utf-8"))
+        assert (encoding.codec, text) == ("latin-1", "\xe6\xa0\x87\xe9\xa2\x98\n")
+
+    def test_mark_less_utf16_needs_an_explicit_entry(self):
+        data = "# T\r\n".encode("utf-16-le")
+        assert decode_document(data)[2] is False  # NUL bytes under utf-8
+        text, encoding, decodable = decode_document(data, ("utf-8", "utf-16-le"))
+        assert (text, encoding, decodable) == (
+            "# T\n",
+            FileEncoding(b"", "utf-16-le", "\r\n"),
+            True,
+        )
+
+    def test_no_utf16_entry_is_guessed_a_double_byte_file_is_not_utf16(self):
+        # The default chain has no UTF-16 entry on purpose: a GBK file of
+        # even length decodes "cleanly" as UTF-16 garbage, so that guess
+        # is left to an explicit configuration.
+        # (No trailing newline: with one, the byte count is odd and the
+        # UTF-16 decode fails on its own.)
+        text, _, decodable = decode_document("标题".encode("gbk"), ("utf-8", "utf-16-le"))
+        assert decodable
+        assert text != "标题"
+
+    def test_a_mark_names_the_codec_and_no_chain_entry_overrides_it(self):
+        data = b"\xff\xfe" + "# T\n".encode("utf-16-le")
+        assert decode_document(data, ("gbk",))[1] == FileEncoding(b"\xff\xfe", "utf-16-le")
+        # A marked file whose codec fails is undecodable, not re-tried.
+        broken = b"\xff\xfe" + b"a\x00\x00\xd8"
+        _, encoding, decodable = decode_document(broken, ("gbk",))
+        assert (encoding.codec, decodable) == ("utf-16-le", False)
+
+    def test_a_nul_character_fails_every_codec(self):
+        # A Markdown document never carries a NUL; under gbk a literal NUL
+        # byte is one, and the file is not clean text.
+        assert decode_document(b"# T\x00\n", ("gbk",))[2] is False
+
+    def test_no_clean_codec_reads_with_the_first_and_replacement(self):
+        text, encoding, decodable = decode_document(b"\xff", ("utf-8", "gbk"))
+        assert (text, encoding, decodable) == ("\ufffd", FileEncoding(), False)
+
+
 def stored_in(tmp_path, data: bytes, *encodings: FileEncoding) -> list[bool]:
     """Whether one file's bytes are stored in each of the given spellings."""
     path = tmp_path / "a.md"
@@ -245,7 +308,14 @@ class TestStoredIn:
         spellings = [FileEncoding(b"", codec) for codec in ("utf-8", "gbk", "latin-1", "cp1252")]
         assert stored_in(tmp_path, b"# T\r\n", *spellings) == [True] * 4
         assert stored_in(tmp_path, "标题\n".encode(), FileEncoding(b"", "gbk")) == [False]
-        assert stored_in(tmp_path, "标题\n".encode("gbk"), FileEncoding(b"", "gbk")) == [False]
+        # Read through a chain that knows gbk, the GBK file is stored in gbk
+        # and in nothing else; without the chain its text was never read.
+        path = tmp_path / "a.md"
+        path.write_bytes("标题\n".encode("gbk"))
+        read = Document(path, read_encodings=("utf-8", "gbk"))
+        assert read.stored_in(FileEncoding(b"", "gbk"))
+        assert not read.stored_in(FileEncoding())
+        assert not Document(path).stored_in(FileEncoding(b"", "gbk"))
 
     def test_line_endings_are_not_the_encoding_rule_to_judge(self, tmp_path):
         assert stored_in(tmp_path, b"a\r\nb\n", FileEncoding()) == [True]

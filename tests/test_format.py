@@ -284,6 +284,7 @@ class TestStorageConventions:
     UTF16_BOM = ENGINES_OFF + '[global.content]\nencoding = "utf-16-le-bom"\n'
     UTF16 = ENGINES_OFF + '[global.content]\nencoding = "utf-16-le"\n'
     CRLF = ENGINES_OFF + '[global.content]\nline_ending = "crlf"\n'
+    GBK_READ = '[global.content]\nread_encodings = ["utf-8", "gbk"]\n'
 
     def format_bytes(
         self, tmp_path, capsys, data: bytes, config_text: str, *extra_args: str
@@ -448,6 +449,70 @@ class TestStorageConventions:
         assert doc.read_bytes() == "中文 a\r\n".encode()  # the text fixed, CRLF kept
         assert main(["--config", str(tmp_path / "test.toml"), str(doc)]) == 0
         assert "content.line-ending-mismatch" in capsys.readouterr().out
+
+    def test_gbk_file_is_transcoded_into_the_convention(self, tmp_path, capsys):
+        # Told how to read the legacy file, format converts it to utf-8:
+        # the own formatters' text fix rides along, the line ending stays.
+        data = "# 标题\r\n\r\n正文a\r\n".encode("gbk")
+        config = ENGINES_OFF + self.GBK_READ + 'encoding = "utf-8"\n'
+        code, _, err, after = self.format_bytes(tmp_path, capsys, data, config)
+        assert (code, after) == (0, "# 标题\r\n\r\n正文 a\r\n".encode())
+        assert "reformatted 1 file" in err
+        code, out, _, _ = self.format_bytes(tmp_path, capsys, data, config, "--diff")
+        doc = tmp_path / "doc.md"
+        assert code == 1
+        assert out.startswith(f"{doc}: gbk, crlf line endings -> utf-8, crlf line endings\n")
+
+    def test_transcoding_needs_the_read_encoding(self, tmp_path, capsys):
+        # Without read_encodings the GBK file is undecodable: flagged, never converted.
+        data = "中文a\r\n".encode("gbk")
+        config = ENGINES_OFF + '[global.content]\nencoding = "utf-8"\n'
+        code, _, err, after = self.format_bytes(tmp_path, capsys, data, config)
+        assert (code, after) == (0, data)
+        assert err.startswith(
+            f"warning: left {tmp_path / 'doc.md'} as written — its bytes are not clean utf-8 text"
+        )
+
+    def test_not_format_keeps_a_legacy_file_in_its_encoding_while_fixing_its_text(
+        self, tmp_path, capsys
+    ):
+        data = "中文a\r\n".encode("gbk")
+        config = (
+            ENGINES_OFF.replace(
+                'not_format = ["lint"]', 'not_format = ["lint", "content.encoding-mismatch"]'
+            )
+            + self.GBK_READ
+            + 'encoding = "utf-8"\n'
+        )
+        code, _, _, after = self.format_bytes(tmp_path, capsys, data, config)
+        assert (code, after) == (0, "中文 a\r\n".encode("gbk"))
+        assert main(["--config", str(tmp_path / "test.toml"), str(tmp_path / "doc.md")]) == 0
+        assert "content.encoding-mismatch" in capsys.readouterr().out
+
+    def test_a_legacy_directory_conforms_to_its_own_convention(self, tmp_path, capsys):
+        config = ENGINES_OFF + self.GBK_READ + '[per-file."*legacy.md".content]\nencoding = "gbk"\n'
+        legacy = tmp_path / "legacy.md"
+        legacy.write_bytes("中文a\r\n".encode("gbk"))
+        config_path = tmp_path / "test.toml"
+        config_path.write_text(config, encoding="utf-8")
+        assert main(["--config", str(config_path), str(legacy)]) == 0
+        assert "mismatch" not in capsys.readouterr().out
+        assert main(["format", "--config", str(config_path), str(legacy)]) == 0
+        # The text is fixed in place; the storage stays GBK.
+        assert legacy.read_bytes() == "中文 a\r\n".encode("gbk")
+
+    def test_a_file_no_read_encoding_reads_is_left_as_written(self, tmp_path, capsys):
+        # 0xB1 is one half-width katakana in Shift_JIS: utf-8 rejects it,
+        # gbk wants a second byte. A paragraph join is pending, but the
+        # text is not the file's — no write, and the warning names the chain.
+        data = "one\ntwo\nｱ\n".encode("shift_jis")
+        config = ENGINES_OFF + self.GBK_READ + 'encoding = "utf-8"\nparagraph_multiline = true\n'
+        code, out, err, after = self.format_bytes(tmp_path, capsys, data, config, "--check")
+        assert (code, out, after) == (0, "", data)
+        assert err == (
+            f"warning: left {tmp_path / 'doc.md'} as written — its bytes are not text in any read "
+            "encoding (tried utf-8, gbk); a rewrite would change what the file says\n"
+        )
 
     def test_per_file_convention_leaves_the_legacy_directory_its_own(self, tmp_path, capsys):
         config = self.UTF8_LF + '[per-file."*legacy.md".content]\nline_ending = "crlf"\n'

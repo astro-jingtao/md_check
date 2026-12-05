@@ -85,13 +85,17 @@ MD047 = false                  # rule ids at this level, options nested
 
 [global.content]
 forbidden_words = ["TODO", "FIXME"]
-line_ending = "lf"             # a storage convention; `encoding` works the same way
+line_ending = "lf"             # a storage convention ("*" accepts any); `encoding` works the same way
+read_encodings = ["utf-8"]     # codecs a file without a byte-order mark is tried with, in order
 
 [global.lint]                  # ruff-shaped rule handling
 ignore = ["MD013"]             # rule patterns: ids, MD names, layer prefixes
 
 [per-file."docs/legacy/*.md".lint]
 ignore = ["MD013"]
+
+[per-file."docs/legacy/*.md".content]
+read_encodings = ["utf-8", "gbk"]   # read the legacy tree; the project's `encoding` converts it
 
 [per-file."CHANGELOG.md".lint.markdownlint]
 MD013 = { line_length = 120 }  # markdownlint settings, only for these files

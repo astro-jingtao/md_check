@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 import codecs
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from html import entities as _html_entities
@@ -188,31 +188,63 @@ def _line_endings_in(text: str) -> frozenset[str]:
     return frozenset(endings)
 
 
-def decode_document(data: bytes) -> tuple[str, FileEncoding, bool]:
+#: The codecs a mark-less file is tried with when no read encoding is
+#: configured, in order: UTF-8 (a byte-order mark covers the other UTF
+#: codecs).
+DEFAULT_READ_ENCODINGS: tuple[str, ...] = ("utf-8",)
+
+
+def _decode_cleanly(body: bytes, codec: str) -> str | None:
+    """``body`` decoded under ``codec`` when that is clean text, else None.
+
+    Clean is a strict decode whose text holds no NUL character: a Markdown
+    document never carries one, and mark-less UTF-16 read as UTF-8 shows
+    exactly that. Under UTF-16 and UTF-32 a NUL byte is half of a code
+    unit and never surfaces as a character, so the criterion holds for
+    every codec.
+    """
+    try:
+        text = body.decode(codec)
+    except UnicodeDecodeError:
+        return None
+    return None if "\x00" in text else text
+
+
+def decode_document(
+    data: bytes, read_encodings: Sequence[str] = DEFAULT_READ_ENCODINGS
+) -> tuple[str, FileEncoding, bool]:
     """A file's text from its bytes, the encoding it was written in, and
     whether the bytes decoded cleanly.
 
     A leading byte-order mark names the codec (UTF-8, UTF-16, or UTF-32,
-    either endianness); without one the bytes are UTF-8. The text carries
-    no mark and ends its lines with ``\n``; :meth:`FileEncoding.encode`
-    puts the mark and the file's own line ending back — ``\\r\\n``
-    throughout when the file holds any, ``\\r`` when it holds no ``\\n``.
-    The last value is False when bytes failed the codec (they became
-    U+FFFD) or a NUL sits in the text: the text then is not what the file
-    says, character for character.
+    either endianness) and is recognized before anything else; a marked
+    file is read under its mark's codec alone. Without one,
+    ``read_encodings`` names the codecs tried in order — the first clean
+    decode reads the file. When none is clean, the file is read with the
+    first of them and replacement characters and is not decodable. The
+    text carries no mark and ends its lines with ``\n``;
+    :meth:`FileEncoding.encode` puts the mark and the file's own line
+    ending back — ``\\r\\n`` throughout when the file holds any, ``\\r``
+    when it holds no ``\\n``. The last value is False when bytes failed
+    every codec (they became U+FFFD) or a NUL sits in the text: the text
+    then is not what the file says, character for character.
     """
-    bom, codec = b"", "utf-8"
+    bom, marked_codec = b"", ""
     for mark, candidate in _BOM_CODECS:
         if data.startswith(mark):
-            bom, codec = mark, candidate
+            bom, marked_codec = mark, candidate
             break
+    candidates = (marked_codec,) if marked_codec else tuple(read_encodings)
     body = data[len(bom) :]
-    try:
-        text = body.decode(codec)
-        decodable = "\x00" not in text
-    except UnicodeDecodeError:
+    codec, text = candidates[0], None
+    for candidate in candidates:
+        text = _decode_cleanly(body, candidate)
+        if text is not None:
+            codec = candidate
+            break
+    decodable = text is not None
+    if text is None:
         text = body.decode(codec, errors="replace")
-        decodable = False
     endings = _line_endings_in(text)
     if "\r\n" in endings:
         newline = "\r\n"
@@ -2038,9 +2070,19 @@ class Document:
         The inline ``$`` pairing grammar this document scans under
         (None = the default grammar, ``$$…$$`` as display math; the
         effective render settings produce one per file).
+    read_encodings : sequence of str, optional
+        The codecs a mark-less file is tried with, in order
+        (:func:`decode_document`); the effective content settings produce
+        them per file. Ignored when ``text`` is given.
     """
 
-    def __init__(self, path: Path, text: str | None = None, math: DollarMath | None = None) -> None:
+    def __init__(
+        self,
+        path: Path,
+        text: str | None = None,
+        math: DollarMath | None = None,
+        read_encodings: Sequence[str] = DEFAULT_READ_ENCODINGS,
+    ) -> None:
         """Read one Markdown file and scan it (see the class docstring)."""
         self.path = path
         self.absolute_path = path.resolve()
@@ -2051,9 +2093,10 @@ class Document:
         self.encoding = FileEncoding()
         self.decodable = True
         self.data: bytes | None = None
+        self.read_encodings = tuple(read_encodings)
         if text is None:
             self.data = data = path.read_bytes()
-            text, self.encoding, self.decodable = decode_document(data)
+            text, self.encoding, self.decodable = decode_document(data, self.read_encodings)
         self.text = text
         self.lines = split_lf_lines(text)
         self.frontmatter_opener = self.lines[0].strip() if self.lines else ""
@@ -2113,6 +2156,9 @@ class Document:
             return None
         if "\x00" in self.text:
             return "its text holds NUL bytes (UTF-16 or UTF-32 without a byte-order mark reads this way)"
+        if not self.encoding.bom and len(self.read_encodings) > 1:
+            tried = ", ".join(self.read_encodings)
+            return f"its bytes are not text in any read encoding (tried {tried})"
         return f"its bytes are not clean {self.encoding.codec} text"
 
     def stored_in(self, encoding: FileEncoding) -> bool:
