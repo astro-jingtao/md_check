@@ -54,6 +54,38 @@ class TestHeadingsAndAnchors:
         doc = write_doc(tmp_path, "a.md", "# Using `mdc` CLI\n")
         assert doc.headings()[0].text == "Using mdc CLI"
 
+    def test_heading_text_keeps_brackets_that_are_no_link(self, tmp_path):
+        # Brackets that do not close as a link are literal text: the opener
+        # stays in the rendered text next to its closer — a bare label, an
+        # outer link an inner link deactivates, and an unclosed bracket alike.
+        doc = write_doc(
+            tmp_path,
+            "a.md",
+            "# [not a link] x\n## [a [b](c.md) d](e.md)\n### [unclosed\n#### ![img](p.png) tail\n",
+        )
+        assert [heading.text for heading in doc.headings()] == [
+            "[not a link] x",
+            "[a b d](e.md)",
+            "[unclosed",
+            " tail",
+        ]
+
+    def test_image_alt_and_failed_images_keep_their_brackets(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "![alt [x] y](img.png)\n")
+        assert [(image.alt, image.line) for image in doc.iter_images()] == [("alt [x] y", 1)]
+        # No destination: the image is literal text, opener and alt included;
+        # brackets that never close keep theirs as well, closer omitted. A
+        # nested image that succeeds contributes its opener's place to
+        # nothing, as any image contributes no text.
+        for text, rendered in (
+            ("![not an image]\n", "![not an image]"),
+            ("![never closed\n", "![never closed"),
+            ("![a ![b](c.png) d\n", "![a  d"),
+            ("![a ![b](c.png) d](e.png)\n", ""),
+        ):
+            doc = write_doc(tmp_path, "a.md", "# T\n\n" + text)
+            assert doc._inline[id(doc._scanner.units[-1])].text == rendered, text
+
 
 class TestFrontmatter:
     def test_no_frontmatter(self, tmp_path):

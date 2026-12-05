@@ -483,12 +483,20 @@ def _decode_entity(text: str) -> str:
 
 @dataclass
 class _PendingBracket:
-    """One open ``[`` or ``![`` in the inline pass."""
+    """One open ``[`` or ``![`` in the inline pass.
+
+    ``stream``/``index`` locate the opener where it was emitted — the
+    render or the enclosing image's alt, as literal text in case the
+    brackets never become a link; a link or image takes its opener back
+    out on close.
+    """
 
     image: bool
     start: int
     active: bool = True
     alt: list[str] = field(default_factory=list)
+    stream: list[str] = field(default_factory=list)
+    index: int = 0
 
 
 @dataclass
@@ -512,7 +520,10 @@ class _InlineWalker:
     escape, backticks, brackets, autolinks, raw HTML, entities, text.
     Text inside an image's brackets accumulates into the image's alt
     buffer only; text inside links and everything else flows into the
-    rendered text, matching what the parser's children carry.
+    rendered text, matching what the parser's children carry. Brackets
+    that never become a link or an image stay the literal text they are:
+    an opener is emitted when it opens and taken back when its brackets
+    close as a link.
     """
 
     def __init__(self, src: str, defs: dict[str, str], math: DollarMath) -> None:
@@ -549,11 +560,21 @@ class _InlineWalker:
                 nxt = _next_special(self.src, self.pos + 1)
                 self._emit(self.src[self.pos : nxt])
                 self.pos = nxt
+        self._flush_unclosed()
         self.result.text = "".join(self.parts)
         return self.result
 
-    def _emit(self, value: str) -> None:
-        """Text flows to the innermost open image's alt, else to the render.
+    def _flush_unclosed(self) -> None:
+        """Brackets that never closed are literal text too: each open
+        image's alt returns to the stream its opener sits in, innermost
+        first so a nested alt lands inside its enclosing one."""
+        for bracket in reversed(self.pending):
+            if bracket.image:
+                bracket.stream.insert(bracket.index + 1, "".join(bracket.alt))
+
+    def _emit(self, value: str) -> list[str]:
+        """Text flows to the innermost open image's alt, else to the render;
+        returns the stream it went to.
 
         The parser's children are flat: everything inside an image's
         brackets belongs to that image's alt (nested images swallow their
@@ -563,8 +584,9 @@ class _InlineWalker:
         for bracket in reversed(self.pending):
             if bracket.image:
                 bracket.alt.append(value)
-                return
+                return bracket.alt
         self.parts.append(value)
+        return self.parts
 
     def _dollar(self) -> None:
         if self.math.double_display:
@@ -651,18 +673,27 @@ class _InlineWalker:
         if char == "!":
             if self.src[self.pos + 1 : self.pos + 2] != "[":
                 return False
-            self.pending.append(_PendingBracket(image=True, start=self.pos))
+            self._open_bracket(image=True, opener="![", start=self.pos)
             self.image_depth += 1
             self.pos += 2
             return True
         if char == "[":
-            self.pending.append(_PendingBracket(image=False, start=self.pos))
+            self._open_bracket(image=False, opener="[", start=self.pos)
             self.pos += 1
             return True
         if not self.pending:
             return False
         self._close_bracket()
         return True
+
+    def _open_bracket(self, *, image: bool, opener: str, start: int) -> None:
+        """Push one bracket, its opener emitted into the current stream as
+        the literal text it is unless the brackets close as a link or an
+        image — the enclosing image's alt when one is open, else the render."""
+        stream = self._emit(opener)
+        self.pending.append(
+            _PendingBracket(image=image, start=start, stream=stream, index=len(stream) - 1)
+        )
 
     def _close_bracket(self) -> None:
         """Resolve one ``]`` against its pending opener."""
@@ -680,6 +711,9 @@ class _InlineWalker:
             self._emit("]")
             self.pos = pos + 1
             return
+        # The brackets are the link's syntax, not its text: the opener
+        # leaves the stream it was emitted to.
+        del bracket.stream[bracket.index]
         if not nested_in_image:
             # The parser's children are flat: constructs inside an image's
             # alt never surface as links, images, or spans.
