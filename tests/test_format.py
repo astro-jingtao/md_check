@@ -1202,13 +1202,20 @@ class TestConvergence:
         own_calls: list[list[str]] = []
         apply = md_check.format._apply_own_formatters
 
-        def counting_own(documents, config):
+        def counting_own(documents, config, touched=None):
             own_calls.append([doc.path.name for doc in documents])
-            return apply(documents, config)
+            return apply(documents, config, touched)
 
         def fake_fix_documents(pending, context):
             fixer_calls.append([doc.path.name for doc in pending])
-            return {doc.absolute_path: fixer(doc.text) for doc in pending}
+            texts = {doc.absolute_path: fixer(doc.text) for doc in pending}
+            changed = ("lint.test-fixer",)
+            rules = {
+                doc.absolute_path: changed
+                for doc in pending
+                if texts[doc.absolute_path] != doc.text
+            }
+            return md_check.format.style_markdownlint.FixPass(texts=texts, rules=rules)
 
         monkeypatch.setattr(md_check.format, "_apply_own_formatters", counting_own)
         monkeypatch.setattr(md_check.format.style_markdownlint, "fix_documents", fake_fix_documents)
@@ -1283,8 +1290,9 @@ class TestConvergence:
 
     def test_the_cap_stops_the_loop_and_warns_per_document(self, tmp_path, monkeypatch):
         # Two families that keep undoing each other never settle: the cap
-        # ends the run, each still-changing document is named, and the
-        # last text is kept.
+        # ends the run, each still-changing document is named together with
+        # the rules that changed it in the last round, and the last text
+        # is kept.
         final, fixer_calls, _, warnings = self.converge(
             tmp_path,
             monkeypatch,
@@ -1296,11 +1304,28 @@ class TestConvergence:
         assert len(fixer_calls) == 3
         assert final[(tmp_path / "a.md").resolve()] == "# A\n" + "<f>\n<o>\n" * 3
         assert warnings == [
-            f"warning: {tmp_path / name} — formatting did not settle within 3 rounds; "
-            "the own formatters changed it after markdownlint's last pass — run format again "
-            "to continue, or veto one family with not_format if two fixers keep undoing each other"
+            f"warning: {tmp_path / name} — formatting did not settle within 3 rounds: "
+            "content.test and lint.test-fixer kept changing it — run format again to "
+            "continue, or veto one of them with not_format if two fixers keep undoing each other"
             for name in ("a.md", "b.md")
         ]
+
+    def test_the_warning_names_the_rules_of_the_last_round_only(self, tmp_path, monkeypatch):
+        # Only the document still changing is named, with the rules that
+        # changed it in the last round: a document that settled earlier
+        # earns no warning even though earlier rounds touched it.
+        settled, _, _, warnings = self.converge(
+            tmp_path,
+            monkeypatch,
+            fixer=lambda text: text.replace("B", "fixed") if "B" in text else text + "<f>\n",
+            own=lambda doc, config: doc.text + "<o>\n" if "A" in doc.text else doc.text,
+            texts=["# A\n", "# B\n"],
+            max_rounds=2,
+        )
+        assert settled[(tmp_path / "b.md").resolve()] == "# fixed\n"
+        assert len(warnings) == 1
+        assert warnings[0].startswith(f"warning: {tmp_path / 'a.md'} — formatting did not settle")
+        assert "content.test and lint.test-fixer kept changing it" in warnings[0]
 
     def test_own_change_after_the_last_round_is_what_the_warning_names(self, tmp_path, monkeypatch):
         # With one round, a fixer that settles still lets the own pass

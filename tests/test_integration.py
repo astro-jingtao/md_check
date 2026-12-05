@@ -28,9 +28,11 @@ import subprocess
 import pytest
 
 from md_check.cli import main
-from md_check.config import RuntimeConfig
+from md_check.config import Config, RuntimeConfig
+from md_check.document import Document
 from md_check.providers import style_markdownlint
-from md_check.runtime import ensure_all, is_ready
+from md_check.providers.base import CheckContext
+from md_check.runtime import ensure_all, is_ready, package_dir
 
 
 def cache_root() -> Path:
@@ -395,6 +397,27 @@ class TestFormatEngine:
             "# Title\n\nsome text   \n", extra_args=["--check", "--config", str(config)]
         )
         assert code == 0
+
+    def test_fix_pass_reports_the_rules_whose_fixes_it_applied(
+        self, monkeypatch, runtime_cache, tmp_path
+    ):
+        # The did-not-settle warning names rules by these ids: MD009 strips
+        # the trailing spaces and MD047 adds the final newline, and the pass
+        # reports exactly those two for the document it fixed.
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"# Title\n\nsome text   ")
+        document = Document(doc)
+        context = CheckContext(
+            config=Config(),
+            documents=[document],
+            notify=lambda message: None,
+            cache_root=runtime_cache,
+            runtimes={"markdownlint": package_dir(runtime_cache, "markdownlint")},
+        )
+        fixed = style_markdownlint.fix_documents([document], context)
+        key = document.absolute_path
+        assert fixed.texts == {key: "# Title\n\nsome text\n"}
+        assert fixed.rules == {key: ("lint.MD009", "lint.MD047")}
 
 
 class TestDiffAppliesWithGit:

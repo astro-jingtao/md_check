@@ -40,7 +40,7 @@ md-check's own handling vetoes, disabled for the fix.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.resources import files
 import json
 from pathlib import Path
@@ -173,13 +173,13 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     warn_discovered(docs, context.config, context.notify)
     findings: list[Finding] = []
     for start in range(0, len(docs), BATCH_SIZE):
-        batch = docs[start : start + BATCH_SIZE]
-        findings.extend(_run_batch(batch, context))
+        findings.extend(_check_groups(docs[start : start + BATCH_SIZE], context))
     return findings
 
 
-def fix_documents(docs: list[Document], context: CheckContext) -> dict[Path, str]:
-    """Fix markdownlint findings in memory; return each document's fixed text.
+def fix_documents(docs: list[Document], context: CheckContext) -> FixPass:
+    """Fix markdownlint findings in memory; return each document's fixed
+    text and the rules whose fixes it received (:class:`FixPass`).
 
     The library's fix story is the caller's: errors carrying ``fixInfo``
     are applied with one ``applyFixes`` pass over the raw document text,
@@ -207,14 +207,15 @@ def fix_documents(docs: list[Document], context: CheckContext) -> dict[Path, str
         The markdownlint shim failed (crash, timeout, non-zero exit).
     """
     if lint_fix_vetoed(context.config.format):
-        return {}
+        return FixPass()
     docs = _fixable(docs, context.config)
     if not docs:
-        return {}
-    fixed: dict[Path, str] = {}
+        return FixPass()
+    fixed = FixPass()
     for start in range(0, len(docs), BATCH_SIZE):
-        batch = docs[start : start + BATCH_SIZE]
-        fixed.update(_run_batch(batch, context, fix=True))
+        texts, rules = _fix_groups(docs[start : start + BATCH_SIZE], context)
+        fixed.texts.update(texts)
+        fixed.rules.update(rules)
     return fixed
 
 
@@ -323,31 +324,47 @@ def _lintable(docs: list[Document], config: Config) -> list[Document]:
     return result
 
 
-def _run_batch(
-    batch: list[Document], context: CheckContext, *, fix: bool = False
-) -> list[Finding] | dict[Path, str]:
-    """Run one shim invocation per effective-rule-table group over a batch.
+@dataclass
+class FixPass:
+    """What one fixer pass returned: each document's fixed text, and the
+    full rule ids of the markdownlint rules whose fixes it received, sorted
+    — a document the pass did not reach appears in neither."""
 
-    The batch splits into effective-rule-table groups
-    (:func:`_engine_groups`); each group runs as one shim invocation via
-    :func:`_run_group`. With ``fix``, the invocations fix the documents in
-    memory and return the texts keyed by document; without, they collect
-    findings.
-    """
-    findings_or_fixed: list[Finding] | dict[Path, str] = {} if fix else []
-    for group in _engine_groups(batch, context, fix):
-        outcome = _run_group(group, context, fix=fix)
-        if isinstance(outcome, dict):
-            findings_or_fixed.update(outcome)
-        else:
-            findings_or_fixed.extend(outcome)
-    return findings_or_fixed
+    texts: dict[Path, str] = field(default_factory=dict)
+    rules: dict[Path, tuple[str, ...]] = field(default_factory=dict)
 
 
-def _run_group(
-    group: _EngineGroup, context: CheckContext, *, fix: bool = False
-) -> list[Finding] | dict[Path, str]:
-    """Run one shim invocation over one effective-rule-table group.
+def _check_groups(batch: list[Document], context: CheckContext) -> list[Finding]:
+    """Lint a batch: one shim invocation per effective-rule-table group
+    (:func:`_engine_groups`), the findings collected."""
+    findings: list[Finding] = []
+    for group in _engine_groups(batch, context, fix=False):
+        by_name = {str(doc.absolute_path): doc for doc in group.docs}
+        findings.extend(_map_findings(_invoke(group, context, fix=False)["results"], by_name))
+    return findings
+
+
+def _fix_groups(
+    batch: list[Document], context: CheckContext
+) -> tuple[dict[Path, str], dict[Path, tuple[str, ...]]]:
+    """Fix a batch in memory: one shim invocation per effective-rule-table
+    group, returning every document's fixed text and the rules whose fixes
+    it received."""
+    texts: dict[Path, str] = {}
+    rules: dict[Path, tuple[str, ...]] = {}
+    for group in _engine_groups(batch, context, fix=True):
+        by_name = {str(doc.absolute_path): doc for doc in group.docs}
+        out = _invoke(group, context, fix=True)
+        for name, text in out["fixed"].items():
+            path = by_name[name].absolute_path
+            texts[path] = text
+            rules[path] = tuple(f"lint.{rule}" for rule in out["applied"][name])
+    return texts, rules
+
+
+def _invoke(group: _EngineGroup, context: CheckContext, *, fix: bool) -> dict:
+    """Run one shim invocation over one effective-rule-table group and
+    return its parsed output.
 
     The payload carries the group's effective markdownlint rule
     configuration (``[global.markdownlint]`` overlaid by the ``[per-file]``
@@ -361,7 +378,6 @@ def _run_group(
     (:func:`md_check.directives.lint_suppression`) instead.
     """
     shim = Path(str(files("md_check").joinpath("shims/markdownlint_lint.mjs")))
-    by_name = {str(doc.absolute_path): doc for doc in group.docs}
     settings: dict = {"config": group.table}
     if context.config.markdownlint.custom_rules:
         settings["customRules"] = context.config.markdownlint.custom_rules
@@ -380,10 +396,7 @@ def _run_group(
         input_path = scratch / "markdownlint_input.json"
         input_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         run_node([str(shim), str(input_path)], TIMEOUT_S)
-        out = json.loads(input_path.with_suffix(".json.out").read_text(encoding="utf-8"))
-    if fix:
-        return {by_name[name].absolute_path: text for name, text in out["fixed"].items()}
-    return _map_findings(out["results"], by_name)
+        return json.loads(input_path.with_suffix(".json.out").read_text(encoding="utf-8"))
 
 
 @dataclass

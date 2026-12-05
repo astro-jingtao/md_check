@@ -9,7 +9,9 @@
 //           "fix": bool }
 // output: { "results": {<name>: [{lineNumber, ruleNames, ruleDescription,
 //                                     errorDetail, errorRange, severity}]},
-//           "fixed": {<name>: <text>} (fix runs only) }
+//           "fixed": {<name>: <text>} (fix runs only),
+//           "applied": {<name>: [<rule name>, ...]} — the rules whose fixes
+//                        each fixed document received, distinct and sorted }
 //
 // The option shapes mirror what markdownlint-cli2 built on top of this same
 // library (pinned versions): customRules entries are module references
@@ -160,14 +162,14 @@ for (const [name, errors] of Object.entries(results)) {
   }));
   if (input.fix) {
     const sup = input.suppress ? input.suppress[name] : undefined;
-    out.fixed = out.fixed || {};
-    out.fixed[name] = applyFixes(
-      input.strings[name],
-      errors.filter(
-        (error) =>
-          error.fixInfo && !(sup && lintSuppressed(sup, error.lineNumber - 1, error.ruleNames[0]))
-      )
+    const fixable = errors.filter(
+      (error) =>
+        error.fixInfo && !(sup && lintSuppressed(sup, error.lineNumber - 1, error.ruleNames[0]))
     );
+    out.fixed = out.fixed || {};
+    out.applied = out.applied || {};
+    out.fixed[name] = applyFixes(input.strings[name], fixable);
+    out.applied[name] = [...new Set(fixable.map((error) => error.ruleNames[0]))].sort();
   }
 }
 writeFileSync(inputPath + ".out", JSON.stringify(out));

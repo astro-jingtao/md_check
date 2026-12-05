@@ -34,6 +34,8 @@ from urllib.parse import unquote
 
 import yaml
 
+from md_check.util import joined
+
 #: Directory names never descended into during directory discovery.
 SKIP_DIRS = frozenset({"node_modules", "__pycache__"})
 
@@ -109,11 +111,7 @@ class FileEncoding:
         """The line-ending styles in words, joined: ``lf``, ``lf and crlf``,
         ``lf, crlf, and cr``."""
         endings = self.endings or {self.newline}
-        names = [LINE_ENDING_NAMES[style] for style in LINE_ENDING_ORDER if style in endings]
-        if len(names) < 2:
-            return "".join(names)
-        separator = " and " if len(names) == 2 else ", and "
-        return ", ".join(names[:-1]) + separator + names[-1]
+        return joined(LINE_ENDING_NAMES[style] for style in LINE_ENDING_ORDER if style in endings)
 
     def describe(self) -> str:
         """The whole spelling in words: ``utf-16-le with a byte-order

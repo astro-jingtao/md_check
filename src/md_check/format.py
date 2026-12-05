@@ -65,6 +65,7 @@ from md_check.providers import content, style_markdownlint
 from md_check.providers.base import CheckContext
 from md_check.providers.content import paragraph_joins
 from md_check.report import emit
+from md_check.util import joined
 
 #: One own formatter: full document text in, full text out (identical when
 #: the formatter changes nothing). Formatters run in registration order,
@@ -213,15 +214,25 @@ def dead_would_format(config: Config) -> list[str]:
     return lines
 
 
-def _apply_own_formatters(docs: list[Document], config: Config) -> list[Document]:
-    """Run every own formatter whose rule the check flow reports for the file."""
+def _apply_own_formatters(
+    docs: list[Document], config: Config, touched: dict[Path, set[str]] | None = None
+) -> list[Document]:
+    """Run every own formatter whose rule the check flow reports for the file.
+
+    ``touched``, when given, collects per document the rules of the own
+    formatters that changed its text.
+    """
     for rule, formatter in OWN_FORMATTERS:
-        docs = [
-            _reparse_if_changed(doc, formatter(doc, config))
-            if _fix_admits(config, doc, rule)
-            else doc
-            for doc in docs
-        ]
+        result: list[Document] = []
+        for doc in docs:
+            if not _fix_admits(config, doc, rule):
+                result.append(doc)
+                continue
+            text = formatter(doc, config)
+            if touched is not None and text != doc.text:
+                touched.setdefault(doc.absolute_path, set()).add(rule)
+            result.append(_reparse_if_changed(doc, text))
+        docs = result
     return docs
 
 
@@ -450,23 +461,32 @@ def _converge(docs: list[Document], context: CheckContext) -> dict[Path, str]:
     fixer passes, each a document re-parsed only when its text changed.
     Returns the final text of every document the fixer was allowed to
     rewrite; a document still changing when the cap is reached is
-    reported per document, and keeps its last text.
+    reported per document with the rules that changed it in the last
+    round — the places to look, and what ``not_format`` vetoes — and
+    keeps its last text.
     """
     config = context.config
     final: dict[Path, str] = {}
     pending = docs
     rounds = 0
     settled = False
+    fixed = style_markdownlint.FixPass()
+    touched: dict[Path, set[str]] = {}
     while pending and rounds < config.format.max_rounds:
         rounds += 1
         fixed = style_markdownlint.fix_documents(pending, context)
-        final.update(fixed)
-        changed = [doc for doc in pending if fixed.get(doc.absolute_path, doc.text) != doc.text]
+        final.update(fixed.texts)
+        changed = [
+            doc for doc in pending if fixed.texts.get(doc.absolute_path, doc.text) != doc.text
+        ]
         if not changed:
             settled = True
             break
-        reparsed = [Document(doc.path, fixed[doc.absolute_path], math=doc.math) for doc in changed]
-        reformatted = _apply_own_formatters(reparsed, config)
+        reparsed = [
+            Document(doc.path, fixed.texts[doc.absolute_path], math=doc.math) for doc in changed
+        ]
+        touched = {}
+        reformatted = _apply_own_formatters(reparsed, config, touched)
         final.update({doc.absolute_path: doc.text for doc in reformatted})
         pending = [
             doc
@@ -474,13 +494,16 @@ def _converge(docs: list[Document], context: CheckContext) -> dict[Path, str]:
             if doc.text != before.text
         ]
     if not settled:
+        cap = config.format.max_rounds
         for doc in pending:
+            rules = sorted(
+                {*fixed.rules.get(doc.absolute_path, ()), *touched.get(doc.absolute_path, ())}
+            )
             context.notify(
                 f"warning: {doc.path} — formatting did not settle within "
-                f"{config.format.max_rounds} round{'' if config.format.max_rounds == 1 else 's'}; "
-                "the own formatters changed it after markdownlint's last pass — run format "
-                "again to continue, or veto one family with not_format if two fixers keep "
-                "undoing each other"
+                f"{cap} round{'' if cap == 1 else 's'}: {joined(rules)} kept "
+                "changing it — run format again to continue, or veto one of them with not_format "
+                "if two fixers keep undoing each other"
             )
     return final
 

@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 import tempfile
+
+
+def joined(names: Iterable[str]) -> str:
+    """Names as one list in words: ``MD009``, ``MD009 and MD047``, or
+    ``MD009, MD047, and MD013``."""
+    names = list(names)
+    if len(names) < 2:
+        return "".join(names)
+    separator = " and " if len(names) == 2 else ", and "
+    return ", ".join(names[:-1]) + separator + names[-1]
 
 
 @contextmanager
