@@ -69,7 +69,8 @@ paragraph_multiline = false           # flag (and format joins) a paragraph writ
 encoding = "*"
 line_ending = "*"
 # How a file without a byte-order mark is read: the codecs tried in order
-# (UTF-8 alone by default). A legacy encoding carries no mark, so declare
+# (UTF-8 alone by default; a byte-order mark names its codec first,
+# whatever this list says). A legacy encoding carries no mark, so declare
 # it — ["utf-8", "gbk"] reads a GBK tree, and a declared `encoding`
 # above then converts it.
 read_encodings = ["utf-8"]

@@ -2,6 +2,7 @@
 
 ## 2026-12-06
 
+- Changed — the encoding fact states the conformance semantic in words: a file conforms to an encoding when md-check can read it as that encoding (judged byte-exactly — that encoding's mark plus its text in its codec), so pure ASCII conforms to every ASCII-superset codec.
 - Added — `mdc format --json`, in every mode (alone, with `--check`, with `--diff`): a `changed` array — each file with its `storage` note when the write-back changes how it is stored and, under `--diff`, its patch — next to `warnings`, the runtime messages verbatim (a file left as written, a file that did not settle, a leftover `.markdownlint*` file); exit codes unchanged. Workflow step 4 says so.
 - Changed — the `mdc format` warning for a file still changing at the `[format] max_rounds` cap names the rules which changed it in the last round (`… did not settle within 10 rounds: <rule> and <rule> kept changing it`): the places to look, and what `not_format` vetoes. Workflow step 4 says so.
 - Changed — a file holding several line-ending styles is named as mixed: the `--diff` storage line says `utf-8, mixed lf and crlf line endings`, and `content.line-ending-mismatch` says the file holds mixed line endings, naming every style.
