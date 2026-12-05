@@ -366,6 +366,28 @@ class TestStorageConventions:
         code, _, err, after = self.format_bytes(tmp_path, capsys, data, ENGINES_OFF)
         assert (code, err, after) == (0, "", data)
 
+    def test_diff_states_the_unified_line_endings_of_a_mixed_file(self, tmp_path, capsys):
+        # No line-ending convention reports the mixed file, yet the text
+        # change spells it CRLF throughout: --diff says so above the hunk.
+        code, out, _, after = self.format_bytes(
+            tmp_path, capsys, b"one\r\ntwo\nthree\r\n", PARAGRAPHS_ON, "--diff"
+        )
+        doc = tmp_path / "doc.md"
+        assert code == 1
+        assert out == (
+            f"{doc}: utf-8, lf, crlf line endings -> utf-8, crlf line endings\n"
+            f"--- {doc}\n+++ {doc}\n@@ -1,3 +1 @@\n-one\n-two\n-three\n+one two three\n"
+        )
+        assert after == b"one\r\ntwo\nthree\r\n"
+
+    def test_diff_is_silent_about_line_endings_of_a_consistent_file(self, tmp_path, capsys):
+        code, out, _, _ = self.format_bytes(
+            tmp_path, capsys, b"one\ntwo\n", PARAGRAPHS_ON, "--diff"
+        )
+        doc = tmp_path / "doc.md"
+        assert code == 1
+        assert out.startswith(f"--- {doc}\n")
+
     def test_conforming_file_is_not_touched(self, tmp_path, capsys):
         data = "# Título\n\nbody 中文 a\n".encode()
         code, _, err, after = self.format_bytes(tmp_path, capsys, data, self.UTF8_LF)

@@ -322,6 +322,13 @@ class _Storage:
         except UnicodeEncodeError:
             return True
 
+    def unifies_mixed_endings(self, original: Document) -> bool:
+        """Whether a write spells ``original``'s mixed line endings one way
+        although no line-ending convention asked for it — the write-back's
+        own rule (any CRLF in the file spells CRLF throughout), which no
+        check reports: a text change alone triggers it."""
+        return not self.line_convention and len(original.encoding.endings) > 1
+
 
 def _target_storage(config: Config, doc: Document) -> _Storage:
     """How a document is written back.
@@ -391,10 +398,14 @@ def _changed_documents(
 
 
 def _format_report(original: Document, storage: _Storage, new: str) -> str:
-    """One document's change for ``--diff``: its storage change in words,
-    then the unified diff of its text when the text changed."""
+    """One document's change for ``--diff``: its storage change in words —
+    a convention's conversion, or the one-way spelling a text change
+    gives a mixed file — then the unified diff of its text when the text
+    changed."""
     report = ""
-    if storage.changes(original):
+    if storage.changes(original) or (
+        new != original.text and storage.unifies_mixed_endings(original)
+    ):
         report += (
             f"{original.path}: {original.encoding.describe()} -> {storage.encoding.describe()}\n"
         )
