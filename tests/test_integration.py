@@ -20,6 +20,7 @@ is fixed by deleting the directory, never by reinstalling over it.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -439,6 +440,15 @@ class TestDiscoveredConfigPolicy:
         assert len(warnings) == 1
         assert ".markdownlint.json" in err
         assert "[per-file]" in warnings[0]  # the warning points at the migration path
+
+    def test_check_json_carries_the_discovered_warning(self, project):
+        code, out, err = project("", self.DISCOVERED, self.DOCS, ["check", "--json", "."])
+        payload = json.loads(out)
+        assert code == 0
+        discovered = [w for w in payload["warnings"] if "warning: discovered" in w]
+        assert len(discovered) == 1
+        assert ".markdownlint.json" in discovered[0]
+        assert "warning: discovered" in err  # stderr keeps the line too
 
     def test_format_fixes_the_discovered_subtree(self, project, tmp_path):
         code, out, err = project("", self.DISCOVERED, self.DOCS, ["format", "--check", "."])

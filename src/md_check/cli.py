@@ -196,14 +196,25 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
         )
         for path in discover(paths, config.files.exclude)
     ]
+    # Under --json the runtime messages also ride the report, verbatim: a
+    # caller reading only stdout still learns which file's findings may be
+    # unreliable. Install announcements stay off this channel — they are
+    # progress, not findings about the documents.
+    warnings: list[str] = []
+
+    def report_and_notify(message: str) -> None:
+        warnings.append(message)
+        notify(message)
+
+    channel = report_and_notify if args.json else notify
     for doc in documents:
         if (problem := doc.decode_problem()) is not None:
-            notify(f"warning: {doc.path} — {problem}; findings on it may be unreliable")
+            channel(f"warning: {doc.path} — {problem}; findings on it may be unreliable")
 
     context = base.CheckContext(
         config=config,
         documents=documents,
-        notify=notify,
+        notify=channel,
         cache_root=root,
         runtimes=runtimes,
     )
@@ -215,7 +226,7 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
     findings = apply_lint_handling(findings, config)
     color = not args.no_color and sys.stdout.isatty()
     if args.json:
-        emit(render_json(findings))
+        emit(render_json(findings, warnings))
     else:
         emit(render_text(findings, color))
     if any(f.severity == Severity.ERROR for f in findings):

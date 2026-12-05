@@ -16,7 +16,7 @@ Checks Markdown documents and reports findings (see [rules.md](rules.md)). Direc
 | `paths` | files or directories to check (default: the current directory) |
 | `--layers LIST` | comma-separated layer subset: `render,reference,lint,content` |
 | `--no-render`, `--no-reference`, `--no-lint`, `--no-content` | skip one layer (cumulative; `--layers` wins when both are given) |
-| `--json` | JSON report on stdout instead of text — `findings` array plus an `errors`/`warnings`/`infos` summary, UTF-8 |
+| `--json` | JSON report on stdout instead of text — `findings` array, a `warnings` array carrying the run's runtime messages verbatim (the `warning:` / `note:` lines the text mode prints on stderr: an undecodable file, a leftover `.markdownlint*` file, a link target that could not be parsed), plus an `errors`/`warnings`/`infos` summary; UTF-8 |
 | `--config FILE` | read this `.md-check.toml` instead of searching upward from the working directory |
 | `--no-color` | disable ANSI severity colors |
 | `--no-runtime-download` | never install npm packages; a missing package stops the run (offline/CI; same as `[runtime] auto_download = false`) |

@@ -101,6 +101,22 @@ class TestFileEncodings:
             "findings on it may be unreliable\n"
         )
 
+    def test_the_warning_also_rides_the_json_report(self, tmp_path, capsys):
+        # A caller reading only stdout still learns which file's findings
+        # may be unreliable; stderr keeps the line too.
+        doc = tmp_path / "doc.md"
+        doc.write_bytes(b"# T\n\n[missing](gone.md)\n" + "中文".encode("gbk") + b"\n")
+        config = tmp_path / "test.toml"
+        config.write_text(ENGINES_OFF, encoding="utf-8")
+        code = main(["--json", "--config", str(config), str(doc)])
+        captured = capsys.readouterr()
+        payload = json.loads(captured.out)
+        line = (
+            f"warning: {doc} — its bytes are not clean utf-8 text; findings on it may be unreliable"
+        )
+        assert (code, payload["warnings"], captured.err) == (1, [line], line + "\n")
+        assert [f["rule"] for f in payload["findings"]] == ["reference.link-missing"]
+
     def test_mark_less_utf16_file_warns_about_nul_bytes(self, tmp_path, capsys):
         # UTF-16 text carrying no byte-order mark reads as UTF-8 with NULs.
         code, _, err = self.check_bytes(tmp_path, capsys, "# T\n".encode("utf-16-le"))
@@ -235,6 +251,7 @@ class TestJsonReport:
         assert payload["summary"]["errors"] == 1
         assert payload["findings"][0]["rule"] == "reference.link-missing"
         assert payload["findings"][0]["severity"] == "error"
+        assert payload["warnings"] == []
 
 
 class TestSeverityOverride:

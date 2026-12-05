@@ -37,6 +37,7 @@ class TestRenderJson:
     def test_json_payload_shape(self):
         payload = json.loads(render_json(sample()))
         assert payload["summary"] == {"errors": 1, "warnings": 1, "infos": 0}
+        assert payload["warnings"] == []
         first = payload["findings"][0]
         assert first == {
             "file": "a.md",
@@ -46,3 +47,10 @@ class TestRenderJson:
             "rule": "render.fence-unclosed",
             "message": "never closed",
         }
+
+    def test_runtime_warnings_ride_the_payload_verbatim(self):
+        line = (
+            "warning: bad.md — its bytes are not clean utf-8 text; findings on it may be unreliable"
+        )
+        payload = json.loads(render_json(sample(), [line]))
+        assert payload["warnings"] == [line]
