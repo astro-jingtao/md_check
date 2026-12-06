@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+from pathlib import Path
 import re
 
 import tomli_w
@@ -35,6 +36,7 @@ import yaml
 
 from md_check.config import (
     ANY_VALUE,
+    Config,
     ContentConfig,
     FrontmatterConfig,
     RequiredTitle,
@@ -56,7 +58,9 @@ from md_check.document import (
     prose_lines,
 )
 from md_check.finding import Finding, Severity
+from md_check.git_eol import GitLineEnding, working_tree_line_endings
 from md_check.providers.base import CheckContext
+from md_check.schema import GIT
 
 RULE_FRONTMATTER_INVALID = "content.frontmatter-invalid"
 RULE_FRONTMATTER_KEY = "content.frontmatter-missing-key"
@@ -208,6 +212,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     section whose glob selects it.
     """
     findings: list[Finding] = []
+    git_endings = git_line_endings(context.config, docs)
     for doc in docs:
         content = effective_content(context.config, str(doc.path))
         findings.extend(_check_frontmatter(doc, content))
@@ -218,8 +223,17 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
         findings.extend(_check_paragraph_multiline(doc, content))
         findings.extend(_check_alt_length(doc, content))
         findings.extend(_check_encoding(doc, content))
-        findings.extend(_check_line_endings(doc, content))
+        findings.extend(_check_line_endings(doc, content, git_endings.get(doc.absolute_path)))
     return findings
+
+
+def git_line_endings(config: Config, docs: list[Document]) -> dict[Path, GitLineEnding]:
+    """The git line ending of every document whose effective ``line_ending``
+    is ``git`` — one lookup for the whole run; empty when none is."""
+    under_git = [doc for doc in docs if effective_content(config, str(doc.path)).line_ending == GIT]
+    if not under_git:
+        return {}
+    return working_tree_line_endings([doc.absolute_path for doc in under_git])
 
 
 def _check_encoding(doc: Document, content: ContentConfig) -> list[Finding]:
@@ -252,24 +266,33 @@ def _check_encoding(doc: Document, content: ContentConfig) -> list[Finding]:
     ]
 
 
-def _check_line_endings(doc: Document, content: ContentConfig) -> list[Finding]:
+def _check_line_endings(
+    doc: Document, content: ContentConfig, git_ending: GitLineEnding | None
+) -> list[Finding]:
     """Flag a document whose lines end in anything but the project's line
     ending; a mixed file is flagged too. A document with no line break at
-    all has none to judge."""
+    all has none to judge. Under ``line_ending = "git"`` the convention is
+    the one git gives the file, its setting named in the message; where git
+    converts nothing (``git_ending`` None) any line ending is accepted."""
     if content.line_ending == ANY_VALUE:
         return []
+    expected, origin = content.line_ending, ""
+    if expected == GIT:
+        if git_ending is None:
+            return []
+        expected, origin = git_ending.style, f" (git: {git_ending.source})"
     endings = doc.encoding.endings
-    if not endings or endings == frozenset({LINE_ENDING_STYLES[content.line_ending]}):
+    if not endings or endings == frozenset({LINE_ENDING_STYLES[expected]}):
         return []
     if doc.encoding.mixed_endings:
         message = (
             f"file holds mixed line endings ({doc.encoding.line_ending_names}); "
-            f"the project line ending is {content.line_ending}"
+            f"the project line ending is {expected}{origin}"
         )
     else:
         message = (
             f"file ends its lines with {doc.encoding.line_ending_names}; "
-            f"the project line ending is {content.line_ending}"
+            f"the project line ending is {expected}{origin}"
         )
     return [
         Finding(

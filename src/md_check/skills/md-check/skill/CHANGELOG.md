@@ -2,6 +2,7 @@
 
 ## 2026-12-06
 
+- Added — `[global.content] line_ending = "git"`: the line-ending convention is the one the repository's git configuration gives each file (`eol` attribute, else `core.eol` for a file git treats as text, else `core.autocrlf = true` meaning CRLF); where git converts nothing, any line ending is accepted. The configuration map says so.
 - Changed — the configuration reference's key entries (default, allowed values, notes) are generated from the configuration table the reader validates against. An unknown config key's error lists the keys the section allows; a rule pattern naming no rule, layer, or markdownlint name is a configuration error (the retired `lint` included); a severity key must be a full rule id (`"markdownlint.MD013"`, never a bare `MD013`).
 - **BREAKING** — markdownlint's layer is named `markdownlint`: rule ids read `markdownlint.MD###`, the flags are `--no-markdownlint` and `--layers markdownlint`, and the layer pattern of `select` / `ignore` / `not_format` is `markdownlint` (`ignore = ["markdownlint"]` turns the rule set off, `not_format = ["markdownlint"]` its fixers). `[global.lint]` keeps its name — it is the rule handling for every rule, md-check's own and markdownlint's. The configuration map, workflow steps 1–4, and the directive facts say so.
 - Changed — the encoding fact states the conformance semantic in words: a file conforms to an encoding when md-check can read it as that encoding (judged byte-exactly — that encoding's mark plus its text in its codec), so pure ASCII conforms to every ASCII-superset codec.

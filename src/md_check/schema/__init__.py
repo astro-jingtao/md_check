@@ -22,6 +22,7 @@ from typing import Any
 
 __all__ = [
     "ANY",
+    "GIT",
     "RULE_PATTERN_VALUES",
     "SECTIONS",
     "Key",
@@ -39,6 +40,10 @@ __all__ = [
 #: every encoding, every line ending is accepted and the two rules report
 #: nothing. It is the default of both — an absent key is this value.
 ANY = "*"
+
+#: The ``line_ending`` spelling that takes the convention from the
+#: repository's git configuration.
+GIT = "git"
 
 
 @dataclass(frozen=True)
@@ -562,7 +567,7 @@ SECTIONS: dict[str, Section] = {
                         Value("crlf", "every line ends with `\\r\\n`"),
                         Value("cr", "every line ends with `\\r`"),
                         Value(
-                            "git",
+                            GIT,
                             "the line ending git gives the file in the working tree: the file's `eol` "
                             "attribute, else its `text` attribute with `core.eol`, else "
                             "`core.autocrlf` — where git converts nothing, any line ending is "

@@ -322,7 +322,7 @@ Content asks whether project rules on the document's content are satisfied. Each
 | `content.paragraph-multiline` | a paragraph written over more than one source line | off — `paragraph_multiline = true` turns it on | yes — own formatter joins the lines, hard breaks kept |
 | `content.image-alt-short` | image alt text shorter than `alt_min_length` | on when `alt_min_length > 0` | — |
 | `content.encoding-mismatch` | a file not stored in the project's declared encoding | on unless `encoding = "*"` (the default) | yes — the write-back stores the file in the declared encoding |
-| `content.line-ending-mismatch` | a file whose lines end in anything but the project's declared line ending, a mixed file included | on unless `line_ending = "*"` (the default) | yes — the write-back spells every line the declared way |
+| `content.line-ending-mismatch` | a file whose lines end in anything but the project's declared line ending, a mixed file included | on unless `line_ending = "*"` (the default) | yes — the write-back spells every line the declared way — under `line_ending = "git"`, the line ending git gives the file |
 
 ### `content.frontmatter-invalid` — built-in
 
@@ -468,11 +468,11 @@ Reported as: `doc.md:1: warn: content.encoding-mismatch: file is utf-16-le with 
 
 ### `content.line-ending-mismatch` — built-in
 
-Flags a document whose lines end in anything but the project's line ending, declared with `[global.content] line_ending`: `lf`, `crlf`, or `cr`. A mixed file — some lines CRLF, others LF — is a mismatch whatever the convention and is reported as mixed, naming every style it holds; a document with no line break at all has none to judge. `*`, the default, accepts any line ending: the rule reports nothing and the write-back keeps the file's own style. Declared, `mdc format` writes a flagged file with the declared line ending throughout, unless `[format] not_format` vetoes the fix. Per file: `[per-file."<glob>".content] line_ending = "crlf"`.
+Flags a document whose lines end in anything but the project's line ending, declared with `[global.content] line_ending`: `lf`, `crlf`, `cr`, or `git`. A mixed file — some lines CRLF, others LF — is a mismatch whatever the convention and is reported as mixed, naming every style it holds; a document with no line break at all has none to judge. `*`, the default, accepts any line ending: the rule reports nothing and the write-back keeps the file's own style. `git` takes the convention from the repository the file sits in, the way git itself decides what to write on checkout: the file's `eol` attribute; else, for a file git treats as text, `core.eol`; else `core.autocrlf = true`, which means CRLF — the finding names the setting that decided (`the project line ending is crlf (git: core.autocrlf=true)`). Where git converts nothing — nothing configured, `core.autocrlf` off or `input` without attributes, a file marked `-text`, or a file outside any repository — any line ending is accepted, as under `*`. Declared, `mdc format` writes a flagged file with the declared line ending throughout, unless `[format] not_format` vetoes the fix; under `git` it writes the line ending git gives the file, so the `--diff` patch applied with `git apply` and the direct write-back agree even where git converts on checkout. Per file: `[per-file."<glob>".content] line_ending = "crlf"`.
 
 ```toml
 [global.content]
 line_ending = "lf"
 ```
 
-Reported as: `doc.md:1: warn: content.line-ending-mismatch: file ends its lines with crlf; the project line ending is lf`; for a mixed file, `doc.md:1: warn: content.line-ending-mismatch: file holds mixed line endings (lf and crlf); the project line ending is lf`.
+Reported as: `doc.md:1: warn: content.line-ending-mismatch: file ends its lines with crlf; the project line ending is lf`; for a mixed file, `doc.md:1: warn: content.line-ending-mismatch: file holds mixed line endings (lf and crlf); the project line ending is lf`; under `line_ending = "git"`, `doc.md:1: warn: content.line-ending-mismatch: file ends its lines with lf; the project line ending is crlf (git: eol attribute)`.

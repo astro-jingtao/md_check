@@ -63,10 +63,12 @@ from md_check.document import (
     split_lf_lines,
 )
 from md_check.finding import rule_admitted
+from md_check.git_eol import GitLineEnding
 from md_check.providers import content, style_markdownlint
 from md_check.providers.base import CheckContext
 from md_check.providers.content import paragraph_joins
 from md_check.report import emit, render_format_json
+from md_check.schema import GIT
 from md_check.util import joined
 
 #: One own formatter: full document text in, full text out (identical when
@@ -278,8 +280,13 @@ def run_format(
         )
         for path in discover(paths, config.files.exclude)
     ]
+    git_endings = content.git_line_endings(config, documents)
     targets = {
-        doc.absolute_path: _Target(doc, _target_storage(config, doc), _patch_path(doc.path))
+        doc.absolute_path: _Target(
+            doc,
+            _target_storage(config, doc, git_endings.get(doc.absolute_path)),
+            _patch_path(doc.path),
+        )
         for doc in documents
     }
     docs = documents
@@ -388,13 +395,17 @@ class _Target:
     patch_path: str
 
 
-def _target_storage(config: Config, doc: Document) -> _Storage:
+def _target_storage(
+    config: Config, doc: Document, git_ending: GitLineEnding | None = None
+) -> _Storage:
     """How a document is written back.
 
     Its own encoding — the mark, codec, and line ending it was read with —
     unless a storage convention applies to it and its fix is admitted: the
     encoding convention names the mark and codec, the line-ending
-    convention the line ending; the other half stays the file's own.
+    convention the line ending; the other half stays the file's own. Under
+    ``line_ending = "git"`` the convention is the line ending git gives the
+    file (``git_ending``); where git converts nothing, no convention applies.
     """
     rules = effective_content(config, str(doc.path))
     bom, codec, newline = doc.encoding.bom, doc.encoding.codec, doc.encoding.newline
@@ -407,8 +418,13 @@ def _target_storage(config: Config, doc: Document) -> _Storage:
     line_convention = rules.line_ending != ANY_VALUE and _fix_admits(
         config, doc, content.RULE_LINE_ENDING
     )
+    style = rules.line_ending
+    if line_convention and style == GIT:
+        # git's convention reaches only the files git converts.
+        line_convention = git_ending is not None
+        style = git_ending.style if git_ending is not None else ""
     if line_convention:
-        newline = LINE_ENDING_STYLES[rules.line_ending]
+        newline = LINE_ENDING_STYLES[style]
     return _Storage(FileEncoding(bom, codec, newline), encoding_convention, line_convention)
 
 

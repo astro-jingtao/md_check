@@ -65,7 +65,9 @@ paragraph_multiline = false           # flag (and format joins) a paragraph writ
 # encoding — "utf-8", "gbk", "utf-16-le" — with "-bom" for the marked form
 # of a UTF codec ("utf-8-bom", "utf-16-le-bom"); a file not stored that way
 # is flagged and mdc format stores it that way, unless [format] not_format
-# vetoes the conversion.
+# vetoes the conversion. line_ending also takes "git": the line ending the
+# repository's git configuration gives the file (eol attribute, else
+# core.eol, else core.autocrlf).
 encoding = "*"
 line_ending = "*"
 # How a file without a byte-order mark is read: the codecs tried in order.
