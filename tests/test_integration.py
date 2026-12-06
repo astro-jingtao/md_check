@@ -204,6 +204,153 @@ class TestLintEngine:
         assert "MD041" not in out
 
 
+CUSTOM_RULE = """export default {
+  names: ["no-banana", "banana"],
+  description: "Bananas are not prose",
+  tags: ["fruit"],
+  parser: "none",
+  function: (params, onError) => {
+    for (const [index, line] of params.lines.entries()) {
+      if (line.includes("banana")) {
+        onError({ lineNumber: index + 1 });
+      }
+    }
+  },
+};
+"""
+
+
+class TestUnknownMarkdownlintKeys:
+    """A markdownlint key naming no rule, alias, or tag stops the run."""
+
+    def run(self, config_text, monkeypatch, runtime_cache, tmp_path, capsys):
+        config = tmp_path / "config.toml"
+        config.write_text(config_text, encoding="utf-8")
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n\ntext\n", encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["--no-color", "--config", str(config), str(doc)])
+        captured = capsys.readouterr()
+        return code, captured.out, captured.err
+
+    def test_a_misspelled_id_stops_the_run_naming_the_near_rules(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # markdownlint would ignore the key: MD01 disables nothing.
+        code, _, err = self.run(
+            "[global.markdownlint]\nMD01 = true\n", monkeypatch, runtime_cache, tmp_path, capsys
+        )
+        assert code == 2
+        # Every rule one insertion, deletion, or substitution away: MD001
+        # (a zero short) and each MD0n1, MD01n rule (a digit short).
+        assert err.endswith(
+            "mdc: config error: markdownlint rule configuration: 'MD01' names no rule, alias, "
+            "or tag — did you mean MD001, MD010 to MD014, MD018 to MD019, MD021, MD031, MD041 "
+            "or MD051?\n"
+        )
+
+    def test_one_near_rule_is_named_alone(self, monkeypatch, runtime_cache, tmp_path, capsys):
+        _, _, err = self.run(
+            "[global.markdownlint]\nMD13 = true\n", monkeypatch, runtime_cache, tmp_path, capsys
+        )
+        assert "did you mean MD013?" in err
+
+    def test_a_retired_wrapper_key_names_no_rule(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        for key in ("noBanner", "outputFormatters", "markdownItPlugins"):
+            code, _, err = self.run(
+                f"[global.markdownlint]\n{key} = true\n",
+                monkeypatch,
+                runtime_cache,
+                tmp_path,
+                capsys,
+            )
+            assert code == 2
+            assert f"'{key}' names no rule, alias, or tag" in err
+            assert "did you mean" not in err
+
+    def test_a_per_file_table_and_an_extends_file_are_covered(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        code, _, err = self.run(
+            '[per-file."*doc.md".markdownlint]\nMD01 = true\n',
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 2
+        assert "'MD01' names no rule" in err
+        (tmp_path / "rules.json").write_text('{"MD01": true}\n', encoding="utf-8")
+        code, _, err = self.run(
+            '[global.markdownlint]\nextends = "rules.json"\n',
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 2
+        assert "'MD01' names no rule" in err
+
+    def test_rule_names_aliases_and_tags_are_known_keys(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        code, _, err = self.run(
+            "[global.markdownlint]\nMD040 = false\nsingle-title = false\nwhitespace = false\n",
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 0
+        assert "names no rule" not in err
+
+    def test_a_custom_rules_names_and_tags_are_known_keys(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8")
+        for key in ("no-banana", "banana", "fruit"):
+            code, _, err = self.run(
+                f'[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\n{key} = true\n',
+                monkeypatch,
+                runtime_cache,
+                tmp_path,
+                capsys,
+            )
+            assert code == 0, key
+            assert "names no rule" not in err
+
+    def test_a_custom_rule_reports_under_its_name(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8")
+        (tmp_path / "doc.md").write_text("# T\n\na banana\n", encoding="utf-8")
+        config = tmp_path / "config.toml"
+        config.write_text(
+            '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\nno-banana = true\n',
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["--no-color", "--config", str(config), str(tmp_path / "doc.md")])
+        assert code == 0
+        assert "markdownlint.no-banana" in capsys.readouterr().out
+
+    def test_a_misspelled_custom_rule_name_stops_the_run(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8")
+        code, _, err = self.run(
+            '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\nno-bananas = true\n',
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 2
+        assert "'no-bananas' names no rule, alias, or tag — did you mean no-banana?" in err
+
+
 class TestMathEngine:
     def test_broken_formula_reported(self, run):
         code, out = run("bad $\\frac{$ here\n")

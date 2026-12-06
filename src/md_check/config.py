@@ -89,14 +89,6 @@ _MARKDOWNLINT_RESERVED_REASONS = {
     "config": "rule settings sit directly in the markdownlint table, not under a config key",
 }
 
-#: Options of the retired markdownlint-cli2 wrapper and of markdownlint's
-#: retired markdown-it parser. No rule carries one of these names, and
-#: markdownlint ignores a configuration key that names no rule — so without
-#: this list a leftover would vanish silently.
-_MARKDOWNLINT_RETIRED_KEYS = frozenset(
-    {"outputFormatters", "noBanner", "noProgress", "showFound", "gitignore", "markdownItPlugins"}
-)
-
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 
@@ -1182,22 +1174,17 @@ def _markdownlint_table(path: Path, table: dict, where: str, *, loading: bool = 
 
     Every key but the loading ones configures a rule and reaches markdownlint
     as written, so md-check vouches only for what it knows: a reserved key
-    is rejected with the md-check job that owns it, a key of the retired
-    wrapper or parser with the reason no rule carries its name (markdownlint
-    ignores a configuration key that names no rule), and — with ``loading``
+    is rejected with the md-check job that owns it, and — with ``loading``
     false, under ``[per-file]`` — a key that loads code for the whole run.
-    Values must be JSON-representable. Whether a key names a rule at all is
-    not judged here: custom rules are loaded later.
+    Values must be JSON-representable. Whether a key names a rule, an
+    alias, or a tag is judged when the rules are loaded, in the shim
+    (:func:`md_check.providers.style_markdownlint._reject_unknown_keys`):
+    a key naming none of them stops the run there.
     """
     for key in table:
         reason = _MARKDOWNLINT_RESERVED_REASONS.get(key)
         if reason is not None:
             raise ConfigError(f"{path}: {where}.{key} is reserved by md-check: {reason}")
-        if key in _MARKDOWNLINT_RETIRED_KEYS:
-            raise ConfigError(
-                f"{path}: {where}.{key} steered the retired markdownlint-cli2 wrapper or "
-                "its markdown-it parser and configures no rule"
-            )
         if not loading and key in MARKDOWNLINT_LOADING_KEYS:
             raise ConfigError(
                 f"{path}: {where}.{key} loads code for the whole run — "

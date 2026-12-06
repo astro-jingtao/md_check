@@ -12,7 +12,13 @@
 //                                     errorDetail, errorRange, severity}]},
 //           "fixed": {<name>: <text>} (fix runs only),
 //           "applied": {<name>: [<rule name>, ...]} — the rules whose fixes
-//                        each fixed document received, distinct and sorted }
+//                        each fixed document received, distinct and sorted,
+//           "ruleNames": [<rule name>, ...] — every rule's first name as
+//                        written, sorted,
+//           "unknownKeys": [<key>, ...] — config keys naming no rule, alias,
+//                           or tag (the library ignores such a key); when
+//                           one exists nothing is linted and only ruleNames
+//                           and unknownKeys are written }
 //
 // The option shapes mirror what markdownlint-cli2 built on top of this same
 // library (pinned versions): customRules entries are module references
@@ -107,6 +113,30 @@ const resolvedConfig = config.extends
   ? await extendConfig(config, path.join(anchor, ".md-check.toml"), [jsonc], fs)
   : config;
 
+// The rules in play: the library's own plus the loaded custom ones, by the
+// name it knows each as (names[0], upper case). Every name and tag of a rule
+// is a valid config key — the library maps an alias or a tag to its rules —
+// and a key that is neither is ignored by it, silently; md-check reports
+// it instead, before anything is linted.
+const ruleList = [...builtinRules, ...(customRules || [])];
+const ruleNames = ruleList.map((rule) => rule.names[0]).sort();
+const validKeys = new Set(["DEFAULT", "EXTENDS"]);
+for (const rule of ruleList) {
+  for (const name of rule.names) {
+    validKeys.add(name.toUpperCase());
+  }
+  for (const tag of rule.tags) {
+    validKeys.add(tag.toUpperCase());
+  }
+}
+const unknownKeys = Object.keys(resolvedConfig).filter((key) => !validKeys.has(key.toUpperCase()));
+const out = { ruleNames };
+if (unknownKeys.length > 0) {
+  out.unknownKeys = unknownKeys;
+  writeFileSync(inputPath + ".out", JSON.stringify(out));
+  process.exit(0);
+}
+
 // A narrow selection: every rule outside "settings.only" is turned off with
 // an explicit false entry placed last. It has to be an entry per rule, not
 // "default: false" plus enables — the library reads a settings object
@@ -117,7 +147,6 @@ const resolvedConfig = config.extends
 let lintConfig = resolvedConfig;
 if (Array.isArray(settings.only)) {
   const only = new Set(settings.only.map((name) => String(name).toUpperCase()));
-  const ruleNames = [...builtinRules, ...(customRules || [])].map((rule) => rule.names[0].toUpperCase());
   lintConfig = { ...resolvedConfig };
   for (const ruleName of ruleNames) {
     if (!only.has(ruleName)) {
@@ -177,9 +206,11 @@ const results = await lint({
   noInlineConfig: true,
 });
 
-const out = { results: {} };
+const resultsOut = {};
+const fixed = {};
+const applied = {};
 for (const [name, errors] of Object.entries(results)) {
-  out.results[name] = errors.map((error) => ({
+  resultsOut[name] = errors.map((error) => ({
     lineNumber: error.lineNumber,
     ruleNames: error.ruleNames,
     ruleDescription: error.ruleDescription,
@@ -193,10 +224,11 @@ for (const [name, errors] of Object.entries(results)) {
       (error) =>
         error.fixInfo && !(sup && directiveSuppresses(sup, error.lineNumber - 1, error.ruleNames[0]))
     );
-    out.fixed = out.fixed || {};
-    out.applied = out.applied || {};
-    out.fixed[name] = applyFixes(input.strings[name], fixable);
-    out.applied[name] = [...new Set(fixable.map((error) => error.ruleNames[0]))].sort();
+    fixed[name] = applyFixes(input.strings[name], fixable);
+    applied[name] = [...new Set(fixable.map((error) => error.ruleNames[0]))].sort();
   }
 }
-writeFileSync(inputPath + ".out", JSON.stringify(out));
+writeFileSync(
+  inputPath + ".out",
+  JSON.stringify(input.fix ? { ...out, results: resultsOut, fixed, applied } : { ...out, results: resultsOut })
+);

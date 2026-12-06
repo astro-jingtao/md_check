@@ -519,10 +519,6 @@ class TestInvalidValues:
             ),
             ('[global.markdownlint]\ncustomRules = "./rule.mjs"\n', "must be a list"),
             ('[global.markdownlint]\nmodulePaths = "node_modules"\n', "must be a list"),
-            (
-                "[global.markdownlint]\nnoBanner = true\n",
-                "steered the retired markdownlint-cli2 wrapper",
-            ),
             ("[global.markdownlint.config]\nMD013 = false\n", "reserved by md-check"),
             ('[per-file."x.md".content]\nforbidden = ["x"]\n', "unknown keys"),
             ('[per-file."x.md".content]\nalt_min_length = -1\n', ">= 0"),
@@ -727,15 +723,6 @@ class TestMarkdownlintEmbed:
         assert config.markdownlint.module_paths == [f"{base}/node_modules"]
         assert config.markdownlint.config == {}
 
-    def test_markdown_it_plugins_rejected(self, tmp_path):
-        # markdownItPlugins fed the markdown-it parser markdownlint no
-        # longer uses; no rule carries the name, so markdownlint would
-        # ignore the key.
-        with pytest.raises(ConfigError, match="configures no rule"):
-            load(
-                tmp_path, '[global.markdownlint]\nmarkdownItPlugins = [["markdown-it-footnote"]]\n'
-            )
-
     def test_reserved_keys_rejected(self, tmp_path):
         for key in (
             "fix",
@@ -749,19 +736,14 @@ class TestMarkdownlintEmbed:
             with pytest.raises(ConfigError, match="reserved"):
                 load(tmp_path, f"[global.markdownlint]\n{key} = true\n")
 
-    def test_retired_wrapper_keys_rejected(self, tmp_path):
-        # Keys that only steered markdownlint-cli2's console output or file
-        # discovery went with the wrapper; markdownlint ignores a key that
-        # names no rule, so md-check rejects them by name.
-        for key in ("outputFormatters", "noBanner", "noProgress", "showFound", "gitignore"):
-            with pytest.raises(ConfigError, match="steered the retired markdownlint-cli2 wrapper"):
-                load(tmp_path, f"[global.markdownlint]\n{key} = true\n")
-
-    def test_custom_rule_settings_pass_through(self, tmp_path):
-        # A key md-check does not know is a rule's setting — a custom rule's
-        # name cannot be told from a misspelling before the rules load.
+    def test_any_other_key_passes_through_to_the_rules(self, tmp_path):
+        # Whether a key names a rule is judged once the rules load — a
+        # custom rule's name cannot be told from a misspelling before that
+        # (tests/test_integration.py covers the rejection).
         config = load(tmp_path, "[global.markdownlint]\ntitlecase = { keep_whitespace = true }\n")
         assert config.markdownlint.config == {"titlecase": {"keep_whitespace": True}}
+        config = load(tmp_path, "[global.markdownlint]\nnoBanner = true\n")
+        assert config.markdownlint.config == {"noBanner": True}
 
     def test_toml_date_rejected(self, tmp_path):
         with pytest.raises(ConfigError, match="not representable in JSON"):

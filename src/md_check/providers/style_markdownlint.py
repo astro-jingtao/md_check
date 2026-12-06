@@ -1,7 +1,8 @@
 """markdownlint backend: the markdownlint library over all documents, mapped to Findings.
 
 markdownlint (the npm library) is the one rule set md-check does not
-implement itself: its rules form the ``lint`` layer and are driven directly
+implement itself: its rules form the ``markdownlint`` layer and are driven
+directly
 through a package shim. Documents pass as strings keyed by caller-chosen
 names, the rule configuration passes as a plain object, and results come
 back under those same names — no generated config files, no file discovery,
@@ -9,7 +10,9 @@ no formatter round-trip. The ``[global.markdownlint]`` settings (rule
 configuration, customRules, modulePaths), overlaid by the matching
 ``[per-file]`` tables, reach the library with the semantics they always
 had: module references resolve against the ``.md-check.toml`` directory
-(plus ``modulePaths``), and ``extends`` targets parse as JSONC. Front
+(plus ``modulePaths``), and ``extends`` targets parse as JSONC. A key
+naming no rule, alias, or tag stops the run — the library would ignore it
+(:func:`_reject_unknown_keys`). Front
 matter needs no setting: the library's built-in default strips the
 ``---``/``+++``/``{`` block shapes md-check itself detects. Project-level
 ``.markdownlint*`` files are not read — the embedded settings are the rule
@@ -44,9 +47,11 @@ from dataclasses import dataclass, field
 from importlib.resources import files
 import json
 from pathlib import Path
+import re
 
 from md_check.config import (
     Config,
+    ConfigError,
     EffectiveLint,
     FormatConfig,
     effective_lint,
@@ -394,7 +399,74 @@ def _invoke(group: _EngineGroup, context: CheckContext, *, fix: bool) -> dict:
         input_path = scratch / "markdownlint_input.json"
         input_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         run_node([str(shim), str(input_path)], TIMEOUT_S)
-        return json.loads(input_path.with_suffix(".json.out").read_text(encoding="utf-8"))
+        out = json.loads(input_path.with_suffix(".json.out").read_text(encoding="utf-8"))
+        _reject_unknown_keys(out)
+        return out
+
+
+def _reject_unknown_keys(out: dict) -> None:
+    """Stop the run when the rule configuration names no rule with a key.
+
+    The library ignores such a key silently (``MD01`` disables nothing), so
+    the shim reports them before linting; the error names each key with the
+    rule names one edit away.
+    """
+    unknown = out.get("unknownKeys")
+    if not unknown:
+        return
+    names = sorted(out["ruleNames"])
+    raise ConfigError(
+        "markdownlint rule configuration: "
+        + "; ".join(
+            f"{key!r} names no rule, alias, or tag{_did_you_mean(key, names)}" for key in unknown
+        )
+    )
+
+
+def _did_you_mean(key: str, names: list[str]) -> str:
+    """The hint for a key naming no rule: the rules one edit away, or none."""
+    upper = key.upper()
+    close = [name for name in names if _one_edit_apart(upper, name.upper())]
+    if not close:
+        return ""
+    return f" — did you mean {_spelled(close)}?"
+
+
+def _one_edit_apart(a: str, b: str) -> bool:
+    """True when one insertion, deletion, or substitution turns ``a`` into ``b``."""
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b, strict=True)) == 1
+    short, long_ = (a, b) if len(a) < len(b) else (b, a)
+    return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
+
+
+_NUMBERED_NAME_RE = re.compile(r"^([A-Z]+\D*?)(\d+)$")
+
+
+def _spelled(names: list[str]) -> str:
+    """Candidate names in words; numbered names in a row run together.
+
+    ``MD01`` is one digit short of ten rules, and ``MD010 to MD019`` says so
+    better than the ten names.
+    """
+    groups: list[str] = []
+    index = 0
+    while index < len(names):
+        last = index
+        match = _NUMBERED_NAME_RE.match(names[index])
+        if match:
+            stem, digits = match.groups()
+            number = int(digits)
+            while (
+                last + 1 < len(names) and names[last + 1] == f"{stem}{number + 1:0{len(digits)}d}"
+            ):
+                last += 1
+                number += 1
+        groups.append(names[index] if last == index else f"{names[index]} to {names[last]}")
+        index = last + 1
+    return ", ".join(groups[:-1]) + " or " + groups[-1] if len(groups) > 1 else groups[0]
 
 
 @dataclass
