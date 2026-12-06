@@ -325,7 +325,7 @@ ignore = ["MD013", "content.forbidden-word"]
 [global.lint.severity]
 "reference.anchor-missing" = "error"
 [global.markdownlint]
-extends = "lint.jsonc"
+extends = "rules.jsonc"
 customRules = ["./rules/own.mjs"]
 
 [per-file."docs/legacy/*.md".lint]
@@ -342,7 +342,7 @@ url_check = false
 """,
         )
         assert config.render.math_engine is False
-        assert config.markdownlint.config["extends"].endswith("lint.jsonc")
+        assert config.markdownlint.config["extends"].endswith("rules.jsonc")
         assert config.markdownlint.custom_rules == [
             (tmp_path / "rules" / "own.mjs").resolve().as_posix()
         ]
@@ -616,12 +616,12 @@ class TestMarkdownlintEmbed:
         assert config.markdownlint == MarkdownlintConfig()
 
     def test_extends_relative_resolves_against_config_dir(self, tmp_path):
-        config = load(tmp_path, '[global.markdownlint]\nextends = "lint.jsonc"\n')
-        expected = (tmp_path / "lint.jsonc").resolve().as_posix()
+        config = load(tmp_path, '[global.markdownlint]\nextends = "rules.jsonc"\n')
+        expected = (tmp_path / "rules.jsonc").resolve().as_posix()
         assert config.markdownlint.config["extends"] == expected
 
     def test_extends_absolute_and_list_forms(self, tmp_path):
-        absolute = (tmp_path / "elsewhere" / "lint.json").resolve().as_posix()
+        absolute = (tmp_path / "elsewhere" / "rules.json").resolve().as_posix()
         config = load(tmp_path, f'[global.markdownlint]\nextends = ["{absolute}", "shared.json"]\n')
         extends = config.markdownlint.config["extends"]
         assert extends == [absolute, (tmp_path / "shared.json").resolve().as_posix()]
