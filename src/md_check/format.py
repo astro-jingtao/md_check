@@ -27,9 +27,9 @@ md-check holds is not what the file says, and a rewrite would spell the
 difference into it.
 
 markdownlint fixes only what the check flow would report from it: rules
-the effective ``ignore`` vetoes are disabled for the fix, and a ``select``
-narrower than markdownlint's layer is translated for markdownlint as
-disable-all-then-enable, so exactly the selected rules fix.
+the effective ``ignore`` vetoes are disabled for the fix, and under a
+``select`` narrower than markdownlint's layer the shim turns every other
+rule off, so exactly the selected rules fix.
 
 Leftover ``.markdownlint*`` files from earlier setups are not read by
 either flow; each distinct one earns a warning pointing at the migration

@@ -616,6 +616,32 @@ class TestDiscoveredConfigPolicy:
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "keep\n"
 
+    def test_narrow_select_is_not_undone_by_a_rule_settings_object(self, run_format, tmp_path):
+        # A rule's options used to read as an enable — the library takes a
+        # settings object as an enabled rule whatever "default" says — so a
+        # select of MD047 alone still trimmed trailing spaces under
+        # br_spaces = 2. Now every rule outside the selection is off.
+        config = tmp_path / "settings.toml"
+        config.write_text(
+            '[global.lint]\nselect = ["MD047"]\n[global.markdownlint]\nMD009 = { br_spaces = 2 }\n',
+            encoding="utf-8",
+        )
+        code, _, _ = run_format("# Title\n\nsome text   ", extra_args=["--config", str(config)])
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text   \n"
+
+    def test_narrow_select_leaves_a_rule_the_user_disabled_alone(self, run_format, tmp_path):
+        config = tmp_path / "off.toml"
+        config.write_text(
+            '[global.lint]\nselect = ["MD047"]\n[global.markdownlint]\ndefault = false\n',
+            encoding="utf-8",
+        )
+        code, _, _ = run_format("# Title\n\nsome text", extra_args=["--config", str(config)])
+        assert code == 0
+        # The check flow reports nothing from MD047 — the user's table turns
+        # the rule off — so the fixer leaves the missing final newline alone.
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text"
+
     def test_content_rewriting_rule_not_fixed_by_default(self, run_format, tmp_path):
         code, _, _ = run_format("# Title\n\nsome text   \n\n```\n\ttabbed code\n```\n")
         assert code == 0

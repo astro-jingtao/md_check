@@ -190,16 +190,18 @@ def fix_documents(docs: list[Document], context: CheckContext) -> FixPass:
 
     The fixer runs under the project's stated selection, translated: every
     exact markdownlint id the effective ``ignore`` lists veto is disabled
-    for the fix, and a select narrower than markdownlint's whole layer is
-    translated disable-all-then-enable
-    (:func:`_narrow_select_translation`), so exactly its rules fix. The
-    format flow's own constraints translate just as exactly —
+    for the fix, and under a select narrower than markdownlint's whole
+    layer the shim turns off every rule but the ids the selection admits
+    (the group's ``only`` list), so exactly its rules fix — a selected
+    rule keeps the enabling and the settings the user's table gives it.
+    The format flow's own constraints translate just as exactly —
     :data:`FIX_OFF_RULES` the ``would_format`` list does not name are
     disabled, and so are the exact ids ``not_format`` vetoes; a layer-level
-    veto (``lint``, ``all``) skips fixing entirely — exact, because only
-    exact ids, layer prefixes, and ``all`` can match a markdownlint rule.
-    Files whose fixes remain after the run — every rule's fix is partial by
-    design — are the check flow's findings, not a format failure.
+    veto (``markdownlint``, ``all``) skips fixing entirely — exact, because
+    only exact ids, layer prefixes, and ``all`` can match a markdownlint
+    rule. Files whose fixes remain after the run — every rule's fix is
+    partial by design — are the check flow's findings, not a format
+    failure.
 
     Raises
     ------
@@ -249,8 +251,9 @@ def _fixable(docs: list[Document], config: Config) -> list[Document]:
 
     A select that admits markdownlint's whole layer needs no translation; a
     narrower one must name at least one markdownlint id the selection still
-    admits — the narrow translation enables ids, so a select whose every id
-    is ignore-vetoed leaves markdownlint nothing it may fix.
+    admits — the shim turns off every rule but the selected ids, so a
+    select whose every id is ignore-vetoed leaves markdownlint nothing it
+    may fix.
     """
 
     def fixable(doc: Document) -> bool:
@@ -265,7 +268,7 @@ def _fixable(docs: list[Document], config: Config) -> list[Document]:
 def _selected_engine_ids(rules: EffectiveLint) -> set[str]:
     """The exact markdownlint ids a selection admits (bare or layer-prefixed).
 
-    Only exact ids translate to markdownlint enables: layer prefixes and
+    Only exact ids translate to markdownlint rule names: layer prefixes and
     ``all`` are full spellings, and a partial id matches no rule at check
     level either (:func:`rule_matches` matches at dot boundaries only).
     """
@@ -279,29 +282,12 @@ def _selected_engine_ids(rules: EffectiveLint) -> set[str]:
     return ids
 
 
-def _narrow_select_translation(rules: EffectiveLint, user_table: dict) -> dict:
-    """The markdownlint-side table of a select narrower than markdownlint's
-    whole layer.
-
-    Every rule markdownlint enables by default is turned off, then exactly
-    the ids the selection admits are turned back on — a translation that
-    needs no list of markdownlint's rules. An enabled id keeps the user's
-    rule settings when there are any (``user_table`` = the file's effective
-    markdownlint rule configuration): markdownlint reads a settings object
-    as an enabled rule with options, so the fix runs under the parameters
-    the check sees, and a rule the user disabled stays disabled.
-    """
-    table: dict = {"default": False}
-    for rule_id in _selected_engine_ids(rules):
-        table[rule_id] = user_table.get(rule_id, True)
-    return table
-
-
 def _select_admits_all(select: list[str]) -> bool:
     """True when a select list admits every markdownlint rule.
 
-    ``["all"]`` and markdownlint-only spellings (``lint``, ``markdownlint.``) admit
-    markdownlint's whole layer; anything else narrows to specific rules.
+    ``["all"]`` and markdownlint-only spellings (``markdownlint``,
+    ``markdownlint.``) admit markdownlint's whole layer; anything else
+    narrows to specific rules.
     """
     return "all" in select or all(
         pattern in ("markdownlint", "markdownlint.") for pattern in select
@@ -376,10 +362,13 @@ def _invoke(group: _EngineGroup, context: CheckContext, *, fix: bool) -> dict:
     tables and the fix translations) together with the two loading keys,
     plus the documents as strings keyed by their absolute paths — the keys
     the results come back under, so mapping findings onto documents is a
-    dictionary lookup with no path resolution at all. The shim always runs
-    the library with ``noInlineConfig``: markdownlint's own
-    ``markdownlint-disable`` comments are inert on both flows, and a fix
-    run filters its errors through the ``md-check-`` directive state
+    dictionary lookup with no path resolution at all. A fix run under a
+    narrow selection adds the group's ``only`` list (the uppercase rule
+    names the selection admits): the shim turns every other rule off after
+    resolving the table. The shim always runs the library with
+    ``noInlineConfig``: markdownlint's own ``markdownlint-disable``
+    comments are inert on both flows, and a fix run filters its errors
+    through the ``md-check-`` directive state
     (:func:`md_check.directives.markdownlint_suppression`) instead.
     """
     shim = Path(str(files("md_check").joinpath("shims/markdownlint_lint.mjs")))
@@ -388,6 +377,8 @@ def _invoke(group: _EngineGroup, context: CheckContext, *, fix: bool) -> dict:
         settings["customRules"] = context.config.markdownlint.custom_rules
     if context.config.markdownlint.module_paths:
         settings["modulePaths"] = context.config.markdownlint.module_paths
+    if group.only is not None:
+        settings["only"] = group.only
     payload = {
         "packageDir": str(context.runtimes["markdownlint"]),
         "anchor": str(_run_root(context.config)),
@@ -413,6 +404,10 @@ class _EngineGroup:
     docs: list[Document]
     #: The effective rule configuration, the fix translations included.
     table: dict
+    #: Under a select narrower than markdownlint's layer (fix runs only):
+    #: the uppercase rule names the selection admits — the shim turns every
+    #: other rule off. None when the whole layer is admitted.
+    only: list[str] | None = None
 
 
 def _engine_groups(batch: list[Document], context: CheckContext, fix: bool) -> list[_EngineGroup]:
@@ -423,29 +418,32 @@ def _engine_groups(batch: list[Document], context: CheckContext, fix: bool) -> l
     overlaid by every ``[per-file]`` table whose glob selects the file, a
     later section's rule id replacing an earlier one's). With ``fix``, the
     file's exact-id ignore vetoes and the format constraints' disables join
-    the table, and a select narrower than markdownlint's layer is translated
-    disable-all-then-enable (:func:`_narrow_select_translation`), so the
-    fixer runs under the selection the check flow applies. The table rides
-    the payload's ``settings.config``, never markdownlint's ``overrides``
+    the table, and a select narrower than markdownlint's layer becomes the
+    group's ``only`` list (:func:`_selected_engine_ids`), so the fixer runs
+    under the selection the check flow applies. The table rides the
+    payload's ``settings.config``, never markdownlint's ``overrides``
     config key: override filters are globs matched against each file's
     path, a spelling md-check cannot know, since ``[per-file]`` globs
     select by md-check's own match and no relative spelling exists across
     drives.
     """
-    grouped: dict[str, tuple[dict, list[Document]]] = {}
+    grouped: dict[str, tuple[dict, list[str] | None, list[Document]]] = {}
     for doc in batch:
         rules = effective_lint(context.config, str(doc.path))
         table = effective_markdownlint(context.config, str(doc.path))
+        only: list[str] | None = None
         if fix:
             if not _select_admits_all(rules.select):
-                table = {**table, **_narrow_select_translation(rules, table)}
+                only = sorted(_selected_engine_ids(rules))
             table.update(_disabled_ids(rules.ignore))
             table.update(_format_disables(context.config.format))
-        key = json.dumps(table, sort_keys=True)
+        key = json.dumps([table, only], sort_keys=True)
         if key not in grouped:
-            grouped[key] = (table, [])
-        grouped[key][1].append(doc)
-    return [_EngineGroup(docs=docs, table=table) for table, docs in grouped.values()]
+            grouped[key] = (table, only, [])
+        grouped[key][2].append(doc)
+    return [
+        _EngineGroup(docs=docs, table=table, only=only) for table, only, docs in grouped.values()
+    ]
 
 
 def _map_findings(results: dict[str, list[dict]], by_name: dict[str, Document]) -> list[Finding]:

@@ -2,6 +2,7 @@
 
 ## 2026-12-06
 
+- Fixed — `mdc format` under a `select` narrower than markdownlint's layer: a rule's settings object no longer re-enables that rule's fixer (`select = ["MD047"]` with `MD009 = { br_spaces = 2 }` trimmed trailing spaces the check never reported); exactly the selected rules fix, and a rule the `[global.markdownlint]` table disables stays disabled.
 - Added — `forbidden_words` groups take a `languages` entry: the presets a language's writing uses (`EN`, `ZH`), banned — or, with a leading `!`, everything outside them, one finding per run of adjacent characters; `["!(EN+ZH)"]` flags a hand-typed `α` or a pasted `→` in prose while math and code spans pass. The configuration map says so.
 - Added — `[global.content] line_ending = "git"`: the line-ending convention is the one the repository's git configuration gives each file (`eol` attribute, else `core.eol` for a file git treats as text, else `core.autocrlf = true` meaning CRLF); where git converts nothing, any line ending is accepted. The configuration map says so.
 - Changed — the configuration reference's key entries (default, allowed values, notes) are generated from the configuration table the reader validates against. An unknown config key's error lists the keys the section allows; a rule pattern naming no rule, layer, or markdownlint name is a configuration error (the retired `lint` included); a severity key must be a full rule id (`"markdownlint.MD013"`, never a bare `MD013`).

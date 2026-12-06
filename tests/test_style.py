@@ -92,20 +92,18 @@ class TestEngineGroups:
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=False)
         assert group.table == {"MD013": {"line_length": 100}, "MD040": False}
 
-    def test_narrow_select_translates_disable_all_and_enable(self, tmp_path):
+    def test_narrow_select_becomes_the_only_list_and_the_table_stays(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
         config.lint.select = ["markdownlint.MD047"]
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
-        assert group.table == {
-            "default": False,
-            "MD047": True,
-            "MD010": False,
-            "MD014": False,
-            "MD044": False,
-        }
+        # The user's table is not rewritten (no "default": False, no
+        # enables): the selection rides the group's `only` list, and only
+        # the ignore vetoes and the format disables join the table.
+        assert group.only == ["MD047"]
+        assert group.table == {"MD010": False, "MD014": False, "MD044": False}
 
-    def test_narrow_select_enable_keeps_rule_settings(self, tmp_path):
+    def test_narrow_select_keeps_the_user_rule_settings(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
         config.lint.select = ["MD013"]
@@ -116,28 +114,48 @@ class TestEngineGroups:
             )
         }
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
-        assert group.table == {
-            "default": False,
-            "MD013": {"line_length": 33},  # the per-file table wins over the global one
+        assert group.only == ["MD013"]
+        assert group.table == {  # the per-file table wins over the global one
+            "MD013": {"line_length": 33},
             "MD010": False,
             "MD014": False,
             "MD044": False,
         }
 
-    def test_narrow_select_ignore_veto_drops_the_enable(self, tmp_path):
+    def test_narrow_select_ignore_veto_drops_the_id_from_only(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
         config.lint.select = ["MD013", "MD047"]
         config.lint.ignore = ["MD013"]
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
+        assert group.only == ["MD047"]
         assert group.table == {
-            "default": False,
-            "MD047": True,
-            "MD013": False,  # the ignore veto lands after the enable
+            "MD013": False,  # the ignore veto lands on the table
             "MD010": False,
             "MD014": False,
             "MD044": False,
         }
+
+    def test_the_whole_layer_leaves_only_unset(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "x\n")
+        config = Config()
+        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
+        assert group.only is None
+        config.lint.select = ["markdownlint"]
+        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
+        assert group.only is None
+
+    def test_groups_differ_by_only_list(self, tmp_path):
+        a = write_doc(tmp_path, "a.md", "x\n")
+        b = write_doc(tmp_path, "b.md", "x\n")
+        config = Config()
+        config.lint.select = ["markdownlint"]
+        config.per_file = {"*a.md": PerFileRules(lint=LintOverrides(select=["MD047"]))}
+        groups = _engine_groups([a, b], make_context(tmp_path, config=config), fix=True)
+        assert [(g.only, g.docs) for g in groups] == [
+            (["MD047"], [a]),
+            (None, [b]),
+        ]
 
 
 class TestFixable:

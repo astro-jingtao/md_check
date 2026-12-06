@@ -38,7 +38,7 @@ A markdownlint fix can uncover own-formatter work — MD009 stripping the traili
 
 What fixes by default: both own formatters and every markdownlint fixer except MD010, MD014, and MD044 — three fixers that rewrite content by design, off until `[format] would_format` names them. `[format] not_format` vetoes any fix while the check keeps reporting; the `[format]` keys are documented in [config.md](config.md#format--format-flow). A `would_format` entry that cannot deliver — the named rule's fix is off anyway — prints a warning when format starts.
 
-markdownlint's fixes follow the check selection exactly: rules the effective `ignore` vetoes are not fixed, and a `select` narrower than markdownlint's whole layer is translated for markdownlint as disable-all-then-enable — `default: false` plus one enable per selected rule — so exactly the selected rules fix. A selected rule's markdownlint settings ride its enable unchanged: the fix runs under the parameters the check sees.
+markdownlint's fixes follow the check selection exactly: rules the effective `ignore` vetoes are not fixed, and under a `select` narrower than markdownlint's whole layer every other markdownlint rule — built-in or custom — is turned off for the fix run, so exactly the selected rules fix. A selected rule keeps the enabling and the settings `[global.markdownlint]` gives it: the fix runs under the parameters the check sees, and a rule that table disables stays disabled.
 
 Leftover `.markdownlint*` files are read by neither flow: the embedded settings govern every document, and each distinct leftover earns a warning pointing at `[global.markdownlint]` and `[per-file."<glob>".markdownlint]` as the migration path (see [config.md](config.md#globalmarkdownlint--markdownlint-rule-settings)).
 

@@ -3,7 +3,8 @@
 // file discovery: documents arrive as strings keyed by caller-chosen names
 // and results come back under the same names.
 // input:  { "packageDir": "<npm prefix>", "anchor": "<config file's dir>",
-//           "settings": {"config": <rule table>, "customRules"?, "modulePaths"?},
+//           "settings": {"config": <rule table>, "customRules"?, "modulePaths"?,
+//                         "only"?: [<uppercase rule name>, ...]},
 //           "strings": {<name>: <text>},
 //           "suppress": {<name>: <markdownlint_suppression payload>} (fix runs only),
 //           "fix": bool }
@@ -24,6 +25,9 @@
 // fix translations) are resolved with the library's extendConfig against
 // the anchor directory and parse as JSONC (a comment- and trailing-comma-
 // tolerant JSON superset).
+// "settings.only" (fix runs only) is the selection narrowed to markdownlint
+// rule names: every other rule, built-in or custom, is turned off after the
+// table is resolved — see the note next to that step.
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -41,6 +45,9 @@ const { applyFixes, resolveModule } = await import(
 );
 const { lint, extendConfig } = await import(
   pathToFileURL(path.join(libraryDir, "lib", "exports-promise.mjs"))
+);
+const { default: builtinRules } = await import(
+  pathToFileURL(path.join(libraryDir, "lib", "rules.mjs"))
 );
 const { parse: jsoncParse, printParseErrorCode } = require(
   path.join(packageDir, "node_modules", "jsonc-parser")
@@ -100,6 +107,26 @@ const resolvedConfig = config.extends
   ? await extendConfig(config, path.join(anchor, ".md-check.toml"), [jsonc], fs)
   : config;
 
+// A narrow selection: every rule outside "settings.only" is turned off with
+// an explicit false entry placed last. It has to be an entry per rule, not
+// "default: false" plus enables — the library reads a settings object
+// without "enabled" as an enabled rule whatever "default" says, so a rule's
+// options ({ "MD009": { "br_spaces": 2 } }) would switch it back on — and
+// it has to come last because the library applies entries in object order,
+// so an alias or tag entry earlier in the table may have enabled the rule.
+let lintConfig = resolvedConfig;
+if (Array.isArray(settings.only)) {
+  const only = new Set(settings.only.map((name) => String(name).toUpperCase()));
+  const ruleNames = [...builtinRules, ...(customRules || [])].map((rule) => rule.names[0].toUpperCase());
+  lintConfig = { ...resolvedConfig };
+  for (const ruleName of ruleNames) {
+    if (!only.has(ruleName)) {
+      delete lintConfig[ruleName];
+      lintConfig[ruleName] = false;
+    }
+  }
+}
+
 // md-check- directive evaluation, mirroring md_check.finding.rule_matches
 // and md_check.directives.Suppression.suppressed: a pattern matches a rule
 // id exactly, as a layer prefix, as a bare name under any layer, or as the
@@ -142,7 +169,7 @@ const directiveSuppresses = (sup, line, ruleName) => {
 
 const results = await lint({
   strings: input.strings,
-  config: resolvedConfig,
+  config: lintConfig,
   customRules,
   handleRuleFailures: true,
   // md-check- directives govern suppression on both flows alike; markdownlint's
