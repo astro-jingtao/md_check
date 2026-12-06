@@ -1,0 +1,106 @@
+"""Language presets for ``forbidden_words``: which characters a language's writing uses.
+
+A ``languages`` entry of a ``forbidden_words`` group names one or more
+presets. ``EN`` bans the preset's characters. ``!(EN+ZH)`` bans every
+non-whitespace character *outside* the presets named — the way to say
+"only these languages" under a key whose meaning is "forbidden" — so a
+hand-typed Greek letter is flagged where the same letter inside math
+(``$\\alpha$``, masked) or a code span passes. Each entry compiles to one
+character class and matches a run of adjacent characters.
+
+A preset covers what a keyboard for that language types. ``EN`` is the
+printable ASCII keyboard plus the Latin script's accented letters (``é``
+in ``café`` is English writing); curly quotes, long dashes, the ellipsis,
+and the symbol-palette signs — arrow, less-or-equal, plus-minus, the
+multiplication sign — have no key on it and count as marks, produced by a
+symbol picker or an agent rather than a keyboard. ``ZH`` adds the
+punctuation a Chinese input method produces — curly quotes, the em dash,
+and the ellipsis among it, so under ``!(EN+ZH)`` they pass.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+#: The presets, each the source of a regular-expression character class:
+#: the characters the language's writing uses.
+PRESETS: dict[str, str] = {
+    "EN": (
+        r"\t\x20-\x7e"  # the printable ASCII keyboard
+        r"\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff"  # Latin-1 letters (the multiplication and division signs excluded)
+        r"\u0100-\u024f\u1e00-\u1eff"  # Latin Extended-A, -B, Additional
+        r"\u0300-\u036f"  # combining diacritical marks
+    ),
+    "ZH": (
+        r"\u00b7\u2014\u2018-\u201d\u2026"  # 间隔号, 破折号, quotes, 省略号
+        r"\u3000-\u303f"  # CJK symbols and punctuation: 、。「」『』【】《》
+        r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"  # Han: extension A, unified, compatibility
+        r"\uff00-\uffef"  # half-width and full-width forms (letters, digits, punctuation)
+        r"\U00020000-\U0002a6df\U0002a700-\U0002ebef"  # Han extensions B, C, D
+        r"\U0002f800-\U0002fa1f\U00030000-\U0003134f"  # Han compatibility supplement, extension G
+    ),
+}
+
+#: The whitespace no language entry forbids: the space between words (which
+#: md-check's masks are also made of) and the tab. Every other blank-looking
+#: character — a no-break space, a zero-width space — has no key on a
+#: keyboard and is a mark like any other.
+_WHITESPACE = r" \t"
+
+
+class LanguageSyntaxError(ValueError):
+    """A ``languages`` entry md-check cannot read; the message says why."""
+
+
+@dataclass(frozen=True)
+class LanguageEntry:
+    """One ``languages`` entry: the presets it names and its direction.
+
+    ``outside`` false bans the presets' characters (``EN``); true bans every
+    non-whitespace character outside them (``!(EN+ZH)``).
+    """
+
+    presets: tuple[str, ...]
+    outside: bool = False
+
+    @property
+    def source(self) -> str:
+        """The regular-expression source of the runs the entry forbids."""
+        union = "".join(PRESETS[preset] for preset in self.presets)
+        return rf"[^{_WHITESPACE}{union}]+" if self.outside else rf"[{union}]+"
+
+    def describe(self) -> str:
+        """What the entry bans, in words — the finding text's reason."""
+        names = ", ".join(self.presets)
+        if self.outside:
+            return f"outside the allowed languages ({names})"
+        return f"language {names}"
+
+
+def parse_entry(value: str) -> LanguageEntry:
+    """Read one ``languages`` entry: ``NAME``, ``!NAME``, ``(A+B)``, or
+    ``!(A+B+…)``.
+
+    Preset names are case-insensitive. An unknown name is an error naming
+    the presets that exist.
+    """
+    text = value.strip()
+    outside = text.startswith("!")
+    body = text[1:].strip() if outside else text
+    grouped = body.startswith("(")
+    if grouped != body.endswith(")"):
+        raise LanguageSyntaxError(
+            f"{value!r}: one preset is written bare and several as a parenthesized union — !(EN+ZH)"
+        )
+    if grouped:
+        body = body[1:-1]
+    names = tuple(name.strip().upper() for name in body.split("+"))
+    if "" in names:
+        raise LanguageSyntaxError(f"{value!r}: name at least one language preset")
+    unknown = [name for name in names if name not in PRESETS]
+    if unknown:
+        raise LanguageSyntaxError(
+            f"{value!r}: unknown language preset {', '.join(unknown)} "
+            f"(presets: {', '.join(sorted(PRESETS))})"
+        )
+    return LanguageEntry(names, outside)

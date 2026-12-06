@@ -316,7 +316,7 @@ Content asks whether project rules on the document's content are satisfied. Each
 | `content.frontmatter-dialect` | a frontmatter block written in another dialect | on | yes — own formatter rewrites it in the declared dialect |
 | `content.frontmatter-missing-key` | a valid frontmatter block lacking a required key | on when `frontmatter.required` is non-empty | — |
 | `content.required-title` | a configured title no heading satisfies | on when `required_titles` is non-empty | — |
-| `content.forbidden-word` | configured words and patterns in prose | on when `forbidden_words` is non-empty | — |
+| `content.forbidden-word` | configured words, patterns, and language runs in prose | on when `forbidden_words` is non-empty | — |
 | `content.cjk-latin-spacing` | CJK and Latin text meeting without exactly one space between | on | yes — own formatter inserts or collapses the space |
 | `content.directive-misplaced` | a rendered `md-check-disable-file` comment below the top of the document body | on | — |
 | `content.paragraph-multiline` | a paragraph written over more than one source line | off — `paragraph_multiline = true` turns it on | yes — own formatter joins the lines, hard breaks kept |
@@ -379,9 +379,9 @@ With `title = "Installation"` configured, reported as: `doc.md:1: warn: content.
 
 ### `content.forbidden-word` — built-in
 
-Flags each configured word or regular expression found in prose. Words match case-sensitively and unanchored (`TODO` also matches `TODOS`); patterns are Python `re` sources and carry their own flags inline (`['(?i)todo']`). Words and patterns run through one compiled-regex path — a word is its escaped literal. Scanned: prose lines, the visible HTML block lines included (`<div>`-wrapped bodies and standalone tags — CommonMark does not parse them, but the reader sees them). Excluded: fenced and indented code, opaque HTML blocks (script/style/textarea bodies, comments, declarations, processing instructions, CDATA), a closed frontmatter block, inline code spans, and math — display-math blocks and inline `$…$` spans alike.
+Flags each configured word, regular expression, and language entry found in prose. Words match case-sensitively and unanchored (`TODO` also matches `TODOS`); patterns are Python `re` sources and carry their own flags inline (`['(?i)todo']`). Words, patterns, and language entries run through one compiled-regex path — a word is its escaped literal, a language entry a character class matching a run of adjacent characters. Scanned: prose lines, the visible HTML block lines included (`<div>`-wrapped bodies and standalone tags — CommonMark does not parse them, but the reader sees them). Excluded: fenced and indented code, opaque HTML blocks (script/style/textarea bodies, comments, declarations, processing instructions, CDATA), a closed frontmatter block, inline code spans, and math — display-math blocks and inline `$…$` spans alike.
 
-An entry is a plain string (one word, banned everywhere, default message) or a table: at least one of `words` (literal words) and `re` (patterns) must be present; `title` bans the group only inside the sections under headings with that text — every heading sharing the text, nested deeper sections included; `message` replaces the default finding text for every match in the group.
+An entry is a plain string (one word, banned everywhere, default message) or a table: at least one of `words` (literal words), `re` (patterns), and `languages` (language entries) must be present; `title` bans the group only inside the sections under headings with that text — every heading sharing the text, nested deeper sections included; `message` replaces the default finding text for every match in the group.
 
 ```toml
 [global.content]
@@ -398,6 +398,35 @@ TODO: rewrite this paragraph.
 ````
 
 Reported as: `doc.md:1:1: warn: content.forbidden-word: forbidden word 'TODO'`; a pattern reports `forbidden pattern 'FIXME-\d+' matched 'FIXME-42'` — or the group's `message` verbatim when one is set.
+
+A language entry bans the characters a language's writing uses, so that what no keyboard of the allowed languages types — a hand-typed `α` in prose, a `→` pasted from a symbol palette — is flagged where the same character inside math (`$\alpha$`) or a code span passes. An entry names one or more presets; a leading `!` flips it from *ban these* to *ban everything outside these* — the way to say "only these languages" under a key whose meaning is "forbidden". Names are case-insensitive, a group takes at most one `!` entry, and the finding text names the entry's direction: `outside the allowed languages (EN, ZH)` or `language EN`.
+
+| Entry | Bans |
+| --- | --- |
+| `EN` | the preset's own characters |
+| `(EN+ZH)` | the characters of both presets |
+| `!(EN+ZH)` | every character outside the presets — one finding per run of adjacent characters |
+
+| Preset | Covers |
+| --- | --- |
+| `EN` | the printable ASCII keyboard and the Latin letters with their diacritics (`é` in `café` is English writing) |
+| `ZH` | Han (the unified ideographs, extensions A–D and G, the compatibility forms); CJK symbols and punctuation (`、。「」『』【】《》`); the half-width and full-width forms; and the punctuation a Chinese input method produces — `·`, `——`, `……`, `“” ‘’` |
+
+What has no key on a keyboard counts as a mark, whatever its name: curly quotes, the em dash, and the ellipsis fail under `EN` alone and pass under `(EN+ZH)`; `→`, `≤`, `±`, `×`, a Greek letter, a no-break space (`U+00A0`), and a zero-width space (`U+200B`) fail under every preset. A space and a tab are never banned — they separate words in every language — and a character that prints as blank is named by its code point in the finding, so there is something to look for.
+
+```toml
+[global.content]
+forbidden_words = [
+  { languages = ["!(EN+ZH)"] },                               # only English and Chinese, everywhere
+  { languages = ["EN"], title = "Glossary" },                  # English words inside that section
+]
+```
+
+````markdown
+The angle α is acute, so x → 0.
+````
+
+Reported as: `doc.md:1:11: warn: content.forbidden-word: forbidden text 'α' — outside the allowed languages (EN, ZH)` and `doc.md:1:27: warn: content.forbidden-word: forbidden text '→' — outside the allowed languages (EN, ZH)` — or the group's `message` verbatim when one is set.
 
 ### `content.cjk-latin-spacing` — built-in
 

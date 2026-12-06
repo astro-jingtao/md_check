@@ -35,6 +35,7 @@ flowchart LR
 | `document.py` | File decoding (byte-order mark, then the `read_encodings` chain in order; line endings), the block scan (containers, fences, `$$` blocks, HTML blocks, headings, tables, link reference definitions), and the inline pass (code spans, `$…$` math, links, images, autolinks), every position placed on the raw lines |
 | `directives.py` | The `md-check-` HTML-comment suppression family and the suppression state every layer's findings pass through |
 | `git_eol.py` | The line ending git's configuration gives a file in the working tree (`eol` attribute, `core.eol`, `core.autocrlf`) — what `[global.content] line_ending = "git"` resolves to |
+| `languages.py` | The language presets (`EN`, `ZH`) a `forbidden_words` group's `languages` entry names and the entry parser — each entry the character class of the runs it bans |
 | `finding.py` | The finding record, severities, rule patterns, and selection |
 | `format.py` | The format flow: md-check's own formatters, the markdownlint fixer, and the write-back in each file's own encoding — or in the project's declared storage convention (`[global.content] encoding`, `line_ending`) |
 | `report.py` | Text and JSON reports |

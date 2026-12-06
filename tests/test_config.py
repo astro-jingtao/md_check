@@ -31,6 +31,7 @@ from md_check.config import (
 )
 from md_check.document import DollarMath
 from md_check.finding import Finding, Severity
+from md_check.languages import LanguageEntry
 
 
 def load(tmp_path, toml_text: str):
@@ -426,6 +427,8 @@ class TestExampleFile:
             ForbiddenWordGroup(words=(), patterns=("WIP-\\d+",)),
             ForbiddenWordGroup(words=("FIXME", "HACK"), title="Release notes"),
             ForbiddenWordGroup(words=("XXX",), message="placeholder XXX must be resolved"),
+            ForbiddenWordGroup(languages=(LanguageEntry(("EN", "ZH"), True),)),
+            ForbiddenWordGroup(languages=(LanguageEntry(("EN",), False),), title="Glossary"),
         ]
         assert config.content.frontmatter.required == ["title"]
         assert config.content.required_titles == [RequiredTitle(title="Usage", level=2)]
@@ -460,7 +463,7 @@ class TestInvalidValues:
             ("[global.content]\nforbidden_words = [3]\n", "must be a word or a table"),
             (
                 '[global.content]\nforbidden_words = [{ title = "Notes" }]\n',
-                "at least one of words or re",
+                "at least one of words, re, or languages",
             ),
             ("[global.content]\nforbidden_words = [{ words = [] }]\n", "must not be empty"),
             ("[global.content]\nforbidden_words = [{ re = [] }]\n", "must not be empty"),
@@ -473,7 +476,7 @@ class TestInvalidValues:
             ),
             (
                 '[global.content]\nforbidden_words = [{ words = ["a"], re = ["b"] }, { title = "T" }]\n',
-                "at least one of words or re",
+                "at least one of words, re, or languages",
             ),
             ('[global.content]\nforbidden_words = [{ words = "a" }]\n', "list of strings"),
             ('[global.content]\nforbidden_words = [{ words = [""] }]\n', "must not be empty"),

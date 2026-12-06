@@ -1,0 +1,235 @@
+"""The ``languages`` entries of a ``forbidden_words`` group."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+
+import pytest
+
+from md_check.config import Config, ConfigError, ContentConfig, ForbiddenWordGroup, load_config
+from md_check.languages import PRESETS, LanguageEntry, parse_entry
+from md_check.providers import content
+from tests.conftest import make_context, write_doc
+
+# The characters under test, built from code points so the source shows
+# exactly what is meant — several of them are invisible or confusable.
+ALPHA = chr(0x3B1)  # Greek small letter alpha
+BETA = chr(0x3B2)  # Greek small letter beta
+ARROW = chr(0x2192)  # rightwards arrow
+LE = chr(0x2264)  # less-than or equal to
+PM = chr(0xB1)  # plus-minus sign
+TIMES = chr(0xD7)  # multiplication sign
+CURLY_LEFT = chr(0x201C)  # left double quotation mark
+EM_DASH = chr(0x2014)
+ELLIPSIS = chr(0x2026)
+MIDDLE_DOT = chr(0xB7)  # 间隔号
+IDEOGRAPHIC_SPACE = chr(0x3000)
+E_ACUTE = chr(0xE9)
+NAIVE = "na" + chr(0xEF) + "ve"
+NBSP = chr(0xA0)
+NBSP_SHOWN = "<U+00A0>"  # how a finding names the blank character
+ZWSP = chr(0x200B)  # zero-width space
+ZWSP_SHOWN = "<U+200B>"
+TITLE = "标题"
+BODY = "正文"
+OUTSIDE = "outside the allowed languages (EN, ZH)"
+
+
+def only(*presets: str) -> list[ForbiddenWordGroup]:
+    """One group admitting only the presets named: the ``!`` entry."""
+    return [ForbiddenWordGroup(words=(), languages=(LanguageEntry(tuple(presets), True),))]
+
+
+def ban(word: str) -> list[ForbiddenWordGroup]:
+    """One group banning a word everywhere."""
+    return [ForbiddenWordGroup(words=(word,))]
+
+
+def write_config(tmp_path: Path, group: str) -> Path:
+    path = tmp_path / ".md-check.toml"
+    path.write_text(f"[global.content]\nforbidden_words = [{group}]\n", encoding="utf-8")
+    return path
+
+
+class TestPresets:
+    def test_the_presets_are_declared_with_explicit_escapes(self):
+        # A preset's source is ASCII: every non-ASCII character is written
+        # as an escape, so nothing invisible sits in the source (U+3000 is
+        # an ideographic space, U+0300 a combining mark).
+        for name, source in PRESETS.items():
+            assert source.isascii(), name
+
+    def test_en_is_the_ascii_keyboard_and_the_latin_letters(self):
+        pattern = re.compile(parse_entry("!(EN)").source)
+        text = f"plain ASCII {E_ACUTE} {NAIVE} {TIMES}{ARROW}{CURLY_LEFT}"
+        assert [match.group(0) for match in pattern.finditer(text)] == [
+            f"{TIMES}{ARROW}{CURLY_LEFT}"
+        ]
+
+    def test_zh_adds_what_a_chinese_ime_types(self):
+        pattern = re.compile(parse_entry("!(ZH)").source)
+        text = f"{TITLE}{MIDDLE_DOT}{BODY}{EM_DASH}{ELLIPSIS}{IDEOGRAPHIC_SPACE}结束"
+        assert pattern.search(text) is None
+        assert [match.group(0) for match in pattern.finditer(f"{TITLE} abc {BODY}")] == ["abc"]
+
+
+class TestEntrySyntax:
+    @pytest.mark.parametrize(
+        ("value", "entry"),
+        [
+            ("EN", LanguageEntry(("EN",), False)),
+            ("en", LanguageEntry(("EN",), False)),
+            ("!EN", LanguageEntry(("EN",), True)),
+            ("(EN+ZH)", LanguageEntry(("EN", "ZH"), False)),
+            ("!(EN+ZH)", LanguageEntry(("EN", "ZH"), True)),
+            ("!(zh + en)", LanguageEntry(("ZH", "EN"), True)),
+        ],
+    )
+    def test_the_entry_grammar(self, value, entry):
+        assert parse_entry(value) == entry
+
+    @pytest.mark.parametrize(
+        ("value", "fragment"),
+        [
+            ("!(EN", "one preset is written bare"),
+            ("EN)", "one preset is written bare"),
+            ("!RU", "unknown language preset RU (presets: EN, ZH)"),
+            ("!+ZH", "name at least one language preset"),
+            ("", "name at least one language preset"),
+        ],
+    )
+    def test_an_unreadable_entry_names_what_is_wrong(self, value, fragment):
+        with pytest.raises(ValueError, match=re.escape(fragment)):
+            parse_entry(value)
+
+    def test_the_whitelist_entry_bans_what_is_outside_and_never_whitespace(self):
+        entry = parse_entry("!(EN+ZH)")
+        assert entry.describe() == OUTSIDE
+        pattern = re.compile(entry.source)
+        assert [match.group(0) for match in pattern.finditer(f"ok {ALPHA} ok")] == [ALPHA]
+        assert pattern.search("two\twords") is None
+
+    def test_the_blacklist_entry_bans_the_preset_itself(self):
+        entry = parse_entry("EN")
+        assert entry.describe() == "language EN"
+        pattern = re.compile(entry.source)
+        assert [match.group(0) for match in pattern.finditer(f"{TITLE} abc {TITLE}")] == [" abc "]
+
+
+class TestConfig:
+    def test_a_group_takes_languages_next_to_words_and_re(self, tmp_path):
+        config = load_config(
+            write_config(tmp_path, '{ languages = ["!(EN+ZH)"], title = "Notes" }')
+        )
+        (group,) = config.content.forbidden_words
+        assert group == ForbiddenWordGroup(
+            words=(), languages=(LanguageEntry(("EN", "ZH"), True),), title="Notes"
+        )
+
+    @pytest.mark.parametrize(
+        ("entry", "fragment"),
+        [
+            ('{ languages = ["!EN", "!ZH"] }', "at most one ! entry"),
+            ('{ languages = ["!RU"] }', "unknown language preset RU"),
+            ('{ languages = ["!(EN"] }', "one preset is written bare"),
+            ("{ languages = [] }", "languages must not be empty"),
+            ('{ languages = "EN" }', "languages must be a list of strings"),
+            ("{ languages = [3] }", "languages must be a list of strings"),
+            ('{ language = ["EN"] }', "unknown keys ['language']"),
+        ],
+    )
+    def test_an_invalid_languages_entry_stops_the_run(self, tmp_path, entry, fragment):
+        with pytest.raises(ConfigError, match=re.escape(fragment)):
+            load_config(write_config(tmp_path, entry))
+
+    def test_two_whitelist_entries_name_the_one_entry_to_write(self, tmp_path):
+        with pytest.raises(ConfigError) as excinfo:
+            load_config(write_config(tmp_path, '{ languages = ["!EN", "!(ZH+EN)"] }'))
+        assert "name the allowed presets in one entry: !(EN+ZH)" in str(excinfo.value)
+
+
+class TestFindings:
+    def findings(self, tmp_path, text: str, groups) -> list[tuple[int, int, str]]:
+        doc = write_doc(tmp_path, "a.md", text)
+        config = Config()
+        config.content = ContentConfig(forbidden_words=groups)
+        return [
+            (finding.line, finding.col, finding.message)
+            for finding in content.check_documents([doc], make_context(tmp_path, config=config))
+        ]
+
+    def test_a_hand_typed_greek_letter_is_flagged_one_finding_per_run(self, tmp_path):
+        text = f"the angle {ALPHA} and {BETA}{LE}{PM} end\nplain line\n{ARROW} again\n"
+        assert self.findings(tmp_path, text, only("EN", "ZH")) == [
+            (1, 11, f"forbidden text '{ALPHA}' — {OUTSIDE}"),
+            (1, 17, f"forbidden text '{BETA}{LE}{PM}' — {OUTSIDE}"),
+            (3, 1, f"forbidden text '{ARROW}' — {OUTSIDE}"),
+        ]
+
+    def test_math_and_code_spans_carry_any_character(self, tmp_path):
+        text = f"angle $x = {ALPHA}$ and `{ARROW}` in code, but {ALPHA} outside\n"
+        assert self.findings(tmp_path, text, only("EN", "ZH")) == [
+            (1, 36, f"forbidden text '{ALPHA}' — {OUTSIDE}")
+        ]
+
+    def test_marks_without_a_keyboard_key_are_flagged(self, tmp_path):
+        # Under EN alone, curly quotes, the em dash, and the ellipsis have
+        # no key; a no-break space and a zero-width space have none under
+        # any preset and print as blank, so the finding names their code
+        # points.
+        text = f"{CURLY_LEFT}quoted{EM_DASH}end{ELLIPSIS} x{NBSP}y z{ZWSP}w\n"
+        outside_en = "outside the allowed languages (EN)"
+        assert self.findings(tmp_path, text, only("EN")) == [
+            (1, 1, f"forbidden text '{CURLY_LEFT}' — {outside_en}"),
+            (1, 8, f"forbidden text '{EM_DASH}' — {outside_en}"),
+            (1, 12, f"forbidden text '{ELLIPSIS}' — {outside_en}"),
+            (1, 15, f"forbidden text '{NBSP_SHOWN}' — {outside_en}"),
+            (1, 19, f"forbidden text '{ZWSP_SHOWN}' — {outside_en}"),
+        ]
+
+    def test_the_chinese_ime_punctuation_passes_under_zh(self, tmp_path):
+        text = f"{CURLY_LEFT}quoted{EM_DASH}end{ELLIPSIS} x{NBSP}y z{ZWSP}w\n"
+        assert self.findings(tmp_path, text, only("EN", "ZH")) == [
+            (1, 15, f"forbidden text '{NBSP_SHOWN}' — {OUTSIDE}"),
+            (1, 19, f"forbidden text '{ZWSP_SHOWN}' — {OUTSIDE}"),
+        ]
+
+    def test_english_and_chinese_pass(self, tmp_path):
+        text = f"caf{E_ACUTE} {NAIVE} {TITLE}{MIDDLE_DOT}{BODY} {EM_DASH}{EM_DASH}{ELLIPSIS}{ELLIPSIS} 结束\n"
+        assert self.findings(tmp_path, text, only("EN", "ZH")) == []
+
+    def test_scopes_code_blocks_and_frontmatter_are_inherited(self, tmp_path):
+        text = (
+            "---\ntitle: a\n---\n\n"
+            f"# Notes\n\nunder notes {ALPHA}\n\n# Other\n\nelsewhere {ALPHA}\n\n"
+            f"```text\n{ALPHA} in a fence\n```\n"
+        )
+        groups = [ForbiddenWordGroup(languages=(LanguageEntry(("EN", "ZH"), True),), title="Notes")]
+        assert self.findings(tmp_path, text, groups) == [
+            (7, 13, f"forbidden text '{ALPHA}' — {OUTSIDE}")
+        ]
+
+    def test_the_groups_message_replaces_the_finding_text(self, tmp_path):
+        groups = [
+            ForbiddenWordGroup(
+                languages=(LanguageEntry(("EN", "ZH"), True),), message="write math as $...$"
+            )
+        ]
+        assert self.findings(tmp_path, f"x {ALPHA}\n", groups) == [(1, 3, "write math as $...$")]
+
+    def test_a_blacklist_entry_names_the_language(self, tmp_path):
+        groups = [ForbiddenWordGroup(languages=(LanguageEntry(("EN",), False),))]
+        assert self.findings(tmp_path, f"{TITLE} abc {TITLE}\n", groups) == [
+            (1, 3, "forbidden text ' abc ' — language EN")
+        ]
+
+    def test_words_and_language_entries_report_side_by_side(self, tmp_path):
+        groups = [*ban("TODO"), *only("EN", "ZH")]
+        assert self.findings(tmp_path, f"TODO {ALPHA}\n", groups) == [
+            (1, 1, "forbidden word 'TODO'"),
+            (1, 6, f"forbidden text '{ALPHA}' — {OUTSIDE}"),
+        ]
+
+    def test_nothing_runs_without_a_language_entry(self, tmp_path):
+        assert self.findings(tmp_path, f"x {ALPHA}\n", ban("TODO")) == []

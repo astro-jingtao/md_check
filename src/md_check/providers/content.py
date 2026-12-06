@@ -26,7 +26,9 @@ vetoes the conversion.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 import json
 from pathlib import Path
 import re
@@ -59,6 +61,7 @@ from md_check.document import (
 )
 from md_check.finding import Finding, Severity
 from md_check.git_eol import GitLineEnding, working_tree_line_endings
+from md_check.languages import LanguageEntry
 from md_check.providers.base import CheckContext
 from md_check.schema import GIT
 
@@ -400,49 +403,71 @@ def _title_satisfies(heading: Heading, chain: list[Heading], req: RequiredTitle)
 
 
 def _check_forbidden_words(doc: Document, content: ContentConfig) -> list[Finding]:
-    """Flag forbidden words and patterns in prose (code, math excluded).
+    """Flag forbidden words, patterns, and language runs in prose (code,
+    math excluded).
 
     The scan runs over the masked prose lines (code spans and inline math
-    blanked); each match is reported with its position. Words and ``re``
-    patterns run through one compiled-regex path — a word is its escaped
-    literal — and matching is case-sensitive unless a pattern says
-    otherwise inline (``(?i)``). A group scoped to a ``title`` runs only
-    on the lines under a heading with that text, every heading sharing the
-    text included; a group's ``message``, when set, replaces the default
-    finding text for every match in it.
+    blanked); each match is reported with its position. Words, ``re``
+    patterns, and ``languages`` entries each compile to a matcher of their
+    own — a word is its escaped literal, a language entry a character class
+    matching a run of adjacent characters — and matching is case-sensitive
+    unless a pattern says otherwise inline (``(?i)``). A group scoped to a
+    ``title`` runs only on the lines under a heading with that text, every
+    heading sharing the text included; a group's ``message``, when set,
+    replaces the default finding text for every match in it.
     """
     if not content.forbidden_words:
         return []
     scopes = _title_scopes(doc)
     findings: list[Finding] = []
     for group in content.forbidden_words:
-        matchers = [
-            *[(word, re.compile(re.escape(word)), True) for word in group.words],
-            *[(source, re.compile(source), False) for source in group.patterns],
+        matchers: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
+            *((re.compile(re.escape(word)), partial(_word_message, word)) for word in group.words),
+            *((re.compile(source), partial(_pattern_message, source)) for source in group.patterns),
+            *(
+                (re.compile(entry.source), partial(_language_message, entry))
+                for entry in group.languages
+            ),
         ]
         for line_idx, text in prose_line_spans(doc):
             if group.title is not None and group.title not in scopes[line_idx]:
                 continue
-            for source, regex, literal in matchers:
+            for regex, message_for in matchers:
                 for match in regex.finditer(text):
                     if not match.group(0):
                         continue  # a zero-width match has no text to point at
-                    message = group.message or (
-                        f"forbidden word '{source}'"
-                        if literal
-                        else f"forbidden pattern '{source}' matched '{match.group(0)}'"
-                    )
                     findings.append(
                         Finding(
                             file=str(doc.path),
                             line=line_idx + 1,
                             severity=Severity.WARN,
                             rule=RULE_FORBIDDEN_WORD,
-                            message=message,
+                            message=group.message or message_for(match),
                             col=match.start() + 1,
                         )
                     )
     return findings
+
+
+def _word_message(word: str, _match: re.Match[str]) -> str:
+    """The finding text of a forbidden word."""
+    return f"forbidden word '{word}'"
+
+
+def _pattern_message(source: str, match: re.Match[str]) -> str:
+    """The finding text of a forbidden pattern."""
+    return f"forbidden pattern '{source}' matched '{match.group(0)}'"
+
+
+def _language_message(entry: LanguageEntry, match: re.Match[str]) -> str:
+    """The finding text of a forbidden language run.
+
+    A character that prints as blank (a zero-width space, a no-break space)
+    is named by its code point, ``<U+00A0>``, so the finding shows what to
+    look for.
+    """
+    run = "".join(char if char.isprintable() else f"<U+{ord(char):04X}>" for char in match.group(0))
+    return f"forbidden text '{run}' — {entry.describe()}"
 
 
 def _title_scopes(doc: Document) -> list[frozenset[str]]:

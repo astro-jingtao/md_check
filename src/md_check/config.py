@@ -45,6 +45,7 @@ from md_check.finding import (
     relevel,
     rule_admitted,
 )
+from md_check.languages import LanguageEntry, LanguageSyntaxError, parse_entry
 from md_check.schema import SECTIONS, Key, Section
 
 #: File name searched for while walking up from the working directory.
@@ -283,20 +284,23 @@ class RequiredTitle:
 
 @dataclass(frozen=True)
 class ForbiddenWordGroup:
-    """One ``forbidden_words`` entry: words and patterns sharing a scope
-    and a message.
+    """One ``forbidden_words`` entry: words, patterns, and language entries
+    sharing a scope and a message.
 
     ``title`` bans the group only inside the sections under a heading with
     that text (nested deeper sections included, every heading sharing the
     text; None bans everywhere); ``message`` replaces the default finding
     text for every match in the group (None keeps ``forbidden word
     '<word>'`` for words and ``forbidden pattern '<re>' matched '<text>'``
-    for patterns). At least one of ``words``/``patterns`` is non-empty;
-    patterns are Python ``re`` sources, validated (compiled) at load.
+    for patterns). At least one of ``words``, ``patterns``, and
+    ``languages`` is non-empty; patterns are Python ``re`` sources,
+    validated (compiled) at load, and language entries name the presets of
+    :mod:`md_check.languages`.
     """
 
-    words: tuple[str, ...]
+    words: tuple[str, ...] = ()
     patterns: tuple[str, ...] = ()
+    languages: tuple[LanguageEntry, ...] = ()
     title: str | None = None
     message: str | None = None
 
@@ -991,30 +995,23 @@ def _parse_forbidden_words(
 def _forbidden_word_group(path: Path, entry: dict, at: str) -> ForbiddenWordGroup:
     """Parse one ``forbidden_words`` table entry.
 
-    ``words`` and ``re`` are optional non-empty lists (words literal,
-    ``re`` Python regular-expression sources) — at least one must be
-    present; ``title`` scopes the ban to the sections under a heading with
-    that text (None bans everywhere); ``message`` replaces the default
-    finding text (None keeps it).
+    ``words``, ``re``, and ``languages`` are optional non-empty lists —
+    at least one must be present; ``title`` scopes the ban to the sections
+    under a heading with that text (None bans everywhere); ``message``
+    replaces the default finding text (None keeps it).
     """
-    unknown = set(entry) - {"words", "re", "title", "message"}
+    unknown = set(entry) - {"words", "re", "languages", "title", "message"}
     if unknown:
-        msg = f"{path}: {at}: unknown keys {sorted(unknown)} (allowed: message, re, title, words)"
+        msg = (
+            f"{path}: {at}: unknown keys {sorted(unknown)} "
+            "(allowed: languages, message, re, title, words)"
+        )
         raise ConfigError(msg)
-    words_raw = entry.get("words", [])
-    if not isinstance(words_raw, list) or not all(isinstance(word, str) for word in words_raw):
-        raise ConfigError(f"{path}: {at}.words must be a list of strings")
-    if not words_raw and "words" in entry:
-        raise ConfigError(f"{path}: {at}.words must not be empty")
-    patterns_raw = entry.get("re", [])
-    if not isinstance(patterns_raw, list) or not all(
-        isinstance(pattern, str) for pattern in patterns_raw
-    ):
-        raise ConfigError(f"{path}: {at}.re must be a list of strings")
-    if not patterns_raw and "re" in entry:
-        raise ConfigError(f"{path}: {at}.re must not be empty")
-    if not words_raw and not patterns_raw:
-        raise ConfigError(f"{path}: {at} must carry at least one of words or re")
+    words_raw = _optional_string_list(path, entry, "words", at)
+    patterns_raw = _optional_string_list(path, entry, "re", at)
+    languages_raw = _optional_string_list(path, entry, "languages", at)
+    if not words_raw and not patterns_raw and not languages_raw:
+        raise ConfigError(f"{path}: {at} must carry at least one of words, re, or languages")
     title = entry.get("title")
     if title is not None and (not isinstance(title, str) or not title):
         raise ConfigError(f"{path}: {at}.title must be a non-empty string")
@@ -1023,7 +1020,43 @@ def _forbidden_word_group(path: Path, entry: dict, at: str) -> ForbiddenWordGrou
         raise ConfigError(f"{path}: {at}.message must be a non-empty string")
     words = tuple(_word(path, word, f"{at}.words") for word in words_raw)
     patterns = tuple(_regex(path, pattern, f"{at}.re") for pattern in patterns_raw)
-    return ForbiddenWordGroup(words=words, patterns=patterns, title=title, message=message)
+    languages = _language_entries(path, languages_raw, at)
+    return ForbiddenWordGroup(
+        words=words, patterns=patterns, languages=languages, title=title, message=message
+    )
+
+
+def _optional_string_list(path: Path, entry: dict, name: str, at: str) -> list[str]:
+    """An optional list of a ``forbidden_words`` group: absent is empty;
+    present, it is a non-empty list of strings."""
+    values = entry.get(name, [])
+    if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
+        raise ConfigError(f"{path}: {at}.{name} must be a list of strings")
+    if not values and name in entry:
+        raise ConfigError(f"{path}: {at}.{name} must not be empty")
+    return values
+
+
+def _language_entries(path: Path, values: list[str], at: str) -> tuple[LanguageEntry, ...]:
+    """The ``languages`` entries of one group: each read by
+    :func:`md_check.languages.parse_entry`; at most one ``!`` entry — two
+    forbid the union of what each forbids, nearly everything, where the
+    writer meant the union of what each allows."""
+    entries = []
+    for index, value in enumerate(values):
+        try:
+            entries.append(parse_entry(value))
+        except LanguageSyntaxError as err:
+            raise ConfigError(f"{path}: {at}.languages[{index}]: {err}") from None
+    outside = [entry for entry in entries if entry.outside]
+    if len(outside) > 1:
+        union = "+".join(dict.fromkeys(preset for entry in outside for preset in entry.presets))
+        raise ConfigError(
+            f"{path}: {at}.languages: at most one ! entry — each forbids everything outside its "
+            f"presets, so two together forbid nearly all text; name the allowed presets in one "
+            f"entry: !({union})"
+        )
+    return tuple(entries)
 
 
 def _word(path: Path, word: str, where: str) -> str:

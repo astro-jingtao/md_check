@@ -63,7 +63,7 @@ The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's Ma
 | markdownlint | `markdownlint.MD###` | markdownlint | markdownlint's full rule set (MD001–MD060); findings default to `warn` |
 | Content | `content.frontmatter-invalid` / `content.frontmatter-dialect` / `content.frontmatter-missing-key` | built-in | a leading frontmatter block that is unclosed, unparsable in the declared dialect (`yaml`/`toml`/`json`), written in another dialect, or missing a required key |
 | Content | `content.required-title` | built-in | a configured title no heading satisfies — absent, at the wrong level, or not nested under the required parent (MD043 covers only full-sequence templates) |
-| Content | `content.forbidden-word` | built-in | configured words in prose — code blocks, code spans, math (display and inline), and frontmatter are excluded |
+| Content | `content.forbidden-word` | built-in | configured words, patterns, and language runs in prose — code blocks, code spans, math (display and inline), and frontmatter are excluded |
 | Content | `content.directive-misplaced` | built-in | a rendered `md-check-disable-file` comment below the top of the document body, where it suppresses nothing |
 | Content | `content.cjk-latin-spacing` | built-in | CJK text (Han, kana, Hangul) meeting Latin letters or digits without exactly one space between them; `mdc format` inserts or collapses the space |
 | Content | `content.paragraph-multiline` | built-in | a paragraph written over more than one source line (off by default); `mdc format` joins the lines, an intentional hard line break keeping its line |
