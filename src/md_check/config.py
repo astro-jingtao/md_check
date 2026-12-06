@@ -1,9 +1,9 @@
-"""Configuration: .md-check.toml schema, discovery, and validation.
+"""Configuration: .md-check.toml discovery and validation.
 
 Precedence: CLI flags > project config file > defaults. Parsing happens only
 here; providers and runtime receive explicit values.
 
-The schema has four top-level sections: ``[runtime]`` (npm tool cache
+The file has four top-level sections: ``[runtime]`` (npm tool cache
 behavior), ``[format]`` (format-flow settings), ``[global]`` (check
 settings for every document: one sub-table per rule family — ``render``,
 ``reference``, ``content``, ``markdownlint`` — plus ``files``, which
@@ -12,6 +12,14 @@ findings pass through), and ``[per-file."<glob>"]`` (the same check
 settings scoped to the files a glob selects — everything ``[global]``
 carries except ``files``, which selects the documents themselves and
 cannot be scoped).
+
+Every md-check key — its name, its default, its allowed values — is
+declared once, in :mod:`md_check.schema`; this module reads a file through
+that table: a key the table lists is validated by the parser its kind names
+and used when it is present, takes the table's default when it is absent,
+and a key the table does not list stops the run naming the keys that are
+allowed. The dataclasses below take their defaults from the same table.
+``[global.markdownlint]`` is the exception: its keys are markdownlint's own.
 """
 
 from __future__ import annotations
@@ -20,56 +28,38 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
+from functools import partial
 import math
 from pathlib import Path
 import re
 import tomllib
-from typing import TypeVar
+from typing import Any, TypeVar
 
-from md_check.document import DEFAULT_READ_ENCODINGS, LINE_ENDING_STYLES, DollarMath, encoding_name
-from md_check.finding import LAYER_NAMES, SEVERITY_VALUES, Finding, relevel, rule_admitted
+from md_check import schema
+from md_check.document import DollarMath, encoding_name
+from md_check.finding import (
+    LAYER_NAMES,
+    MD_RULE_ID_RE,
+    SEVERITY_VALUES,
+    Finding,
+    relevel,
+    rule_admitted,
+)
+from md_check.schema import SECTIONS, Key, Section
 
 #: File name searched for while walking up from the working directory.
 CONFIG_FILENAME = ".md-check.toml"
 
 #: Sub-tables of ``[global]``: the rule handling (``lint``), one sub-table
 #: per rule family, and ``files``, which selects the documents.
-GLOBAL_SECTION_NAMES = frozenset(
-    {"files", "render", "reference", "content", "lint", "markdownlint"}
-)
+PER_FILE_SECTION_NAMES = frozenset({"render", "reference", "content", "lint", "markdownlint"})
+GLOBAL_SECTION_NAMES = PER_FILE_SECTION_NAMES | {"files"}
 
 #: The any-value of the storage conventions ``[global.content] encoding``
 #: and ``line_ending``: every encoding, every line ending is accepted, no
 #: convention is checked, and each file keeps the storage it was read
 #: with. It is the default — an absent key is this value.
-ANY_VALUE = "*"
-
-#: Values of ``[global.render] latex_delimiters``: ``parse`` treats
-#: ``\\(…\\)`` / ``\\[…\\]`` as math (shape-checked, KaTeX-compiled),
-#: ``ignore`` treats them as plain text, ``forbid`` flags every occurrence.
-LATEX_DELIMITER_MODES = frozenset({"parse", "ignore", "forbid"})
-
-#: Values of ``[global.render] math_inline_double_dollar``: how an inline
-#: ``$$…$$`` decodes. ``display`` (the default) takes the whole span as one
-#: display-math formula; ``single`` (the legacy strict grammar) pairs single
-#: dollars — ``$$x$$`` is a literal ``$``, the math ``x``, and another
-#: literal ``$``.
-MATH_DOUBLE_DOLLAR_MODES = frozenset({"single", "display"})
-
-#: Values of ``[global.content.frontmatter] format``: the dialect a
-#: project's frontmatter blocks are written in. ``yaml`` and ``json`` open
-#: with ``---``, ``toml`` opens with ``+++``.
-FRONTMATTER_DIALECTS = frozenset({"yaml", "toml", "json"})
-
-#: Check areas a ``[per-file."<glob>"]`` section may carry — ``[global]``
-#: minus ``files``.
-PER_FILE_SECTION_NAMES = frozenset({"render", "reference", "content", "lint", "markdownlint"})
-
-#: Keys of ``[runtime]``.
-RUNTIME_KEYS = frozenset({"auto_download", "npm_registry", "proxy"})
-
-#: Keys of ``[format]``.
-FORMAT_KEYS = frozenset({"would_format", "not_format", "max_rounds"})
+ANY_VALUE = schema.ANY
 
 #: Keys of a markdownlint table that load code or files for the whole run
 #: instead of configuring a rule: md-check resolves their paths against the
@@ -113,25 +103,31 @@ class ConfigError(Exception):
     """Raised when a configuration file is invalid; the CLI exits 2 with it."""
 
 
+def _default(section: str, key: str) -> Any:
+    """The default the configuration table gives a key — the one place a
+    default is written."""
+    return schema.default(section, key)
+
+
 @dataclass
 class RenderConfig:
     """Render-layer engine selection.
 
     ``math_engine`` and ``mermaid_engine`` enable (``true``) or disable
     (``false``) the external engines; the layer's built-in rules always run.
-    ``latex_delimiters`` picks how ``\\(``/``\\[`` delimiters are treated
-    (see :data:`LATEX_DELIMITER_MODES`). The three ``math_*`` keys shape
-    the inline ``$`` pairing grammar (strict by default: whitespace
-    against a delimiter or a digit touching one fails the pair;
-    ``math_inline_double_dollar`` picks how an inline ``$$…$$`` decodes).
+    ``latex_delimiters`` picks how ``\\(`/``\\[`` delimiters are treated. The
+    three ``math_*`` keys shape the inline ``$`` pairing grammar (strict by
+    default: whitespace against a delimiter or a digit touching one fails
+    the pair; ``math_inline_double_dollar`` picks how an inline ``$$…$$``
+    decodes).
     """
 
-    math_engine: bool = True
-    mermaid_engine: bool = True
-    latex_delimiters: str = "forbid"
-    math_allow_space: bool = False
-    math_allow_digits: bool = False
-    math_inline_double_dollar: str = "display"
+    math_engine: bool = _default("render", "math_engine")
+    mermaid_engine: bool = _default("render", "mermaid_engine")
+    latex_delimiters: str = _default("render", "latex_delimiters")
+    math_allow_space: bool = _default("render", "math_allow_space")
+    math_allow_digits: bool = _default("render", "math_allow_digits")
+    math_inline_double_dollar: str = _default("render", "math_inline_double_dollar")
 
     def dollar_math(self) -> DollarMath:
         """The inline ``$`` pairing grammar these settings spell."""
@@ -174,8 +170,8 @@ class RenderOverrides:
 class UrlConfig:
     """URL checker backend parameters."""
 
-    timeout_ms: int = 10000
-    methods: list[str] = field(default_factory=lambda: ["head", "get"])
+    timeout_ms: int = _default("reference.url", "timeout_ms")
+    methods: list[str] = field(default_factory=partial(_default, "reference.url", "methods"))
 
 
 @dataclass
@@ -190,7 +186,7 @@ class UrlOverrides:
 class ReferenceConfig:
     """Reference-layer settings."""
 
-    url_check: bool = True
+    url_check: bool = _default("reference", "url_check")
     url: UrlConfig = field(default_factory=UrlConfig)
 
 
@@ -217,16 +213,16 @@ class ReferenceOverrides:
 class FilesConfig:
     """Document discovery filters."""
 
-    exclude: list[str] = field(default_factory=list)
+    exclude: list[str] = field(default_factory=partial(_default, "files", "exclude"))
 
 
 @dataclass
 class RuntimeConfig:
     """npm-package runtime behavior."""
 
-    auto_download: bool = True
-    npm_registry: str = ""  # e.g. https://registry.npmmirror.com
-    proxy: str = ""  # e.g. http://127.0.0.1:10800
+    auto_download: bool = _default("runtime", "auto_download")
+    npm_registry: str = _default("runtime", "npm_registry")
+    proxy: str = _default("runtime", "proxy")
 
 
 @dataclass
@@ -238,36 +234,38 @@ class FormatConfig:
     filters out (``select``/``ignore``) is unfixed, whatever
     this section says. On top of that, two rule-pattern lists shape the fix
     set: ``not_format`` vetoes fixing (the check keeps reporting) —
-    ``lint`` or ``all`` vetoes every markdownlint fixer, an exact id one of
-    them — and ``would_format`` re-enables rules whose fixes are off by
-    default — the content-touching markdownlint fixers MD010 (tabs inside
-    code blocks become spaces), MD014 (``$`` command prompts stripped),
-    and MD044 (proper names rewritten). Everything else md-check can fix —
-    both own formatters and markdownlint's rendering-preserving fixers — is
-    fixed by default. ``max_rounds`` bounds how often markdownlint's fixers
-    and the own formatters alternate over a document: a fix by one family
-    can uncover work for the other, and each pass runs only over the
-    documents the previous pass changed, until a pass changes nothing.
+    ``markdownlint`` or ``all`` vetoes every markdownlint fixer, an exact id
+    one of them — and ``would_format`` re-enables rules whose fixes are off
+    by default — the content-touching markdownlint fixers MD010 (tabs inside
+    code blocks become spaces), MD014 (``$`` command prompts stripped), and
+    MD044 (proper names rewritten). Everything else md-check can fix — both
+    own formatters and markdownlint's rendering-preserving fixers — is fixed
+    by default. ``max_rounds`` bounds how often markdownlint's fixers and the
+    own formatters alternate over a document: a fix by one family can
+    uncover work for the other, and each pass runs only over the documents
+    the previous pass changed, until a pass changes nothing.
     """
 
-    would_format: list[str] = field(default_factory=list)
-    not_format: list[str] = field(default_factory=list)
-    max_rounds: int = 10
+    would_format: list[str] = field(default_factory=partial(_default, "format", "would_format"))
+    not_format: list[str] = field(default_factory=partial(_default, "format", "not_format"))
+    max_rounds: int = _default("format", "max_rounds")
 
 
 @dataclass
 class FrontmatterConfig:
     """Frontmatter content rules.
 
-        ``format`` is the dialect a project's frontmatter blocks are written
-        in (``yaml`` | ``toml`` | ``json``; see :data:`FRONTMATTER_DIALECTS`).
-        A block written in another dialect — TOML bodies under ``---``, a
-    //! ``+++`` block in a YAML project — is detected and flagged; ``md-check
-        format`` rewrites it in the project's dialect.
+    ``format`` is the dialect a project's frontmatter blocks are written in
+    (``yaml`` | ``toml`` | ``json``). A block written in another dialect —
+    TOML bodies under ``---``, an ``+++`` block in a YAML project — is
+    detected and flagged; ``mdc format`` rewrites it in the project's
+    dialect.
     """
 
-    format: str = "yaml"
-    required: list[str] = field(default_factory=list)
+    format: str = _default("content.frontmatter", "format")
+    required: list[str] = field(
+        default_factory=partial(_default, "content.frontmatter", "required")
+    )
 
 
 @dataclass
@@ -320,16 +318,22 @@ class ContentConfig:
     "gbk"]``) and, under a convention, converted.
     """
 
-    forbidden_words: list[ForbiddenWordGroup] = field(default_factory=list)
-    alt_min_length: int = 0  # 0 disables the alt-length check
-    cjk_latin_spacing: bool = True
-    directive_misplaced: bool = True
-    paragraph_multiline: bool = False
+    forbidden_words: list[ForbiddenWordGroup] = field(
+        default_factory=partial(_default, "content", "forbidden_words")
+    )
+    alt_min_length: int = _default("content", "alt_min_length")
+    cjk_latin_spacing: bool = _default("content", "cjk_latin_spacing")
+    directive_misplaced: bool = _default("content", "directive_misplaced")
+    paragraph_multiline: bool = _default("content", "paragraph_multiline")
     frontmatter: FrontmatterConfig = field(default_factory=FrontmatterConfig)
-    required_titles: list[RequiredTitle] = field(default_factory=list)
-    encoding: str = ANY_VALUE
-    line_ending: str = ANY_VALUE
-    read_encodings: list[str] = field(default_factory=lambda: list(DEFAULT_READ_ENCODINGS))
+    required_titles: list[RequiredTitle] = field(
+        default_factory=partial(_default, "content", "required_titles")
+    )
+    encoding: str = _default("content", "encoding")
+    line_ending: str = _default("content", "line_ending")
+    read_encodings: list[str] = field(
+        default_factory=partial(_default, "content", "read_encodings")
+    )
 
 
 @dataclass
@@ -401,16 +405,16 @@ class LintConfig:
 
     Lint is md-check's whole check, so the section holds no switch for one
     rule family: markdownlint is turned off like any family, by ignoring
-    its layer (``ignore = ["markdownlint"]``). The model is ruff-shaped: ``select``
-    and ``ignore`` are rule-pattern lists (exact ids, bare markdownlint
-    names, layer prefixes); ``select`` admits (default every rule),
-    ``ignore`` vetoes. ``severity`` re-levels a rule to error, warn, or
-    info — disabling a rule is ``ignore``, never a severity.
+    its layer (``ignore = ["markdownlint"]``). The model is ruff-shaped:
+    ``select`` and ``ignore`` are rule-pattern lists (exact ids, bare
+    markdownlint names, layer prefixes); ``select`` admits (default every
+    rule), ``ignore`` vetoes. ``severity`` re-levels a rule to error, warn,
+    or info — disabling a rule is ``ignore``, never a severity.
     """
 
-    select: list[str] = field(default_factory=lambda: ["all"])
-    ignore: list[str] = field(default_factory=list)
-    severity: dict[str, str] = field(default_factory=dict)
+    select: list[str] = field(default_factory=partial(_default, "lint", "select"))
+    ignore: list[str] = field(default_factory=partial(_default, "lint", "ignore"))
+    severity: dict[str, str] = field(default_factory=partial(_default, "lint", "severity"))
 
 
 @dataclass
@@ -457,11 +461,11 @@ class MarkdownlintOverrides:
 class PerFileRules:
     """One ``[per-file."<glob>"]`` section's settings tables.
 
-    Each area a section carries is parsed with the same validator as its
-    ``[global.<area>]`` counterpart. Sections apply cumulatively: every
-    section whose glob matches a file contributes, and a later section's
-    set field replaces an earlier one's (``ignore`` patterns and
-    ``markdownlint`` rule settings accumulate).
+    Each area a section carries is parsed with the same table of keys and
+    validators as its ``[global.<area>]`` counterpart. Sections apply
+    cumulatively: every section whose glob matches a file contributes, and
+    a later section's set field replaces an earlier one's (``ignore``
+    patterns and ``markdownlint`` rule settings accumulate).
     """
 
     render: RenderOverrides | None = None
@@ -719,6 +723,13 @@ def apply_lint_handling(findings: list[Finding], config: Config) -> list[Finding
     return sorted(result, key=lambda f: (f.file, f.line, f.rule))
 
 
+# ---------------------------------------------------------------------------
+# Reading a file through the configuration table
+# ---------------------------------------------------------------------------
+
+_Parse = Callable[[Path, dict, Section, Key, str], object]
+
+
 def _build(path: Path, raw: dict) -> Config:
     """Map a parsed TOML dict onto Config with strict value validation."""
     if not isinstance(raw, dict):
@@ -730,8 +741,8 @@ def _build(path: Path, raw: dict) -> Config:
         raise ConfigError(msg)
     config = Config()
     config.source = path
-    _build_runtime(path, raw, config)
-    _build_format(path, raw, config)
+    _apply(config.runtime, _read(path, raw, "runtime"))
+    _apply(config.format, _read(path, raw, "format"))
     global_table = _table(path, raw, "global")
     unknown = set(global_table) - GLOBAL_SECTION_NAMES
     if unknown:
@@ -740,11 +751,17 @@ def _build(path: Path, raw: dict) -> Config:
             f"(allowed: {', '.join(sorted(GLOBAL_SECTION_NAMES))})"
         )
         raise ConfigError(msg)
-    _build_files(path, global_table, config)
-    _build_render(path, global_table, config)
-    _build_reference(path, global_table, config)
-    _build_content(path, global_table, config)
-    _build_lint(path, global_table, config)
+    _apply(config.files, _read(path, global_table, "files"))
+    _apply(config.render, _read(path, global_table, "render"))
+    reference = _read(path, global_table, "reference")
+    _apply(config.reference, {name: value for name, value in reference.items() if name != "url"})
+    _apply(config.reference.url, reference.get("url", {}))
+    content = _read(path, global_table, "content")
+    _apply(
+        config.content, {name: value for name, value in content.items() if name != "frontmatter"}
+    )
+    _apply(config.content.frontmatter, content.get("frontmatter", {}))
+    _apply(config.lint, _read(path, global_table, "lint"))
     _build_markdownlint(path, global_table, config)
     per_file = _table(path, raw, "per-file")
     if not isinstance(per_file, dict):
@@ -755,284 +772,197 @@ def _build(path: Path, raw: dict) -> Config:
     return config
 
 
-def _build_runtime(path: Path, raw: dict, config: Config) -> None:
-    """Validate and apply the [runtime] section."""
-    runtime = _table(path, raw, "runtime")
-    unknown = set(runtime) - RUNTIME_KEYS
+#: The tables that sit at the top level of the file; every other section of
+#: the configuration table lives under ``[global]``.
+TOP_LEVEL_SECTIONS = frozenset({"runtime", "format"})
+
+
+def _read(path: Path, parent: dict, section: str, where: str | None = None) -> dict[str, object]:
+    """The values a file's table carries for ``section`` of the configuration
+    table: one per key present, each validated by its parser. A key the
+    table does not list stops the run naming the keys that are allowed;
+    ``where`` is the TOML location the messages name for a per-file section
+    (``per-file."<glob>".render``) — a global table is located by its own
+    path."""
+    spec = SECTIONS[section]
+    location = where or (spec.path if spec.path in TOP_LEVEL_SECTIONS else f"global.{spec.path}")
+    table = _table(path, parent, spec.path.rsplit(".", 1)[-1], _parent_of(location))
+    known = {key.name for key in spec.keys}
+    unknown = set(table) - known
     if unknown:
-        msg = f"{path}: [runtime]: unknown keys {sorted(unknown)}"
+        label = f"[{location}]" if location in TOP_LEVEL_SECTIONS else location
+        msg = (
+            f"{path}: {label}: unknown keys {sorted(unknown)} (allowed: {', '.join(sorted(known))})"
+        )
         raise ConfigError(msg)
-    if "auto_download" in runtime:
-        config.runtime.auto_download = _expect_bool(path, runtime, "auto_download", "runtime")
-    if "npm_registry" in runtime:
-        config.runtime.npm_registry = _expect_str(path, runtime, "npm_registry", "runtime")
-    if "proxy" in runtime:
-        config.runtime.proxy = _expect_str(path, runtime, "proxy", "runtime")
+    return {
+        key.name: PARSERS[key.kind](path, table, spec, key, location)
+        for key in spec.keys
+        if key.name in table
+    }
 
 
-def _build_format(path: Path, raw: dict, config: Config) -> None:
-    """Validate and apply the [format] section."""
-    fmt = _table(path, raw, "format")
-    unknown = set(fmt) - FORMAT_KEYS
-    if unknown:
-        msg = f"{path}: [format]: unknown keys {sorted(unknown)}"
-        raise ConfigError(msg)
-    config.format.would_format = _format_rule_patterns(path, fmt, "would_format")
-    config.format.not_format = _format_rule_patterns(path, fmt, "not_format")
-    if "max_rounds" in fmt:
-        config.format.max_rounds = _expect_int(path, fmt, "max_rounds", "format")
-        if config.format.max_rounds < 1:
-            msg = f"{path}: format.max_rounds must be >= 1"
-            raise ConfigError(msg)
+def _parent_of(location: str) -> str:
+    """The TOML location enclosing ``location``; empty for a top-level table."""
+    return location.rsplit(".", 1)[0] if "." in location else ""
 
 
-def _format_rule_patterns(path: Path, fmt: dict, key: str) -> list[str]:
-    """Read a ``[format]`` rule-pattern list (``would_format``/``not_format``).
+def _apply(target: object, values: dict[str, object]) -> None:
+    """Set each present value on ``target``; a dataclass field goes by its key's name."""
+    for name, value in values.items():
+        setattr(target, name, value)
 
-    The same rule-pattern grammar as check-side ``select``/``ignore``, plus
-    one typo net: a dotted pattern must start with a real layer name
-    (``lintt.MD013`` is a config error, not a silently dead pattern).
-    """
-    patterns = _rule_patterns(path, fmt, key, "format", []) or []
+
+def _parse_bool(path: Path, table: dict, section: Section, key: Key, where: str) -> bool:
+    value = table[key.name]
+    if not isinstance(value, bool):
+        raise ConfigError(f"{path}: {where}.{key.name} must be a boolean")
+    return value
+
+
+def _parse_int(path: Path, table: dict, section: Section, key: Key, where: str) -> int:
+    value = table[key.name]
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ConfigError(f"{path}: {where}.{key.name} must be an integer")
+    if key.minimum is not None and value < key.minimum:
+        raise ConfigError(f"{path}: {where}.{key.name} must be >= {key.minimum}")
+    return value
+
+
+def _parse_str(path: Path, table: dict, section: Section, key: Key, where: str) -> str:
+    value = table[key.name]
+    if not isinstance(value, str):
+        raise ConfigError(f"{path}: {where}.{key.name} must be a string")
+    return value
+
+
+def _parse_str_list(path: Path, table: dict, section: Section, key: Key, where: str) -> list[str]:
+    return _str_list(path, table, key.name, where)
+
+
+def _str_list(path: Path, table: dict, name: str, where: str) -> list[str]:
+    """A list of strings, copied; the message names ``where.name``."""
+    value = table[name]
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ConfigError(f"{path}: {where}.{name} must be a list of strings")
+    return list(value)
+
+
+def _parse_non_empty_str_list(
+    path: Path, table: dict, section: Section, key: Key, where: str
+) -> list[str]:
+    values = _str_list(path, table, key.name, where)
+    if not values:
+        raise ConfigError(f"{path}: {where}.{key.name} must not be empty")
+    return values
+
+
+def _literal_spellings(key: Key) -> list[str]:
+    """The literal spellings the table lists for a key — its enum."""
+    return [item.spelling for item in key.allowed if not item.placeholder]
+
+
+def _parse_enum(path: Path, table: dict, section: Section, key: Key, where: str) -> str:
+    """A string out of the literal spellings the table lists for the key."""
+    value = _parse_str(path, table, section, key, where)
+    allowed = _literal_spellings(key)
+    if value not in allowed:
+        raise ConfigError(f"{path}: {where}.{key.name}: {value!r} is not one of {sorted(allowed)}")
+    return value
+
+
+def _parse_rule_patterns(
+    path: Path, table: dict, section: Section, key: Key, where: str
+) -> list[str]:
+    """A rule-pattern list (``select``/``ignore``/``would_format``/``not_format``):
+    non-empty patterns, ``all`` alone, and each pattern naming something a
+    configuration can address — a rule id under a real layer, a markdownlint
+    rule name, a layer. ``lintt.MD013``, the retired ``lint``, and
+    ``lint.MD013`` are configuration errors, not silently dead patterns."""
+    patterns = _str_list(path, table, key.name, where)
+    if any(not pattern.strip() for pattern in patterns):
+        raise ConfigError(f"{path}: {where}.{key.name} patterns must be non-empty strings")
+    if "all" in patterns and len(patterns) > 1:
+        raise ConfigError(
+            f'{path}: {where}.{key.name} = ["all"] cannot be combined with other patterns'
+        )
     for pattern in patterns:
-        layer = pattern.split(".", 1)[0]
-        if "." in pattern and layer not in LAYER_NAMES:
-            msg = (
-                f"{path}: format.{key}: {pattern!r} names unknown layer "
-                f"{layer!r} (layers: {', '.join(LAYER_NAMES)})"
-            )
-            raise ConfigError(msg)
+        _check_pattern(path, pattern, f"{where}.{key.name}")
     return patterns
 
 
-def _build_files(path: Path, global_table: dict, config: Config) -> None:
-    """Validate and apply the [global.files] section."""
-    files = _table(path, global_table, "files", "global")
-    unknown = set(files) - {"exclude"}
-    if unknown:
-        msg = f"{path}: global.files: unknown keys {sorted(unknown)}"
-        raise ConfigError(msg)
-    if "exclude" in files:
-        config.files.exclude = _expect_str_list(path, files, "exclude", "global.files")
-        if not config.files.exclude:
-            msg = f"{path}: global.files.exclude must not be empty when present"
-            raise ConfigError(msg)
-
-
-#: Keys of ``[global.render]`` and a per-file ``render`` table alike.
-_RENDER_KEYS = frozenset(
-    {
-        "math_engine",
-        "mermaid_engine",
-        "latex_delimiters",
-        "math_allow_space",
-        "math_allow_digits",
-        "math_inline_double_dollar",
-    }
-)
-
-
-def _check_render_keys(path: Path, render: dict, where: str) -> None:
-    """Reject unknown render keys."""
-    unknown = set(render) - _RENDER_KEYS
-    if unknown:
-        msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
-        raise ConfigError(msg)
-
-
-def _build_render(path: Path, global_table: dict, config: Config) -> None:
-    """Validate and apply the [global.render] section."""
-    render = _table(path, global_table, "render", "global")
-    _check_render_keys(path, render, "global.render")
-    if "math_engine" in render:
-        config.render.math_engine = _expect_bool(path, render, "math_engine", "global.render")
-    if "mermaid_engine" in render:
-        config.render.mermaid_engine = _expect_bool(path, render, "mermaid_engine", "global.render")
-    if "latex_delimiters" in render:
-        config.render.latex_delimiters = _latex_mode(path, render, "global.render")
-    if "math_allow_space" in render:
-        config.render.math_allow_space = _expect_bool(
-            path, render, "math_allow_space", "global.render"
-        )
-    if "math_allow_digits" in render:
-        config.render.math_allow_digits = _expect_bool(
-            path, render, "math_allow_digits", "global.render"
-        )
-    if "math_inline_double_dollar" in render:
-        config.render.math_inline_double_dollar = _math_double_dollar_mode(
-            path, render, "math_inline_double_dollar", "global.render"
-        )
-
-
-def _latex_mode(path: Path, table: dict, where: str) -> str:
-    """Read a latex_delimiters value constrained to the three modes."""
-    value = _expect_str(path, table, "latex_delimiters", where)
-    if value not in LATEX_DELIMITER_MODES:
-        msg = (
-            f"{path}: {where}.latex_delimiters: {value!r} is not one of "
-            f"{sorted(LATEX_DELIMITER_MODES)}"
-        )
-        raise ConfigError(msg)
-    return value
-
-
-def _math_double_dollar_mode(path: Path, table: dict, key: str, where: str) -> str:
-    """Read a math_inline_double_dollar value constrained to its two modes."""
-    value = _expect_str(path, table, key, where)
-    if value not in MATH_DOUBLE_DOLLAR_MODES:
-        msg = f"{path}: {where}.{key}: {value!r} is not one of {sorted(MATH_DOUBLE_DOLLAR_MODES)}"
-        raise ConfigError(msg)
-    return value
-
-
-def _build_reference(path: Path, global_table: dict, config: Config) -> None:
-    """Validate and apply the [global.reference] section."""
-    reference = _table(path, global_table, "reference", "global")
-    unknown = set(reference) - {"url_check", "url"}
-    if unknown:
-        msg = f"{path}: global.reference: unknown keys {sorted(unknown)}"
-        raise ConfigError(msg)
-    if "url_check" in reference:
-        config.reference.url_check = _expect_bool(path, reference, "url_check", "global.reference")
-    overrides = UrlOverrides()
-    _url_table(path, reference, overrides, "global.reference")
-    if overrides.timeout_ms is not None:
-        config.reference.url.timeout_ms = overrides.timeout_ms
-    if overrides.methods is not None:
-        config.reference.url.methods = overrides.methods
-
-
-def _url_table(path: Path, parent: dict, overrides: UrlOverrides, where: str) -> None:
-    """Validate the ``url`` sub-table of a reference section."""
-    if "url" not in parent:
-        return
-    url = _table(path, parent, "url", where)
-    unknown = set(url) - {"timeout_ms", "methods"}
-    if unknown:
-        msg = f"{path}: {where}.url: unknown keys {sorted(unknown)}"
-        raise ConfigError(msg)
-    if "timeout_ms" in url:
-        overrides.timeout_ms = _expect_int(path, url, "timeout_ms", f"{where}.url")
-    if "methods" in url:
-        methods = _expect_str_list(path, url, "methods", f"{where}.url")
-        allowed = {"head", "get"}
-        unknown_methods = [m for m in methods if m not in allowed]
-        if unknown_methods:
-            msg = (
-                f"{path}: {where}.url.methods: unknown methods {unknown_methods}, "
-                f"allowed {sorted(allowed)}"
+def _check_pattern(path: Path, pattern: str, where: str) -> None:
+    """Reject a rule pattern naming nothing a configuration can address: a
+    dotted pattern whose layer md-check does not have, or a bare word that is
+    neither ``all``, a layer, nor a markdownlint rule name."""
+    if "." in pattern:
+        layer = pattern.split(".", 1)[0]
+        if layer not in LAYER_NAMES:
+            raise ConfigError(
+                f"{path}: {where}: {pattern!r} names unknown layer {layer!r} "
+                f"(layers: {', '.join(LAYER_NAMES)})"
             )
-            raise ConfigError(msg)
-        if not methods:
-            msg = f"{path}: {where}.url.methods must not be empty"
-            raise ConfigError(msg)
-        overrides.methods = methods
-
-
-def _build_content(path: Path, global_table: dict, config: Config) -> None:
-    """Validate and apply the [global.content] section."""
-    content = _table(path, global_table, "content", "global")
-    overrides = _content_overrides(path, content, "global.content")
-    config.content = ContentConfig(
-        forbidden_words=overrides.forbidden_words or [],
-        alt_min_length=overrides.alt_min_length if overrides.alt_min_length is not None else 0,
-        cjk_latin_spacing=overrides.cjk_latin_spacing
-        if overrides.cjk_latin_spacing is not None
-        else True,
-        directive_misplaced=overrides.directive_misplaced
-        if overrides.directive_misplaced is not None
-        else True,
-        paragraph_multiline=overrides.paragraph_multiline
-        if overrides.paragraph_multiline is not None
-        else False,
-        frontmatter=FrontmatterConfig(
-            format=overrides.frontmatter_format or "yaml",
-            required=overrides.frontmatter_required or [],
-        ),
-        required_titles=overrides.required_titles or [],
-        encoding=overrides.encoding if overrides.encoding is not None else ANY_VALUE,
-        line_ending=overrides.line_ending if overrides.line_ending is not None else ANY_VALUE,
-        read_encodings=list(
-            DEFAULT_READ_ENCODINGS if overrides.read_encodings is None else overrides.read_encodings
-        ),
-    )
-
-
-def _content_overrides(path: Path, table: dict, where: str) -> ContentOverrides:
-    """Parse and validate a content table (global or per-file).
-
-    Keys and validation are identical at both levels; a key set at the
-    per-file level replaces the global value for the files the section
-    selects.
-    """
-    allowed = {
-        "forbidden_words",
-        "alt_min_length",
-        "cjk_latin_spacing",
-        "directive_misplaced",
-        "paragraph_multiline",
-        "frontmatter",
-        "required_titles",
-        "encoding",
-        "line_ending",
-        "read_encodings",
-    }
-    unknown = set(table) - allowed
-    if unknown:
-        msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
-        raise ConfigError(msg)
-    overrides = ContentOverrides()
-    if "forbidden_words" in table:
-        overrides.forbidden_words = _forbidden_word_groups(
-            path, table["forbidden_words"], f"{where}.forbidden_words"
+    elif pattern != "all" and pattern not in LAYER_NAMES and not MD_RULE_ID_RE.fullmatch(pattern):
+        raise ConfigError(
+            f"{path}: {where}: {pattern!r} is not a rule pattern (a rule id <layer>.<name>, "
+            f"a markdownlint name such as MD013, a layer — {', '.join(LAYER_NAMES)} — or all)"
         )
-    if "alt_min_length" in table:
-        overrides.alt_min_length = _alt_min_length(path, table, where)
-    if "cjk_latin_spacing" in table:
-        overrides.cjk_latin_spacing = _expect_bool(path, table, "cjk_latin_spacing", where)
-    if "directive_misplaced" in table:
-        overrides.directive_misplaced = _expect_bool(path, table, "directive_misplaced", where)
-    if "paragraph_multiline" in table:
-        overrides.paragraph_multiline = _expect_bool(path, table, "paragraph_multiline", where)
-    overrides.encoding, overrides.line_ending = _storage_conventions(path, table, where)
-    if "read_encodings" in table:
-        overrides.read_encodings = _read_encodings(path, table, where)
-    if "frontmatter" in table:
-        overrides.frontmatter_format, overrides.frontmatter_required = _frontmatter_overrides(
-            path, table, where
-        )
-    if "required_titles" in table:
-        overrides.required_titles = _required_titles(
-            path, table["required_titles"], f"{where}.required_titles"
-        )
-    return overrides
 
 
-def _frontmatter_overrides(
-    path: Path, table: dict, where: str
-) -> tuple[str | None, list[str] | None]:
-    """Validate the ``frontmatter`` sub-table of a content section."""
-    frontmatter = _table(path, table, "frontmatter", where)
-    unknown = set(frontmatter) - {"format", "required"}
-    if unknown:
-        msg = f"{path}: {where}.frontmatter: unknown keys {sorted(unknown)}"
-        raise ConfigError(msg)
-    dialect = None
-    if "format" in frontmatter:
-        dialect = _expect_str(path, frontmatter, "format", f"{where}.frontmatter")
-        if dialect not in FRONTMATTER_DIALECTS:
-            msg = (
-                f"{path}: {where}.frontmatter.format: {dialect!r} is not one of "
-                f"{sorted(FRONTMATTER_DIALECTS)}"
+def _parse_severity(
+    path: Path, table: dict, section: Section, key: Key, where: str
+) -> dict[str, str]:
+    value = table[key.name]
+    if not isinstance(value, dict):
+        raise ConfigError(f"{path}: {where}.{key.name} must be a table")
+    result: dict[str, str] = {}
+    for rule, level in value.items():
+        # A severity key is a full rule id: the lookup is by the id a
+        # finding carries, so a bare name would re-level nothing.
+        if "." not in rule:
+            raise ConfigError(
+                f"{path}: {where}.{key.name}.{rule}: {rule!r} is not a rule id "
+                f"(<layer>.<name>; layers: {', '.join(LAYER_NAMES)})"
             )
-            raise ConfigError(msg)
-    required = None
-    if "required" in frontmatter:
-        required = _expect_str_list(path, frontmatter, "required", f"{where}.frontmatter")
-    return dialect, required
+        _check_pattern(path, rule, f"{where}.{key.name}")
+        if not isinstance(level, str) or level not in SEVERITY_VALUES:
+            hint = (
+                "; disabling a rule is [global.lint] ignore, not a severity"
+                if level == "off"
+                else ""
+            )
+            raise ConfigError(
+                f"{path}: {where}.{key.name}.{rule}: {level!r} is not one of "
+                f"{sorted(SEVERITY_VALUES)}{hint}"
+            )
+        result[rule] = level
+    return result
 
 
-def _forbidden_word_groups(path: Path, raw: object, where: str) -> list[ForbiddenWordGroup]:
+def _parse_methods(path: Path, table: dict, section: Section, key: Key, where: str) -> list[str]:
+    values = _str_list(path, table, key.name, where)
+    allowed = _literal_spellings(key)
+    unknown = [method for method in values if method not in allowed]
+    if unknown:
+        raise ConfigError(
+            f"{path}: {where}.{key.name}: unknown methods {unknown}, allowed {sorted(allowed)}"
+        )
+    if not values:
+        raise ConfigError(f"{path}: {where}.{key.name} must not be empty")
+    return values
+
+
+def _parse_table(
+    path: Path, table: dict, section: Section, key: Key, where: str
+) -> dict[str, object]:
+    """A sub-table: its own keys read through the configuration table."""
+    child = f"{section.path}.{key.name}"
+    return _read(path, table, child, f"{where}.{key.name}")
+
+
+def _parse_forbidden_words(
+    path: Path, table: dict, section: Section, key: Key, where: str
+) -> list[ForbiddenWordGroup]:
     """Parse a ``forbidden_words`` list of plain words and group tables.
 
     A plain string is one globally banned word with the default message; a
@@ -1041,19 +971,20 @@ def _forbidden_word_groups(path: Path, raw: object, where: str) -> list[Forbidde
     Empty words and patterns are rejected — a matcher that matches at
     every position would report every line of prose.
     """
+    raw = table[key.name]
     if not isinstance(raw, list):
-        msg = f"{path}: {where} must be a list of words or word-group tables"
-        raise ConfigError(msg)
+        raise ConfigError(
+            f"{path}: {where}.{key.name} must be a list of words or word-group tables"
+        )
     groups: list[ForbiddenWordGroup] = []
     for index, entry in enumerate(raw):
-        at = f"{where}[{index}]"
+        at = f"{where}.{key.name}[{index}]"
         if isinstance(entry, str):
             groups.append(ForbiddenWordGroup(words=(_word(path, entry, at),)))
         elif isinstance(entry, dict):
             groups.append(_forbidden_word_group(path, entry, at))
         else:
-            msg = f"{path}: {at} must be a word or a table"
-            raise ConfigError(msg)
+            raise ConfigError(f"{path}: {at} must be a word or a table")
     return groups
 
 
@@ -1072,31 +1003,24 @@ def _forbidden_word_group(path: Path, entry: dict, at: str) -> ForbiddenWordGrou
         raise ConfigError(msg)
     words_raw = entry.get("words", [])
     if not isinstance(words_raw, list) or not all(isinstance(word, str) for word in words_raw):
-        msg = f"{path}: {at}.words must be a list of strings"
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: {at}.words must be a list of strings")
     if not words_raw and "words" in entry:
-        msg = f"{path}: {at}.words must not be empty"
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: {at}.words must not be empty")
     patterns_raw = entry.get("re", [])
     if not isinstance(patterns_raw, list) or not all(
         isinstance(pattern, str) for pattern in patterns_raw
     ):
-        msg = f"{path}: {at}.re must be a list of strings"
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: {at}.re must be a list of strings")
     if not patterns_raw and "re" in entry:
-        msg = f"{path}: {at}.re must not be empty"
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: {at}.re must not be empty")
     if not words_raw and not patterns_raw:
-        msg = f"{path}: {at} must carry at least one of words or re"
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: {at} must carry at least one of words or re")
     title = entry.get("title")
     if title is not None and (not isinstance(title, str) or not title):
-        msg = f"{path}: {at}.title must be a non-empty string"
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: {at}.title must be a non-empty string")
     message = entry.get("message")
     if message is not None and (not isinstance(message, str) or not message):
-        msg = f"{path}: {at}.message must be a non-empty string"
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: {at}.message must be a non-empty string")
     words = tuple(_word(path, word, f"{at}.words") for word in words_raw)
     patterns = tuple(_regex(path, pattern, f"{at}.re") for pattern in patterns_raw)
     return ForbiddenWordGroup(words=words, patterns=patterns, title=title, message=message)
@@ -1105,16 +1029,14 @@ def _forbidden_word_group(path: Path, entry: dict, at: str) -> ForbiddenWordGrou
 def _word(path: Path, word: str, where: str) -> str:
     """Reject the empty word — it matches at every position."""
     if not word:
-        msg = f"{path}: {where} must not be empty"
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: {where} must not be empty")
     return word
 
 
 def _regex(path: Path, pattern: str, where: str) -> str:
     """Validate one regular-expression source: non-empty and compilable."""
     if not pattern:
-        msg = f"{path}: {where} must not be empty"
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: {where} must not be empty")
     try:
         re.compile(pattern)
     except re.error as err:
@@ -1123,118 +1045,86 @@ def _regex(path: Path, pattern: str, where: str) -> str:
     return pattern
 
 
-def _alt_min_length(path: Path, table: dict, where: str) -> int:
-    """Read and bound-check an alt_min_length value."""
-    value = _expect_int(path, table, "alt_min_length", where)
-    if value < 0:
-        msg = f"{path}: {where}.alt_min_length must be >= 0"
-        raise ConfigError(msg)
-    return value
-
-
-def _storage_conventions(path: Path, table: dict, where: str) -> tuple[str | None, str | None]:
-    """The ``encoding`` and ``line_ending`` keys of a content table, each
-    None when absent."""
-    encoding = (
-        _encoding_value(
-            path, f"{where}.encoding", table["encoding"], any_allowed=True, mark_allowed=True
-        )
-        if "encoding" in table
-        else None
-    )
-    line_ending = _line_ending_value(path, table, where) if "line_ending" in table else None
-    return encoding, line_ending
-
-
-def _encoding_value(
-    path: Path, where: str, value: object, *, any_allowed: bool, mark_allowed: bool
-) -> str:
-    """One encoding value as configuration accepts it: :data:`ANY_VALUE`
-    when ``any_allowed``, or a text encoding's canonical name
-    (:func:`md_check.document.encoding_name`); ``where`` names the key
-    for the error."""
-    if not isinstance(value, str):
-        raise ConfigError(f"{path}: {where} must be a string")
-    if any_allowed and value == ANY_VALUE:
-        return value
-    try:
-        return encoding_name(value, mark_allowed=mark_allowed)
-    except ValueError as err:
-        raise ConfigError(f"{path}: {where}: {err}") from None
-
-
-def _read_encodings(path: Path, table: dict, where: str) -> list[str]:
-    """Read the ``read_encodings`` list: the codecs a mark-less file is
-    tried with, in order, each a text encoding's canonical name — the
-    mark is recognized before the list is consulted, so no ``-bom``
-    entry means anything here."""
-    values = _expect_str_list(path, table, "read_encodings", where)
-    if not values:
-        raise ConfigError(f"{path}: {where}.read_encodings must not be empty")
-    return [
-        _encoding_value(
-            path,
-            f"{where}.read_encodings[{index}]",
-            value,
-            any_allowed=False,
-            mark_allowed=False,
-        )
-        for index, value in enumerate(values)
-    ]
-
-
-def _line_ending_value(path: Path, table: dict, where: str) -> str:
-    """Read a line-ending value: :data:`ANY_VALUE` or one of the styles."""
-    value = _expect_str(path, table, "line_ending", where)
-    allowed = {ANY_VALUE, *LINE_ENDING_STYLES}
-    if value not in allowed:
-        msg = f"{path}: {where}.line_ending: {value!r} is not one of {sorted(allowed)}"
-        raise ConfigError(msg)
-    return value
-
-
-def _required_titles(path: Path, raw: object, where: str) -> list[RequiredTitle]:
+def _parse_required_titles(
+    path: Path, table: dict, section: Section, key: Key, where: str
+) -> list[RequiredTitle]:
     """Parse and validate a required_titles array of tables."""
+    raw = table[key.name]
     if not isinstance(raw, list) or not all(isinstance(entry, dict) for entry in raw):
-        msg = f"{path}: {where} must be an array of tables ([[...]] in TOML)"
-        raise ConfigError(msg)
+        raise ConfigError(
+            f"{path}: {where}.{key.name} must be an array of tables ([[...]] in TOML)"
+        )
     titles: list[RequiredTitle] = []
     for index, entry in enumerate(raw):
+        at = f"{where}.{key.name}[{index}]"
         unknown = set(entry) - {"title", "level", "parent"}
         if unknown:
-            msg = f"{path}: {where}[{index}]: unknown keys {sorted(unknown)}"
-            raise ConfigError(msg)
+            raise ConfigError(f"{path}: {at}: unknown keys {sorted(unknown)}")
         title = entry.get("title")
         if not isinstance(title, str) or not title:
-            msg = f"{path}: {where}[{index}].title must be a non-empty string"
-            raise ConfigError(msg)
+            raise ConfigError(f"{path}: {at}.title must be a non-empty string")
         level = entry.get("level")
         if level is not None and (
             not isinstance(level, int) or isinstance(level, bool) or not 1 <= level <= 6
         ):
-            msg = f"{path}: {where}[{index}].level must be an integer 1-6"
-            raise ConfigError(msg)
+            raise ConfigError(f"{path}: {at}.level must be an integer 1-6")
         parent = entry.get("parent")
         if parent is not None and not isinstance(parent, str):
-            msg = f"{path}: {where}[{index}].parent must be a string"
-            raise ConfigError(msg)
+            raise ConfigError(f"{path}: {at}.parent must be a string")
         titles.append(RequiredTitle(title=title, level=level, parent=parent))
     return titles
 
 
-def _build_lint(path: Path, global_table: dict, config: Config) -> None:
-    """Validate and apply the [global.lint] section."""
-    lint = _table(path, global_table, "lint", "global")
-    unknown = set(lint) - {"select", "ignore", "severity"}
-    if unknown:
-        msg = f"{path}: global.lint: unknown keys {sorted(unknown)}"
-        raise ConfigError(msg)
-    config.lint.select = _rule_patterns(path, lint, "select", "global.lint", ["all"])
-    config.lint.ignore = _rule_patterns(path, lint, "ignore", "global.lint", [])
-    if "severity" in lint:
-        config.lint.severity = _severity_table(
-            path, _table(path, lint, "severity", "global.lint"), "global.lint.severity"
-        )
+def _parse_encoding(path: Path, table: dict, section: Section, key: Key, where: str) -> str:
+    """One encoding value as configuration accepts it: :data:`ANY_VALUE`
+    or a text encoding's canonical name (:func:`md_check.document.encoding_name`)."""
+    value = table[key.name]
+    if not isinstance(value, str):
+        raise ConfigError(f"{path}: {where}.{key.name} must be a string")
+    if value == ANY_VALUE:
+        return value
+    try:
+        return encoding_name(value, mark_allowed=True)
+    except ValueError as err:
+        raise ConfigError(f"{path}: {where}.{key.name}: {err}") from None
+
+
+def _parse_read_encodings(
+    path: Path, table: dict, section: Section, key: Key, where: str
+) -> list[str]:
+    """The ``read_encodings`` list: the codecs a mark-less file is tried
+    with, in order, each a text encoding's canonical name — the mark is
+    recognized before the list is consulted, so no ``-bom`` entry means
+    anything here."""
+    values = _str_list(path, table, key.name, where)
+    if not values:
+        raise ConfigError(f"{path}: {where}.{key.name} must not be empty")
+    result = []
+    for index, value in enumerate(values):
+        try:
+            result.append(encoding_name(value, mark_allowed=False))
+        except ValueError as err:
+            raise ConfigError(f"{path}: {where}.{key.name}[{index}]: {err}") from None
+    return result
+
+
+PARSERS: dict[str, _Parse] = {
+    "bool": _parse_bool,
+    "int": _parse_int,
+    "str": _parse_str,
+    "enum": _parse_enum,
+    "str-list": _parse_str_list,
+    "non-empty-str-list": _parse_non_empty_str_list,
+    "rule-patterns": _parse_rule_patterns,
+    "severity": _parse_severity,
+    "methods": _parse_methods,
+    "table": _parse_table,
+    "forbidden-words": _parse_forbidden_words,
+    "required-titles": _parse_required_titles,
+    "encoding": _parse_encoding,
+    "read-encodings": _parse_read_encodings,
+    "line-ending": _parse_enum,
+}
 
 
 def _build_markdownlint(path: Path, global_table: dict, config: Config) -> None:
@@ -1244,46 +1134,13 @@ def _build_markdownlint(path: Path, global_table: dict, config: Config) -> None:
     settings = _markdownlint_table(path, table, where)
     for key in sorted(MARKDOWNLINT_LOADING_KEYS):
         if key in settings and not isinstance(settings[key], list):
-            msg = f"{path}: {where}.{key} must be a list"
-            raise ConfigError(msg)
+            raise ConfigError(f"{path}: {where}.{key} must be a list")
     _resolve_markdownlint_paths(settings, path.parent.resolve())
     config.markdownlint.config = {
         key: value for key, value in settings.items() if key not in MARKDOWNLINT_LOADING_KEYS
     }
     config.markdownlint.custom_rules = settings.get("customRules", [])
     config.markdownlint.module_paths = settings.get("modulePaths", [])
-
-
-def _severity_table(path: Path, severity: dict, where: str) -> dict[str, str]:
-    """Validate a severity table mapping rule ids to error | warn | info."""
-    result: dict[str, str] = {}
-    for rule, value in severity.items():
-        if not isinstance(value, str) or value not in SEVERITY_VALUES:
-            hint = (
-                "; disabling a rule is [global.lint] ignore, not a severity"
-                if value == "off"
-                else ""
-            )
-            msg = f"{path}: {where}.{rule}: {value!r} is not one of {sorted(SEVERITY_VALUES)}{hint}"
-            raise ConfigError(msg)
-        result[rule] = value
-    return result
-
-
-def _rule_patterns(
-    path: Path, table: dict, key: str, where: str, default: list[str] | None
-) -> list[str] | None:
-    """Read a select/ignore rule-pattern list, validating shape and "all"."""
-    if key not in table:
-        return default
-    patterns = _expect_str_list(path, table, key, where)
-    if any(not pattern.strip() for pattern in patterns):
-        msg = f"{path}: {where}.{key} patterns must be non-empty strings"
-        raise ConfigError(msg)
-    if "all" in patterns and len(patterns) > 1:
-        msg = f'{path}: {where}.{key} = ["all"] cannot be combined with other patterns'
-        raise ConfigError(msg)
-    return patterns
 
 
 def _markdownlint_table(path: Path, table: dict, where: str, *, loading: bool = True) -> dict:
@@ -1302,20 +1159,17 @@ def _markdownlint_table(path: Path, table: dict, where: str, *, loading: bool = 
     for key in table:
         reason = _MARKDOWNLINT_RESERVED_REASONS.get(key)
         if reason is not None:
-            msg = f"{path}: {where}.{key} is reserved by md-check: {reason}"
-            raise ConfigError(msg)
+            raise ConfigError(f"{path}: {where}.{key} is reserved by md-check: {reason}")
         if key in _MARKDOWNLINT_RETIRED_KEYS:
-            msg = (
+            raise ConfigError(
                 f"{path}: {where}.{key} steered the retired markdownlint-cli2 wrapper or "
                 "its markdown-it parser and configures no rule"
             )
-            raise ConfigError(msg)
         if not loading and key in MARKDOWNLINT_LOADING_KEYS:
-            msg = (
+            raise ConfigError(
                 f"{path}: {where}.{key} loads code for the whole run — "
                 "declare it under [global.markdownlint]"
             )
-            raise ConfigError(msg)
     settings = dict(table)
     _validate_jsonish(path, settings, where)
     return settings
@@ -1333,8 +1187,7 @@ def _validate_jsonish(path: Path, value: object, where: str) -> None:
         return
     if isinstance(value, float):
         if not math.isfinite(value):
-            msg = f"{path}: {where}: non-finite float is not representable in JSON"
-            raise ConfigError(msg)
+            raise ConfigError(f"{path}: {where}: non-finite float is not representable in JSON")
         return
     if isinstance(value, list):
         for index, item in enumerate(value):
@@ -1344,8 +1197,7 @@ def _validate_jsonish(path: Path, value: object, where: str) -> None:
         for key, item in value.items():
             _validate_jsonish(path, item, f"{where}.{key}")
         return
-    msg = f"{path}: {where}: {type(value).__name__} value is not representable in JSON"
-    raise ConfigError(msg)
+    raise ConfigError(f"{path}: {where}: {type(value).__name__} value is not representable in JSON")
 
 
 def _resolve_markdownlint_paths(settings: dict, base: Path) -> None:
@@ -1403,78 +1255,44 @@ def _per_file_section(path: Path, glob: str, entry: object) -> PerFileRules:
     """Parse one ``[per-file."<glob>"]`` table into PerFileRules."""
     where = f'per-file."{glob}"'
     if not isinstance(entry, dict):
-        msg = f"{path}: [{where}] must be a table"
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: [{where}] must be a table")
     unknown = set(entry) - PER_FILE_SECTION_NAMES
     if unknown:
-        msg = (
+        raise ConfigError(
             f"{path}: {where}: unknown keys {sorted(unknown)} "
             f"(allowed: {', '.join(sorted(PER_FILE_SECTION_NAMES))})"
         )
-        raise ConfigError(msg)
     rules = PerFileRules()
     if "render" in entry:
-        render = _table(path, entry, "render", where)
-        _check_render_keys(path, render, f"{where}.render")
-        rules.render = RenderOverrides(
-            math_engine=_optional_bool(path, render, "math_engine", f"{where}.render"),
-            mermaid_engine=_optional_bool(path, render, "mermaid_engine", f"{where}.render"),
-            latex_delimiters=_optional_latex_mode(path, render, f"{where}.render"),
-            math_allow_space=_optional_bool(path, render, "math_allow_space", f"{where}.render"),
-            math_allow_digits=_optional_bool(path, render, "math_allow_digits", f"{where}.render"),
-            math_inline_double_dollar=(
-                _math_double_dollar_mode(
-                    path, render, "math_inline_double_dollar", f"{where}.render"
-                )
-                if "math_inline_double_dollar" in render
-                else None
-            ),
-        )
+        rules.render = RenderOverrides(**_read(path, entry, "render", f"{where}.render"))
     if "reference" in entry:
-        reference = _table(path, entry, "reference", where)
-        unknown = set(reference) - {"url_check", "url"}
-        if unknown:
-            msg = f"{path}: {where}.reference: unknown keys {sorted(unknown)}"
-            raise ConfigError(msg)
-        overrides = ReferenceOverrides(
-            url_check=_optional_bool(path, reference, "url_check", f"{where}.reference")
+        values = _read(path, entry, "reference", f"{where}.reference")
+        rules.reference = ReferenceOverrides(
+            url_check=values.get("url_check"), url=UrlOverrides(**values.get("url", {}))
         )
-        _url_table(path, reference, overrides.url, f"{where}.reference")
-        rules.reference = overrides
     if "content" in entry:
-        rules.content = _content_overrides(
-            path, _table(path, entry, "content", where), f"{where}.content"
+        values = _read(path, entry, "content", f"{where}.content")
+        frontmatter = values.pop("frontmatter", {})
+        rules.content = ContentOverrides(
+            **values,
+            frontmatter_format=frontmatter.get("format"),
+            frontmatter_required=frontmatter.get("required"),
         )
     if "lint" in entry:
-        rules.lint = _lint_overrides(path, _table(path, entry, "lint", where), f"{where}.lint")
+        values = _read(path, entry, "lint", f"{where}.lint")
+        rules.lint = LintOverrides(
+            select=values.get("select"),
+            ignore=values.get("ignore", []),
+            severity=values.get("severity", {}),
+        )
     if "markdownlint" in entry:
         table = entry["markdownlint"]
         if not isinstance(table, dict):
-            msg = f"{path}: {where}.markdownlint must be a table of rule settings"
-            raise ConfigError(msg)
+            raise ConfigError(f"{path}: {where}.markdownlint must be a table of rule settings")
         rules.markdownlint = MarkdownlintOverrides(
             config=_markdownlint_table(path, table, f"{where}.markdownlint", loading=False)
         )
     return rules
-
-
-def _lint_overrides(path: Path, lint: dict, where: str) -> LintOverrides:
-    """Parse the ``lint`` sub-table of one per-file section.
-
-    Keys and validation mirror the global ``[global.lint]`` section.
-    """
-    unknown = set(lint) - {"select", "ignore", "severity"}
-    if unknown:
-        msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
-        raise ConfigError(msg)
-    overrides = LintOverrides(select=_rule_patterns(path, lint, "select", where, None))
-    if "ignore" in lint:
-        overrides.ignore = _rule_patterns(path, lint, "ignore", where, None) or []
-    if "severity" in lint:
-        overrides.severity = _severity_table(
-            path, _table(path, lint, "severity", where), f"{where}.severity"
-        )
-    return overrides
 
 
 def _last_set(earlier: object, later: object) -> object:
@@ -1497,56 +1315,11 @@ def _merge_optional(
 
 
 def _table(path: Path, parent: dict, name: str, section: str = "") -> dict:
-    """Return a sub-table, erroring when it is not a table."""
+    """Return a sub-table, erroring when it is not a table. ``section`` is the
+    TOML location of the table's parent (``global.render`` under ``[global]``,
+    ``per-file."<glob>".render``); empty for a top-level section."""
     value = parent.get(name, {})
     if not isinstance(value, dict):
         where = f"{section}.{name}" if section else f"[{name}]"
-        msg = f"{path}: {where} must be a table"
-        raise ConfigError(msg)
-    return value
-
-
-def _expect_str(path: Path, table: dict, key: str, section: str) -> str:
-    value = table[key]
-    if not isinstance(value, str):
-        where = f"{section}.{key}" if section else key
-        msg = f"{path}: {where} must be a string"
-        raise ConfigError(msg)
-    return value
-
-
-def _expect_int(path: Path, table: dict, key: str, section: str) -> int:
-    value = table[key]
-    if not isinstance(value, int) or isinstance(value, bool):
-        where = f"{section}.{key}" if section else key
-        msg = f"{path}: {where} must be an integer"
-        raise ConfigError(msg)
-    return value
-
-
-def _expect_bool(path: Path, table: dict, key: str, section: str) -> bool:
-    value = table[key]
-    if not isinstance(value, bool):
-        where = f"{section}.{key}" if section else key
-        msg = f"{path}: {where} must be a boolean"
-        raise ConfigError(msg)
-    return value
-
-
-def _optional_bool(path: Path, table: dict, key: str, section: str) -> bool | None:
-    """Read a boolean key that stays None when absent."""
-    return _expect_bool(path, table, key, section) if key in table else None
-
-
-def _optional_latex_mode(path: Path, table: dict, where: str) -> str | None:
-    """Read a latex_delimiters value that stays None when absent."""
-    return _latex_mode(path, table, where) if "latex_delimiters" in table else None
-
-
-def _expect_str_list(path: Path, table: dict, key: str, section: str) -> list[str]:
-    value = table[key]
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        where = f"{section}.{key}" if section else key
-        msg = f"{path}: {where} must be a list of strings"
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: {where} must be a table")
     return value

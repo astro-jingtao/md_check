@@ -118,7 +118,10 @@ The cache location defaults to the platformdirs user cache (`%LOCALAPPDATA%\md-c
 pip install -e ".[dev]"
 pytest                       # whole suite, real engines included
 ruff check . && ruff format --check .
+python -m md_check.schema    # regenerate docs/config.md's key entries
 ```
+
+The key entries of [docs/config.md](docs/config.md) — each key's default, allowed values, and notes — are generated from the configuration table the reader validates against (`src/md_check/schema/`), so the documented defaults are the ones the code applies; a test fails when the document is stale.
 
 `pytest` runs the real engines (KaTeX, Mermaid, markdownlint) on every run: the npm packages install into `.md-check-itest-cache` on first use (git-ignored; move it with `MD_CHECK_ITEST_CACHE`), and a missing cache with no network fails the run rather than skipping it. `pytest --ignore=tests/test_integration.py` is the node-free fast loop.
 

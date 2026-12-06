@@ -495,6 +495,16 @@ class TestInvalidValues:
             ('[global.lint.severity]\n"markdownlint.MD013" = "off"\n', "not one of"),
             ('[global.lint.severity]\n"markdownlint.MD013" = "fatal"\n', "not one of"),
             ("[global.lint]\nselect = 3\n", "list of strings"),
+            (
+                '[global.lint]\nignore = ["lint"]\n',
+                "is not a rule pattern (a rule id <layer>.<name>, a markdownlint name",
+            ),
+            ('[global.lint]\nselect = ["lint.MD013"]\n', "unknown layer 'lint'"),
+            ('[format]\nnot_format = ["lint"]\n', "'lint' is not a rule pattern"),
+            ('[per-file."x.md".lint]\nignore = ["lint"]\n', "'lint' is not a rule pattern"),
+            ('[global.lint.severity]\n"MD013" = "error"\n', "is not a rule id"),
+            ('[global.lint.severity]\n"lint.MD013" = "error"\n', "unknown layer 'lint'"),
+            ('[per-file."x.md".lint.severity]\n"MD013" = "error"\n', "is not a rule id"),
             ('[per-file."x.md"]\nignore = ["MD013"]\n', "unknown keys"),
             ('[per-file."x.md".lint]\nignore = "MD013"\n', "list of strings"),
             ('[per-file."x.md".lint]\nignor = ["MD013"]\n', "unknown keys"),
@@ -557,6 +567,31 @@ class TestInvalidValues:
     def test_invalid_toml_syntax_raises(self, tmp_path):
         with pytest.raises(ConfigError, match="invalid TOML"):
             load(tmp_path, "not [valid toml")
+
+    def test_an_unknown_key_error_names_the_keys_that_are_allowed(self, tmp_path):
+        # Every key the reader accepts is declared in one table; the error
+        # for a typo lists that table, so the fix is in the message.
+        with pytest.raises(ConfigError) as excinfo:
+            load(tmp_path, '[global.content]\nforbiden_words = ["x"]\n')
+        message = str(excinfo.value)
+        assert "global.content: unknown keys ['forbiden_words']" in message
+        assert (
+            "(allowed: alt_min_length, cjk_latin_spacing, directive_misplaced, encoding," in message
+        )
+        assert (
+            "forbidden_words, frontmatter, line_ending, paragraph_multiline, read_encodings,"
+            in message
+        )
+        assert "required_titles)" in message
+
+    def test_a_retired_layer_pattern_is_dead_no_longer(self, tmp_path):
+        # Before the layer was named markdownlint, ignore = ["lint"] matched
+        # nothing and silenced nothing; now it is a configuration error.
+        with pytest.raises(ConfigError, match=r"'lint' is not a rule pattern"):
+            load(tmp_path, '[global.lint]\nignore = ["lint"]\n')
+        assert load(tmp_path, '[global.lint]\nignore = ["markdownlint"]\n').lint.ignore == [
+            "markdownlint"
+        ]
 
 
 class TestForbiddenWordGroups:

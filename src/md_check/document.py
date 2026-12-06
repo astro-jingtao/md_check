@@ -34,6 +34,7 @@ from urllib.parse import unquote
 
 import yaml
 
+from md_check import schema
 from md_check.util import joined
 
 #: Directory names never descended into during directory discovery.
@@ -205,9 +206,11 @@ def _line_endings_in(text: str) -> frozenset[str]:
 
 
 #: The codecs a mark-less file is tried with when no read encoding is
-#: configured, in order: UTF-8 (a byte-order mark covers the other UTF
-#: codecs).
-DEFAULT_READ_ENCODINGS: tuple[str, ...] = ("utf-8",)
+#: configured — the configuration table's default for ``read_encodings``,
+#: which is `["utf-8"]`: under every configuration the byte-order mark
+#: comes first, and a file without one is strict UTF-8 unless the list
+#: says otherwise.
+DEFAULT_READ_ENCODINGS: tuple[str, ...] = tuple(schema.default("content", "read_encodings"))
 
 
 def _decode_cleanly(body: bytes, codec: str) -> str | None:
