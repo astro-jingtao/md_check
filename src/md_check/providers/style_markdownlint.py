@@ -30,7 +30,7 @@ reads.
 The same shim drives the fixer for ``mdc format`` (:func:`fix_documents`):
 the library has no fix mode — fixing is filtering the errors that carry
 ``fixInfo``, minus the ones the directive state suppresses
-(:func:`md_check.directives.lint_suppression`, the same state the check
+(:func:`md_check.directives.markdownlint_suppression`, the same state the check
 filter queries), and applying ``applyFixes`` once, in memory over the raw
 document text; the format flow alone writes documents. The fixer runs
 under the identical configuration the check flow uses plus the rules
@@ -52,7 +52,7 @@ from md_check.config import (
     effective_lint,
     effective_markdownlint,
 )
-from md_check.directives import lint_suppression
+from md_check.directives import markdownlint_suppression
 from md_check.document import Document
 from md_check.finding import (
     MD_RULE_ID_RE,
@@ -167,7 +167,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     ToolFailureError
         The markdownlint shim failed (crash, timeout, non-zero exit).
     """
-    docs = _lintable(docs, context.config)
+    docs = _markdownlint_targets(docs, context.config)
     if not docs:
         return []
     warn_discovered(docs, context.config, context.notify)
@@ -206,7 +206,7 @@ def fix_documents(docs: list[Document], context: CheckContext) -> FixPass:
     ToolFailureError
         The markdownlint shim failed (crash, timeout, non-zero exit).
     """
-    if lint_fix_vetoed(context.config.format):
+    if markdownlint_fix_vetoed(context.config.format):
         return FixPass()
     docs = _fixable(docs, context.config)
     if not docs:
@@ -219,23 +219,26 @@ def fix_documents(docs: list[Document], context: CheckContext) -> FixPass:
     return fixed
 
 
-def lint_fix_vetoed(fmt: FormatConfig) -> bool:
+def markdownlint_fix_vetoed(fmt: FormatConfig) -> bool:
     """True when ``not_format`` vetoes every markdownlint fix.
 
-    ``lint``, ``lint.``, and ``all`` veto markdownlint's whole layer, and
+    ``markdownlint``, ``markdownlint.``, and ``all`` veto markdownlint's whole layer, and
     skipping its fixers is their exact translation: a rule pattern can only
     match a markdownlint rule as an exact id, a layer prefix, or ``all``, so
     a layer-wide veto has no narrower spelling and an id-level veto never
     reaches here.
     """
-    return any(pattern == "all" or pattern in ("lint", "lint.") for pattern in fmt.not_format)
+    return any(
+        pattern == "all" or pattern in ("markdownlint", "markdownlint.")
+        for pattern in fmt.not_format
+    )
 
 
 def _format_disables(fmt: FormatConfig) -> dict[str, bool]:
     """markdownlint rules the format constraints turn off, shaped as disables."""
     disables = _disabled_ids(fmt.not_format)
     for rule in FIX_OFF_RULES:
-        if not rule_admitted(f"lint.{rule}", fmt.would_format, []):
+        if not rule_admitted(f"markdownlint.{rule}", fmt.would_format, []):
             disables.setdefault(rule, False)
     return disables
 
@@ -252,7 +255,7 @@ def _fixable(docs: list[Document], config: Config) -> list[Document]:
 
     def fixable(doc: Document) -> bool:
         rules = effective_lint(config, str(doc.path))
-        return selection_admits_layer(rules.select, rules.ignore, "lint") and (
+        return selection_admits_layer(rules.select, rules.ignore, "markdownlint") and (
             _select_admits_all(rules.select) or bool(_selected_engine_ids(rules))
         )
 
@@ -268,9 +271,9 @@ def _selected_engine_ids(rules: EffectiveLint) -> set[str]:
     """
     ids: set[str] = set()
     for pattern in rules.select:
-        bare = pattern.removeprefix("lint.")
+        bare = pattern.removeprefix("markdownlint.")
         if MD_RULE_ID_RE.fullmatch(bare) and rule_admitted(
-            f"lint.{bare}", rules.select, rules.ignore
+            f"markdownlint.{bare}", rules.select, rules.ignore
         ):
             ids.add(bare)
     return ids
@@ -297,10 +300,12 @@ def _narrow_select_translation(rules: EffectiveLint, user_table: dict) -> dict:
 def _select_admits_all(select: list[str]) -> bool:
     """True when a select list admits every markdownlint rule.
 
-    ``["all"]`` and lint-only spellings (``lint``, ``lint.``) admit
+    ``["all"]`` and markdownlint-only spellings (``lint``, ``markdownlint.``) admit
     markdownlint's whole layer; anything else narrows to specific rules.
     """
-    return "all" in select or all(pattern in ("lint", "lint.") for pattern in select)
+    return "all" in select or all(
+        pattern in ("markdownlint", "markdownlint.") for pattern in select
+    )
 
 
 def _disabled_ids(ignore: list[str]) -> dict[str, bool]:
@@ -308,18 +313,18 @@ def _disabled_ids(ignore: list[str]) -> dict[str, bool]:
     return {pattern: False for pattern in ignore if MD_RULE_ID_RE.fullmatch(pattern)}
 
 
-def _lintable(docs: list[Document], config: Config) -> list[Document]:
+def _markdownlint_targets(docs: list[Document], config: Config) -> list[Document]:
     """Documents whose effective selection sends them to markdownlint.
 
     A matching ``[per-file]`` section can ignore markdownlint's whole layer
-    for a file (``ignore = ["lint"]``) or select rules so narrowly that no
+    for a file (``ignore = ["markdownlint"]``) or select rules so narrowly that no
     markdownlint rule survives — running the library on such a file would
     only produce findings that get filtered away.
     """
     result: list[Document] = []
     for doc in docs:
         rules = effective_lint(config, str(doc.path))
-        if selection_admits_layer(rules.select, rules.ignore, "lint"):
+        if selection_admits_layer(rules.select, rules.ignore, "markdownlint"):
             result.append(doc)
     return result
 
@@ -358,7 +363,7 @@ def _fix_groups(
         for name, text in out["fixed"].items():
             path = by_name[name].absolute_path
             texts[path] = text
-            rules[path] = tuple(f"lint.{rule}" for rule in out["applied"][name])
+            rules[path] = tuple(f"markdownlint.{rule}" for rule in out["applied"][name])
     return texts, rules
 
 
@@ -375,7 +380,7 @@ def _invoke(group: _EngineGroup, context: CheckContext, *, fix: bool) -> dict:
     the library with ``noInlineConfig``: markdownlint's own
     ``markdownlint-disable`` comments are inert on both flows, and a fix
     run filters its errors through the ``md-check-`` directive state
-    (:func:`md_check.directives.lint_suppression`) instead.
+    (:func:`md_check.directives.markdownlint_suppression`) instead.
     """
     shim = Path(str(files("md_check").joinpath("shims/markdownlint_lint.mjs")))
     settings: dict = {"config": group.table}
@@ -391,7 +396,9 @@ def _invoke(group: _EngineGroup, context: CheckContext, *, fix: bool) -> dict:
         "fix": fix,
     }
     if fix:
-        payload["suppress"] = {str(doc.absolute_path): lint_suppression(doc) for doc in group.docs}
+        payload["suppress"] = {
+            str(doc.absolute_path): markdownlint_suppression(doc) for doc in group.docs
+        }
     with scratch_dir() as scratch:
         input_path = scratch / "markdownlint_input.json"
         input_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -460,7 +467,7 @@ def _map_findings(results: dict[str, list[dict]], by_name: dict[str, Document]) 
                     file=file_name,
                     line=entry.get("lineNumber") or 1,
                     severity=Severity.WARN,
-                    rule=f"lint.{rule_names[0]}",
+                    rule=f"markdownlint.{rule_names[0]}",
                     message=message,
                     col=col,
                 )

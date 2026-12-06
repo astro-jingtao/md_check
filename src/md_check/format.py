@@ -199,15 +199,17 @@ def dead_would_format(config: Config) -> list[str]:
     mistake.
     """
     rules = [
-        *(f"lint.{rule}" for rule in sorted(style_markdownlint.FIX_OFF_RULES)),
+        *(f"markdownlint.{rule}" for rule in sorted(style_markdownlint.FIX_OFF_RULES)),
         *(rule for rule, _ in OWN_FORMATTERS),
     ]
     lines: list[str] = []
     for rule in dict.fromkeys(rules):
         if not rule_admitted(rule, config.format.would_format, []):
             continue
-        if rule.startswith("lint.") and style_markdownlint.lint_fix_vetoed(config.format):
-            reason = 'not_format vetoes every markdownlint fix (not_format = ["lint"] or ["all"])'
+        if rule.startswith("markdownlint.") and style_markdownlint.markdownlint_fix_vetoed(
+            config.format
+        ):
+            reason = 'not_format vetoes every markdownlint fix (not_format = ["markdownlint"] or ["all"])'
         elif not rule_admitted(rule, config.lint.select, config.lint.ignore):
             reason = "the check selection never reports it (a fix is always a subset of check)"
         else:

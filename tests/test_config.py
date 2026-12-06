@@ -238,21 +238,19 @@ class TestContentSection:
 
 
 class TestFormatSection:
-    def test_removed_markdownlint_fix_is_rejected_with_a_hint(self, tmp_path):
-        # The key duplicated not_format = ["lint"]; the error says where
-        # the veto lives now.
-        with pytest.raises(ConfigError) as excinfo:
+    def test_removed_markdownlint_fix_is_a_plain_unknown_key(self, tmp_path):
+        # The key duplicated not_format = ["markdownlint"]; no key was ever
+        # released, so the old name is rejected as unknown like any typo.
+        with pytest.raises(ConfigError, match=r"unknown keys \['markdownlint_fix'\]"):
             load(tmp_path, "[format]\nmarkdownlint_fix = false\n")
-        message = str(excinfo.value)
-        assert "unknown keys ['markdownlint_fix']" in message
-        assert 'not_format = ["lint"] vetoes every markdownlint fixer' in message
 
     def test_rule_constraint_lists_round_trip(self, tmp_path):
         config = load(
-            tmp_path, '[format]\nwould_format = ["MD010"]\nnot_format = ["lint", "content"]\n'
+            tmp_path,
+            '[format]\nwould_format = ["MD010"]\nnot_format = ["markdownlint", "content"]\n',
         )
         assert config.format.would_format == ["MD010"]
-        assert config.format.not_format == ["lint", "content"]
+        assert config.format.not_format == ["markdownlint", "content"]
 
     def test_max_rounds_defaults_to_ten_and_round_trips(self, tmp_path):
         assert load(tmp_path, "").format.max_rounds == 10
@@ -387,37 +385,26 @@ class TestLintSelection:
         assert default.lint.select == ["all"]
 
     def test_ignore_without_select_keeps_all(self, tmp_path):
-        config = load(tmp_path, '[global.lint]\nignore = ["lint"]\n')
+        config = load(tmp_path, '[global.lint]\nignore = ["markdownlint"]\n')
         assert config.lint.select == ["all"]
-        assert config.lint.ignore == ["lint"]
+        assert config.lint.ignore == ["markdownlint"]
 
     def test_severity_relevels_without_off(self, tmp_path):
-        config = load(tmp_path, '[global.lint.severity]\n"lint.MD013" = "info"\n')
-        assert config.lint.severity == {"lint.MD013": "info"}
+        config = load(tmp_path, '[global.lint.severity]\n"markdownlint.MD013" = "info"\n')
+        assert config.lint.severity == {"markdownlint.MD013": "info"}
 
-    def test_removed_enabled_is_rejected_with_a_hint(self, tmp_path):
-        # The key duplicated ignore = ["lint"] and turned only markdownlint
-        # off under a section that handles every rule; the error says so.
-        with pytest.raises(ConfigError) as excinfo:
+    def test_removed_enabled_is_a_plain_unknown_key(self, tmp_path):
+        # The key duplicated ignore = ["markdownlint"] and turned only markdownlint
+        # off under a section that handles every rule; no key was ever released,
+        # so the old name is rejected as unknown, globally and per file.
+        with pytest.raises(ConfigError, match=r"unknown keys \['enabled'\]"):
             load(tmp_path, "[global.lint]\nenabled = false\n")
-        message = str(excinfo.value)
-        assert "unknown keys ['enabled']" in message
-        assert 'ignore = ["lint"] vetoes every markdownlint rule' in message
-        with pytest.raises(ConfigError) as excinfo:
+        with pytest.raises(ConfigError, match=r"unknown keys \['enabled'\]"):
             load(tmp_path, '[per-file."x.md".lint]\nenabled = false\n')
-        assert 'ignore = ["lint"] keeps these files out of the markdownlint run' in str(
-            excinfo.value
-        )
 
-    def test_old_markdownlint_spellings_are_rejected_with_a_hint(self, tmp_path):
-        with pytest.raises(ConfigError) as excinfo:
+    def test_old_markdownlint_spellings_are_plain_unknown_keys(self, tmp_path):
+        with pytest.raises(ConfigError, match=r"global\.lint: unknown keys \['markdownlint'\]"):
             load(tmp_path, "[global.lint.markdownlint]\nMD013 = false\n")
-        assert "markdownlint settings live under [global.markdownlint]" in str(excinfo.value)
-        with pytest.raises(ConfigError) as excinfo:
-            load(tmp_path, '[per-file."x.md".lint.markdownlint]\nMD013 = false\n')
-        assert 'markdownlint rule settings live in [per-file."<glob>".markdownlint]' in str(
-            excinfo.value
-        )
         for where in ("global.markdownlint", 'per-file."x.md".markdownlint'):
             with pytest.raises(ConfigError, match="reserved by md-check") as excinfo:
                 load(tmp_path, f"[{where}.config]\nMD013 = false\n")
@@ -505,8 +492,8 @@ class TestInvalidValues:
             ('[global.lint]\nselect = ["all", "content"]\n', "cannot be combined"),
             ('[global.lint]\nignore = [""]\n', "non-empty strings"),
             ('[global.lint]\nselect = "content"\n', "list of strings"),
-            ('[global.lint.severity]\n"lint.MD013" = "off"\n', "not one of"),
-            ('[global.lint.severity]\n"lint.MD013" = "fatal"\n', "not one of"),
+            ('[global.lint.severity]\n"markdownlint.MD013" = "off"\n', "not one of"),
+            ('[global.lint.severity]\n"markdownlint.MD013" = "fatal"\n', "not one of"),
             ("[global.lint]\nselect = 3\n", "list of strings"),
             ('[per-file."x.md"]\nignore = ["MD013"]\n', "unknown keys"),
             ('[per-file."x.md".lint]\nignore = "MD013"\n', "list of strings"),
@@ -784,28 +771,28 @@ class TestApplyLintHandling:
                 "docs/legacy/*.md": PerFileRules(lint=LintOverrides(ignore=["MD013"])),
             }
         )
-        findings = [make("lint.MD013", file="docs/legacy/a.md")]
+        findings = [make("markdownlint.MD013", file="docs/legacy/a.md")]
         assert apply_lint_handling(findings, config) == []
 
     def test_glob_star_crosses_directories(self):
         config = self.config_with(
             per_file={"docs/legacy/*.md": PerFileRules(lint=LintOverrides(ignore=["MD013"]))}
         )
-        findings = [make("lint.MD013", file="docs/legacy/deep/a.md")]
+        findings = [make("markdownlint.MD013", file="docs/legacy/deep/a.md")]
         assert apply_lint_handling(findings, config) == []
 
     def test_windows_display_path_matches(self):
         config = self.config_with(
             per_file={"docs/legacy/*.md": PerFileRules(lint=LintOverrides(ignore=["MD013"]))}
         )
-        findings = [make("lint.MD013", file="docs\\legacy\\a.md")]
+        findings = [make("markdownlint.MD013", file="docs\\legacy\\a.md")]
         assert apply_lint_handling(findings, config) == []
 
     def test_bare_markdownlint_name_matches(self):
         config = self.config_with(
             per_file={"*.md": PerFileRules(lint=LintOverrides(ignore=["MD013"]))}
         )
-        assert apply_lint_handling([make("lint.MD013")], config) == []
+        assert apply_lint_handling([make("markdownlint.MD013")], config) == []
 
     def test_layer_prefix_matches(self):
         config = self.config_with(
@@ -817,12 +804,12 @@ class TestApplyLintHandling:
 
     def test_per_file_select_replaces_global(self):
         # docs/a.md runs under the per-file select, not the global one: its
-        # render finding survives although the global select narrows to lint.
-        config = self.config_with(lint=LintConfig(select=["lint"]))
+        # render finding survives although the global select narrows to markdownlint.
+        config = self.config_with(lint=LintConfig(select=["markdownlint"]))
         config.per_file = {"docs/*.md": PerFileRules(lint=LintOverrides(select=["render"]))}
         findings = [
             make("render.fence-unclosed", Severity.ERROR, file="docs/a.md"),
-            make("lint.MD013", file="docs/a.md"),
+            make("markdownlint.MD013", file="docs/a.md"),
             make("render.fence-unclosed", Severity.ERROR, file="other.md"),
         ]
         result = apply_lint_handling(findings, config)
@@ -830,21 +817,27 @@ class TestApplyLintHandling:
 
     def test_global_severity_applies_to_kept_findings(self):
         config = self.config_with(
-            lint=LintConfig(severity={"lint.MD040": "error"}),
+            lint=LintConfig(severity={"markdownlint.MD040": "error"}),
             per_file={"docs/*.md": PerFileRules(lint=LintOverrides(ignore=["MD013"]))},
         )
-        result = apply_lint_handling([make("lint.MD040", file="docs/a.md")], config)
+        result = apply_lint_handling([make("markdownlint.MD040", file="docs/a.md")], config)
         assert result[0].severity == Severity.ERROR
 
     def test_per_file_severity_overlays_global(self):
         config = self.config_with(
-            lint=LintConfig(severity={"lint.MD040": "error"}),
+            lint=LintConfig(severity={"markdownlint.MD040": "error"}),
             per_file={
-                "docs/*.md": PerFileRules(lint=LintOverrides(severity={"lint.MD040": "info"}))
+                "docs/*.md": PerFileRules(
+                    lint=LintOverrides(severity={"markdownlint.MD040": "info"})
+                )
             },
         )
         result = apply_lint_handling(
-            [make("lint.MD040", file="docs/a.md"), make("lint.MD040", file="other.md")], config
+            [
+                make("markdownlint.MD040", file="docs/a.md"),
+                make("markdownlint.MD040", file="other.md"),
+            ],
+            config,
         )
         by_file = {f.file: f.severity for f in result}
         assert by_file["docs/a.md"] == Severity.INFO
@@ -888,17 +881,19 @@ class TestEffectiveSettings:
 
     def test_effective_lint_merges_all_channels(self):
         config = Config()
-        config.lint = LintConfig(select=["all"], ignore=["MD024"], severity={"lint.MD025": "error"})
+        config.lint = LintConfig(
+            select=["all"], ignore=["MD024"], severity={"markdownlint.MD025": "error"}
+        )
         config.per_file = {
             "*.md": PerFileRules(
-                lint=LintOverrides(ignore=["MD013"], severity={"lint.MD026": "info"})
+                lint=LintOverrides(ignore=["MD013"], severity={"markdownlint.MD026": "info"})
             ),
-            "docs/*.md": PerFileRules(lint=LintOverrides(select=["lint"])),
+            "docs/*.md": PerFileRules(lint=LintOverrides(select=["markdownlint"])),
         }
         plain = effective_lint(config, "a.md")
         assert plain.select == ["all"]
         assert plain.ignore == ["MD024", "MD013"]
-        assert plain.severity == {"lint.MD025": "error", "lint.MD026": "info"}
+        assert plain.severity == {"markdownlint.MD025": "error", "markdownlint.MD026": "info"}
         docs = effective_lint(config, "docs/a.md")
-        assert docs.select == ["lint"]  # the later matching section wins
+        assert docs.select == ["markdownlint"]  # the later matching section wins
         assert docs.ignore == ["MD024", "MD013"]

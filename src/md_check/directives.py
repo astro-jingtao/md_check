@@ -1,7 +1,7 @@
 """Inline suppression directives: HTML comments that shape findings.
 
-Every layer — render, reference, lint, content — reads the same
-``md-check-`` comment family: ``<!-- md-check-disable lint.MD047 -->`` stops
+Every layer — render, reference, markdownlint, content — reads the same
+``md-check-`` comment family: ``<!-- md-check-disable markdownlint.MD047 -->`` stops
 the rule being reported from that line on, ``md-check-disable-next-line``
 and ``md-check-disable-line`` scope the stop to one line, ``md-check-enable``
 lifts a disable, ``md-check-restore`` returns to the state before the
@@ -29,7 +29,7 @@ Suppression also gates the format flow — a suppressed finding is
 exactly an unfixed one, preserving fix as a subset of check: own
 formatters skip covered lines, and markdownlint's fixer runs over the raw
 document with its fix candidates filtered through this same suppression
-(:func:`lint_suppression`), its own inline comments inert there exactly as
+(:func:`markdownlint_suppression`), its own inline comments inert there exactly as
 on the check flow.
 """
 
@@ -352,7 +352,7 @@ _BLOCK_VERBS = ("disable", "enable", "restore")
 _CLEAR_STATE = (False, frozenset(), frozenset())
 
 
-def lint_suppression(doc: Document) -> dict:
+def markdownlint_suppression(doc: Document) -> dict:
     """The document's directive state as the markdownlint fixer's filter payload.
 
     The fix flow runs markdownlint over the raw document — its own inline

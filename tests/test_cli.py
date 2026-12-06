@@ -17,7 +17,7 @@ math_engine = false
 mermaid_engine = false
 
 [global.lint]
-ignore = ["lint"]
+ignore = ["markdownlint"]
 
 [global.reference]
 url_check = false
@@ -34,7 +34,7 @@ mermaid_engine = false
 url_check = false
 
 [global.lint]
-ignore = ["lint"]
+ignore = ["markdownlint"]
 """
 
 
@@ -273,7 +273,7 @@ class TestSeverityOverride:
         config = tmp_path / "test.toml"
         config.write_text(
             LINT_OFF_ENGINES.replace(
-                'ignore = ["lint"]', 'ignore = ["lint", "render.fence-unclosed"]'
+                'ignore = ["markdownlint"]', 'ignore = ["markdownlint", "render.fence-unclosed"]'
             ),
             encoding="utf-8",
         )
@@ -332,7 +332,9 @@ class TestPerFileRules:
 
 
 class TestNoDegradationContract:
-    def test_lint_engine_missing_without_download_exits_two(self, tmp_path, capsys, monkeypatch):
+    def test_markdownlint_engine_missing_without_download_exits_two(
+        self, tmp_path, capsys, monkeypatch
+    ):
         monkeypatch.setenv("MD_CHECK_CACHE", str(tmp_path / "empty-cache"))
         doc = tmp_path / "doc.md"
         doc.write_text("# T\n", encoding="utf-8")

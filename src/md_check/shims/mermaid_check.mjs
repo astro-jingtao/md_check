@@ -2,7 +2,7 @@
 // input:  { "packageDir": "<npm prefix>", "items": [{"id": ..., "code": "..."}] }
 // output: { "results": [{"id": ..., "ok": bool, "error": "..." | null}] }
 //
-// mermaid.parse (throwing mode) carries the error detail the lint wants;
+// mermaid.parse (throwing mode) carries the error detail the check wants;
 // via isomorphic-mermaid the DOM is pre-configured, no browser needed.
 import { pathToFileURL } from "node:url";
 import { readFileSync, writeFileSync } from "node:fs";

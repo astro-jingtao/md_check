@@ -70,12 +70,12 @@ def run(monkeypatch, runtime_cache, tmp_path, capsys):
 class TestLintEngine:
     def test_markdownlint_finding_mapped(self, run):
         code, out = run("```\nnaked\n```\n")
-        assert "lint.MD040" in out
+        assert "markdownlint.MD040" in out
         assert code == 0  # markdownlint findings default to warn
 
-    def test_clean_document_no_lint_findings(self, run):
+    def test_clean_document_no_markdownlint_findings(self, run):
         _, out = run("# Title\n\ntext\n")
-        assert "lint." not in out
+        assert "markdownlint." not in out
 
     def test_embedded_config_disables_rule(self, monkeypatch, runtime_cache, tmp_path, capsys):
         config = tmp_path / "embedded.toml"
@@ -265,7 +265,7 @@ class TestFullPipeline:
     def test_every_layer_fires_on_kitchen_sink(self, run):
         code, out = run("PESM$Callback 5$\n\n```\nnaked\n```\n\n[dead](gone.md)\n")
         assert "render.math-adjacency" in out
-        assert "lint.MD040" in out
+        assert "markdownlint.MD040" in out
         assert "reference.link-missing" in out
         assert code == 1
 
@@ -273,7 +273,7 @@ class TestFullPipeline:
         config = tmp_path / "off.toml"
         config.write_text(
             "[global.render]\nmath_engine = false\nmermaid_engine = false\n"
-            '[global.lint]\nignore = ["lint"]\n[global.reference]\nurl_check = false\n',
+            '[global.lint]\nignore = ["markdownlint"]\n[global.reference]\nurl_check = false\n',
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"
@@ -417,7 +417,7 @@ class TestFormatEngine:
         fixed = style_markdownlint.fix_documents([document], context)
         key = document.absolute_path
         assert fixed.texts == {key: "# Title\n\nsome text\n"}
-        assert fixed.rules == {key: ("lint.MD009", "lint.MD047")}
+        assert fixed.rules == {key: ("markdownlint.MD009", "markdownlint.MD047")}
 
     def test_json_report_carries_the_did_not_settle_warning(
         self, monkeypatch, runtime_cache, tmp_path, capsys
@@ -439,7 +439,7 @@ class TestFormatEngine:
             "changed": [{"file": str(doc)}],
             "warnings": [
                 f"warning: {doc} — formatting did not settle within 1 round: "
-                "content.paragraph-multiline and lint.MD009 kept changing it — run format again "
+                "content.paragraph-multiline and markdownlint.MD009 kept changing it — run format again "
                 "to continue, or veto one of them with not_format if two fixers keep undoing "
                 "each other"
             ],
@@ -568,7 +568,7 @@ class TestDiscoveredConfigPolicy:
 
     def test_format_without_the_engine_still_formats_discovered_files(self, project, tmp_path):
         code, _, err = project(
-            '[format]\nnot_format = ["lint"]\n',
+            '[format]\nnot_format = ["markdownlint"]\n',
             {"sub/.markdownlint.json": "{}"},
             {"sub/cjk.md": "中文a\n"},
             ["format", "."],
@@ -579,9 +579,9 @@ class TestDiscoveredConfigPolicy:
         assert (tmp_path / "sub" / "cjk.md").read_text(encoding="utf-8") == "中文 a\n"
         assert "warning: discovered" not in err
 
-    def test_check_with_lint_off_does_not_warn(self, project):
+    def test_check_with_markdownlint_off_does_not_warn(self, project):
         code, out, err = project(
-            '[global.lint]\nignore = ["lint"]\n',
+            '[global.lint]\nignore = ["markdownlint"]\n',
             self.DISCOVERED,
             self.DOCS,
             ["check", "."],
@@ -778,16 +778,16 @@ class TestDiscoveredConfigPolicy:
 
     def test_not_format_layer_skips_engine_fixing(self, run_format, tmp_path):
         config = tmp_path / "layer.toml"
-        config.write_text('[format]\nnot_format = ["lint"]\n', encoding="utf-8")
+        config.write_text('[format]\nnot_format = ["markdownlint"]\n', encoding="utf-8")
         code, _, _ = run_format("# Title\n\nsome text   \n", extra_args=["--config", str(config)])
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text   \n"
 
 
 class TestDirectiveUnification:
-    """md-check- comments govern the lint layer; markdownlint- comments are inert."""
+    """md-check- comments govern the markdownlint layer; markdownlint- comments are inert."""
 
-    def test_md_check_directive_suppresses_a_lint_finding(self, run):
+    def test_md_check_directive_suppresses_a_markdownlint_finding(self, run):
         code, out = run("# T\n\nkept   \n<!-- md-check-disable-next-line MD009 -->\ngone   \n")
         assert code == 0
         md009 = [line for line in out.splitlines() if "MD009" in line]

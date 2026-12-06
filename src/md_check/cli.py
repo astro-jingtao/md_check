@@ -62,7 +62,7 @@ def build_parser(prog: str = "mdc") -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser(
         prog=prog,
-        description="Markdown QA: render, reference, lint, content.",
+        description="Markdown QA: render, reference, markdownlint, content.",
     )
     parser.add_argument("--version", action="version", version=f"mdc {__version__}")
     parser.add_argument(
@@ -251,7 +251,7 @@ def _enabled_layers(args: argparse.Namespace) -> set[str]:
     return enabled
 
 
-def _lint_wanted(config: Config, layers: set[str]) -> bool:
+def _markdownlint_wanted(config: Config, layers: set[str]) -> bool:
     """True when markdownlint can report for any file.
 
     A per-file section can re-select markdownlint's layer for its files, so
@@ -260,15 +260,15 @@ def _lint_wanted(config: Config, layers: set[str]) -> bool:
     would lint only for every finding to be filtered away, so it is not
     started at all.
     """
-    if "lint" not in layers:
+    if "markdownlint" not in layers:
         return False
-    if selection_admits_layer(config.lint.select, config.lint.ignore, "lint"):
+    if selection_admits_layer(config.lint.select, config.lint.ignore, "markdownlint"):
         return True
     return any(
         entry.lint is not None
         and (
             entry.lint.select is None
-            or selection_admits_layer(entry.lint.select, entry.lint.ignore, "lint")
+            or selection_admits_layer(entry.lint.select, entry.lint.ignore, "markdownlint")
         )
         for entry in config.per_file.values()
     )
@@ -286,7 +286,7 @@ def _ensure_runtimes(
     for it.
     """
     wanted: list[str] = []
-    if _lint_wanted(config, layers):
+    if _markdownlint_wanted(config, layers):
         wanted.append("markdownlint")
     if "render" in layers:
         if config.render.math_engine or any(
@@ -320,7 +320,7 @@ def _providers(config: Config, layers: set[str]) -> list[base.Provider]:
     if "reference" in layers:
         ordered.append(reference)
         ordered.append(url_check)
-    if "lint" in layers:
+    if "markdownlint" in layers:
         ordered.append(style_markdownlint)
     if "content" in layers:
         ordered.append(content)
@@ -334,7 +334,9 @@ def _format_command(args: argparse.Namespace, notify: Callable[[str], None]) -> 
         config.runtime.auto_download = False
     root = cache_dir(os.environ.get("MD_CHECK_CACHE"))
     runtimes: dict[str, Path] = {}
-    if not style_markdownlint.lint_fix_vetoed(config.format) and _lint_wanted(config, {"lint"}):
+    if not style_markdownlint.markdownlint_fix_vetoed(config.format) and _markdownlint_wanted(
+        config, {"markdownlint"}
+    ):
         runtimes["markdownlint"] = ensure("markdownlint", root, config.runtime, notify)
     return run_format(
         args.paths or [Path(".")],

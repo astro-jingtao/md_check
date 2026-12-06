@@ -20,7 +20,7 @@ class TestApplySelection:
     def test_default_select_all_keeps_everything(self):
         findings = [
             make("render.fence-unclosed", Severity.ERROR),
-            make("lint.MD013", Severity.WARN),
+            make("markdownlint.MD013", Severity.WARN),
         ]
         assert apply_selection(findings, ["all"], []) == findings
 
@@ -49,7 +49,7 @@ class TestApplySelection:
         assert [f.rule for f in result] == ["content.required-title"]
 
     def test_bare_markdownlint_name_matches(self):
-        findings = [make("lint.MD013", Severity.WARN)]
+        findings = [make("markdownlint.MD013", Severity.WARN)]
         assert apply_selection(findings, ["all"], ["MD013"]) == []
         assert apply_selection(findings, ["MD013"], []) == findings
 
@@ -58,44 +58,44 @@ class TestApplySelection:
         # only in a select list.
         findings = [
             make("render.fence-unclosed", Severity.ERROR),
-            make("lint.MD013", Severity.WARN),
+            make("markdownlint.MD013", Severity.WARN),
         ]
         assert apply_selection(findings, ["all"], ["all"]) == []
 
 
 class TestSelectionAdmitsLayer:
     def test_default_admits_every_layer(self):
-        assert selection_admits_layer(["all"], [], "lint") is True
+        assert selection_admits_layer(["all"], [], "markdownlint") is True
 
     def test_layer_prefix_ignore_rules_out_layer(self):
-        assert selection_admits_layer(["all"], ["lint"], "lint") is False
-        assert selection_admits_layer(["all"], ["lint."], "lint") is False
-        assert selection_admits_layer(["all"], ["content"], "lint") is True
+        assert selection_admits_layer(["all"], ["markdownlint"], "markdownlint") is False
+        assert selection_admits_layer(["all"], ["markdownlint."], "markdownlint") is False
+        assert selection_admits_layer(["all"], ["content"], "markdownlint") is True
 
     def test_rule_specific_ignore_keeps_layer(self):
-        assert selection_admits_layer(["all"], ["lint.MD013"], "lint") is True
+        assert selection_admits_layer(["all"], ["markdownlint.MD013"], "markdownlint") is True
 
     def test_select_of_other_layers_rules_out_layer(self):
-        assert selection_admits_layer(["content", "render"], [], "lint") is False
+        assert selection_admits_layer(["content", "render"], [], "markdownlint") is False
         assert selection_admits_layer(["content"], [], "content") is True
 
     def test_layer_prefix_or_bare_select_keeps_layer(self):
-        assert selection_admits_layer(["lint", "content"], [], "lint") is True
-        assert selection_admits_layer(["lint.MD013"], [], "lint") is True
+        assert selection_admits_layer(["markdownlint", "content"], [], "markdownlint") is True
+        assert selection_admits_layer(["markdownlint.MD013"], [], "markdownlint") is True
         # A bare rule name carries no layer prefix, so it conservatively
         # keeps every layer possible (markdownlint ids are only one case).
-        assert selection_admits_layer(["MD013"], [], "lint") is True
+        assert selection_admits_layer(["MD013"], [], "markdownlint") is True
         assert selection_admits_layer(["MD013"], [], "content") is True
 
 
 class TestRelevel:
     def test_relevel_changes_severity_and_keeps_position(self):
-        finding = make("lint.MD040", Severity.WARN, line=7)
+        finding = make("markdownlint.MD040", Severity.WARN, line=7)
         result = relevel(finding, "error")
         assert result.severity == Severity.ERROR
-        assert (result.line, result.rule, result.file) == (7, "lint.MD040", "a.md")
+        assert (result.line, result.rule, result.file) == (7, "markdownlint.MD040", "a.md")
 
     def test_relevel_returns_a_copy(self):
-        finding = make("lint.MD040", Severity.WARN)
+        finding = make("markdownlint.MD040", Severity.WARN)
         relevel(finding, "error")
         assert finding.severity == Severity.WARN

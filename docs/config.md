@@ -13,7 +13,7 @@ npm_registry = ""            # e.g. https://registry.npmmirror.com
 proxy = ""                   # e.g. http://127.0.0.1:10800
 
 [format]
-not_format = []              # vetoes fixes by rule pattern; "lint" skips every markdownlint fixer
+not_format = []              # vetoes fixes by rule pattern; "markdownlint" skips every markdownlint fixer
 would_format = []            # re-enables the fix-off content rewriters (MD010, MD014, MD044)
 max_rounds = 10              # cap on the fixer/own-formatter alternation per run
 
@@ -76,7 +76,7 @@ required_titles = [{ title = "Usage", level = 2 }]
 
 Format is the write side of check: what it fixes is a subset of what check reports, never more. A rule the effective check selection filters out — `select`, `ignore`, per-file sections included — is never fixed, whatever this section says. On top of that, two rule-pattern lists shape the fix set — every fix md-check has is on by default:
 
-- `not_format` (default `[]`) — rule patterns whose fixes are vetoed; the check keeps reporting them. `lint` (or `all`) vetoes markdownlint's whole fix phase — the one switch that turns markdownlint's fixers off — `content` the own formatters and the two storage conversions, an exact id one fixer.
+- `not_format` (default `[]`) — rule patterns whose fixes are vetoed; the check keeps reporting them. `markdownlint` (or `all`) vetoes markdownlint's whole fix phase — the one switch that turns markdownlint's fixers off — `content` the own formatters and the two storage conversions, an exact id one fixer.
 - `would_format` (default `[]`) — rule patterns re-enabling fixes that are off by default.
 - `max_rounds` (integer >= 1, default `10`) — how often markdownlint's fixers and md-check's own formatters may alternate over the documents of a run. A fix by one family can uncover work for the other (MD009 strips the trailing spaces of a hard break; the two lines left are the wrapped paragraph `content.paragraph-multiline` joins), so each pass runs over the documents the previous pass changed until a pass changes nothing — a document markdownlint leaves alone costs one pass, one that converges two. The cap is a guard against two fixers that keep undoing each other (a custom rule can do that): when it is reached, each document still changing is named in a stderr warning that lists the rules which changed it in the last round (`warning: <file> — formatting did not settle within 10 rounds: <rule> and <rule> kept changing it` — the places to look, and what `not_format` vetoes) and keeps its last text.
 
@@ -125,13 +125,13 @@ The last three keys govern storage, one per stage of the flow. `read_encodings` 
 
 ## `[global.lint]` — rule handling
 
-Lint is md-check's whole check, so this section handles every rule — md-check's own and markdownlint's alike. It holds no switch for one rule family: markdownlint is turned off like any family, by ignoring its layer (`ignore = ["lint"]`, or `--no-lint` for one run).
+Lint is md-check's whole check, so this section handles every rule — md-check's own and markdownlint's alike. It holds no switch for one rule family: markdownlint is turned off like any family, by ignoring its layer (`ignore = ["markdownlint"]`, or `--no-markdownlint` for one run).
 
 - **`select`** — list of rule patterns admitting rules; default `["all"]`, alone and not combinable with other patterns. A rule runs only when a select pattern admits it.
 - **`ignore`** — list of rule patterns vetoing rules, subtracted from the selection. Disabling a rule is `ignore`, never a severity value.
 - **`[global.lint.severity]`** — any rule id, md-check's own or markdownlint's, mapped to `error`, `warn`, or `info` re-levels its findings; there is no `off` value. markdownlint findings default to `warn` — a convention violation is not a delivery defect until the project says so; md-check's own rules start at the severity [rules.md](rules.md) states for each.
 
-A **rule pattern** is an exact id (`content.forbidden-word`), a bare markdownlint name (`MD013`, matching `lint.MD013`), or a layer prefix (`content` or `content.`, matching every content rule). markdownlint's rules form the layer named `lint` — the prefix their ids carry (`lint.MD013`). When the selection cannot admit any markdownlint rule, markdownlint is not run at all — `ignore = ["lint"]` or `select = ["content"]` never starts it.
+A **rule pattern** is an exact id (`content.forbidden-word`), a bare markdownlint name (`MD013`, matching `markdownlint.MD013`), or a layer prefix (`content` or `content.`, matching every content rule). markdownlint's rules form the layer named `markdownlint` — the prefix their ids carry (`markdownlint.MD013`). When the selection cannot admit any markdownlint rule, markdownlint is not run at all — `ignore = ["markdownlint"]` or `select = ["content"]` never starts it.
 
 ## `[global.markdownlint]` — markdownlint rule settings
 
@@ -157,7 +157,7 @@ Each section carries any of the five check areas — `render`, `reference`, `con
 ignore = ["MD013", "content.forbidden-word"]     # silence these rules here
 
 [per-file."CHANGELOG.md".markdownlint]           # markdownlint rule settings here
-MD013 = { line_length = 120 }                    # only these files lint at 120
+MD013 = { line_length = 120 }                    # markdownlint checks line length at 120 here
 
 [per-file."docs/guides/*.md".content]            # content rules for these files
 required_titles = [{ title = "Usage", level = 2 }]
@@ -174,7 +174,7 @@ Semantics, area by area:
 
 - **`render` / `reference`** — a key set here replaces the global value for the matching files, so an engine can be off everywhere except one subtree, or on everywhere except one. A per-file enabled engine still obeys the no-degradation contract: its npm packages are ensured before checking starts.
 - **`content`** — each key set here replaces the global value for the matching files, so `required_titles` can demand headings only these files need, a legacy directory can keep its own storage convention (`[per-file."docs/legacy/*.md".content] line_ending = "crlf"`), and it can be read its own way (`read_encodings = ["utf-8", "gbk"]`).
-- **`lint`** — `select` and severity rule ids set here replace the global value for the matching files; `ignore` patterns add to the global list (`ignore = ["lint"]` keeps the files out of the markdownlint run entirely).
+- **`lint`** — `select` and severity rule ids set here replace the global value for the matching files; `ignore` patterns add to the global list (`ignore = ["markdownlint"]` keeps the files out of the markdownlint run entirely).
 - **`markdownlint`** — a rule-settings table carrying the keys `[global.markdownlint]` configures rules with (`customRules` and `modulePaths` load code for the whole run and exist only there). A rule id set here replaces the global setting of that id for the matching files only: change a rule's parameters, enable a rule the global table disabled, or disable one it enabled (set the id to `false`). There is no replace mode — the global table always applies underneath.
 
 Every section whose glob matches a file contributes — there is no first-match rule. For scalar keys and tables, a later section's setting replaces an earlier one's; `ignore` patterns accumulate; `markdownlint` rule settings replace one another per rule id. A glob matches a finding's file when it fnmatches any spelling of the path: as md-check displays it (POSIX-normalized), absolute, or relative to the working directory. `*` crosses `/`, as in `[global.files] exclude` — `docs/*.md` also matches `docs/deep/a.md`.

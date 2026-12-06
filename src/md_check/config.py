@@ -401,7 +401,7 @@ class LintConfig:
 
     Lint is md-check's whole check, so the section holds no switch for one
     rule family: markdownlint is turned off like any family, by ignoring
-    its layer (``ignore = ["lint"]``). The model is ruff-shaped: ``select``
+    its layer (``ignore = ["markdownlint"]``). The model is ruff-shaped: ``select``
     and ``ignore`` are rule-pattern lists (exact ids, bare markdownlint
     names, layer prefixes); ``select`` admits (default every rule),
     ``ignore`` vetoes. ``severity`` re-levels a rule to error, warn, or
@@ -776,11 +776,6 @@ def _build_format(path: Path, raw: dict, config: Config) -> None:
     unknown = set(fmt) - FORMAT_KEYS
     if unknown:
         msg = f"{path}: [format]: unknown keys {sorted(unknown)}"
-        if "markdownlint_fix" in unknown:
-            msg += (
-                '; markdownlint_fix is gone — not_format = ["lint"] vetoes every '
-                "markdownlint fixer, and no entry lets them run (the default)"
-            )
         raise ConfigError(msg)
     config.format.would_format = _format_rule_patterns(path, fmt, "would_format")
     config.format.not_format = _format_rule_patterns(path, fmt, "not_format")
@@ -1233,10 +1228,6 @@ def _build_lint(path: Path, global_table: dict, config: Config) -> None:
     unknown = set(lint) - {"select", "ignore", "severity"}
     if unknown:
         msg = f"{path}: global.lint: unknown keys {sorted(unknown)}"
-        if "enabled" in unknown:
-            msg += '; enabled is gone — ignore = ["lint"] vetoes every markdownlint rule'
-        if "markdownlint" in unknown:
-            msg += "; markdownlint settings live under [global.markdownlint]"
         raise ConfigError(msg)
     config.lint.select = _rule_patterns(path, lint, "select", "global.lint", ["all"])
     config.lint.ignore = _rule_patterns(path, lint, "ignore", "global.lint", [])
@@ -1475,10 +1466,6 @@ def _lint_overrides(path: Path, lint: dict, where: str) -> LintOverrides:
     unknown = set(lint) - {"select", "ignore", "severity"}
     if unknown:
         msg = f"{path}: {where}: unknown keys {sorted(unknown)}"
-        if "enabled" in unknown:
-            msg += '; enabled is gone — ignore = ["lint"] keeps these files out of the markdownlint run'
-        if "markdownlint" in unknown:
-            msg += ' — markdownlint rule settings live in [per-file."<glob>".markdownlint]'
         raise ConfigError(msg)
     overrides = LintOverrides(select=_rule_patterns(path, lint, "select", where, None))
     if "ignore" in lint:

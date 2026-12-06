@@ -9,7 +9,12 @@ from __future__ import annotations
 
 from md_check.cli import main
 from md_check.config import Config, ContentConfig, ForbiddenWordGroup
-from md_check.directives import apply, lint_suppression, misplaced_file_verbs, suppression_for
+from md_check.directives import (
+    apply,
+    markdownlint_suppression,
+    misplaced_file_verbs,
+    suppression_for,
+)
 from md_check.finding import Finding, Severity
 from md_check.providers import content
 from tests.conftest import make_context, write_doc
@@ -23,13 +28,13 @@ mermaid_engine = false
 url_check = false
 
 [global.lint]
-ignore = ["lint"]
+ignore = ["markdownlint"]
 
 [global.content]
 forbidden_words = ["WIP"]
 
 [format]
-not_format = ["lint"]
+not_format = ["markdownlint"]
 """
 
 RULE = "content.forbidden-word"
@@ -207,19 +212,29 @@ class TestApply:
         config = Config()
         config.content = ContentConfig(forbidden_words=[ForbiddenWordGroup(words=("WIP",))])
         own = content.check_documents([doc], make_context(tmp_path, config=config))
-        lint = Finding(
-            file=str(doc.path), line=1, severity=Severity.WARN, rule="lint.MD047", message="x"
+        markdownlint_finding = Finding(
+            file=str(doc.path),
+            line=1,
+            severity=Severity.WARN,
+            rule="markdownlint.MD047",
+            message="x",
         )
-        kept = apply([*own, lint], [doc])
+        kept = apply([*own, markdownlint_finding], [doc])
         assert kept == []
 
-    def test_apply_drops_a_named_lint_finding_only_on_its_line(self, tmp_path):
+    def test_apply_drops_a_named_markdownlint_finding_only_on_its_line(self, tmp_path):
         doc = write_doc(
-            tmp_path, "a.md", "a   \n<!-- md-check-disable-next-line lint.MD009 -->\nb   \nc   \n"
+            tmp_path,
+            "a.md",
+            "a   \n<!-- md-check-disable-next-line markdownlint.MD009 -->\nb   \nc   \n",
         )
         findings = [
             Finding(
-                file=str(doc.path), line=n, severity=Severity.WARN, rule="lint.MD009", message="x"
+                file=str(doc.path),
+                line=n,
+                severity=Severity.WARN,
+                rule="markdownlint.MD009",
+                message="x",
             )
             for n in (1, 3, 4)
         ]
@@ -339,7 +354,7 @@ class TestFileVerb:
         sup = suppression(tmp_path, text)
         assert is_suppressed(sup, RULE, 3)
         assert is_suppressed(sup, "render.fence-unclosed", 3)
-        assert not is_suppressed(sup, "lint.MD013", 3)
+        assert not is_suppressed(sup, "markdownlint.MD013", 3)
 
     def test_after_the_frontmatter_is_the_body_top(self, tmp_path):
         # The body opens after the closing delimiter; the verb sits at its
@@ -403,16 +418,16 @@ class TestFileVerb:
         assert not is_suppressed(sup, RULE, 1)
 
     def test_payload_carries_the_file_pattern_lists(self, tmp_path):
-        payload = lint_suppression(
-            write_doc(tmp_path, "a.md", "<!-- md-check-disable-file lint.MD010 -->\ntext\n")
+        payload = markdownlint_suppression(
+            write_doc(tmp_path, "a.md", "<!-- md-check-disable-file markdownlint.MD010 -->\ntext\n")
         )
-        assert payload["file"] == [["lint.MD010"]]
+        assert payload["file"] == [["markdownlint.MD010"]]
         assert payload["segments"] == []
 
     def test_payload_omits_a_misplaced_file_verb(self, tmp_path):
         # The fix-side filter sees exactly the verbs the check side does.
-        payload = lint_suppression(
-            write_doc(tmp_path, "a.md", "# T\n<!-- md-check-disable-file lint.MD010 -->\n")
+        payload = markdownlint_suppression(
+            write_doc(tmp_path, "a.md", "# T\n<!-- md-check-disable-file markdownlint.MD010 -->\n")
         )
         assert payload["file"] == []
 
@@ -424,9 +439,9 @@ class TestMisplacedFileVerb:
         return misplaced_file_verbs(write_doc(tmp_path, "a.md", text))
 
     def test_below_a_heading_is_reported_at_its_position(self, tmp_path):
-        assert self.misplaced(tmp_path, "# T\n\ntext <!-- md-check-disable-file lint -->\n") == [
-            (2, 5)
-        ]
+        assert self.misplaced(
+            tmp_path, "# T\n\ntext <!-- md-check-disable-file markdownlint -->\n"
+        ) == [(2, 5)]
 
     def test_after_an_ordinary_comment_is_reported(self, tmp_path):
         assert self.misplaced(tmp_path, "<!-- note -->\n<!-- md-check-disable-file -->\n") == [
@@ -486,7 +501,7 @@ class TestLintSuppression:
     """
 
     def payload(self, tmp_path, text: str) -> dict:
-        return lint_suppression(write_doc(tmp_path, "a.md", text))
+        return markdownlint_suppression(write_doc(tmp_path, "a.md", text))
 
     def test_document_without_directives_is_empty(self, tmp_path):
         assert self.payload(tmp_path, "# T\n\ntext\n") == {
@@ -501,11 +516,11 @@ class TestLintSuppression:
         assert payload["segments"] == [[0, 2, True, [], []]]
 
     def test_named_disable_carries_the_patterns_verbatim(self, tmp_path):
-        payload = self.payload(tmp_path, "<!-- md-check-disable lint.MD010 -->\n\ttab\n")
-        assert payload["segments"] == [[0, 2, False, ["lint.MD010"], []]]
+        payload = self.payload(tmp_path, "<!-- md-check-disable markdownlint.MD010 -->\n\ttab\n")
+        assert payload["segments"] == [[0, 2, False, ["markdownlint.MD010"], []]]
 
     def test_own_rule_directives_ride_along_unchanged(self, tmp_path):
-        # The payload is the whole state, not a lint projection: the shim's
+        # The payload is the whole state, not a markdownlint projection: the shim's
         # matching makes own-layer patterns match no markdownlint rule.
         payload = self.payload(tmp_path, "<!-- md-check-disable content -->\ntext\n")
         assert payload["segments"] == [[0, 2, False, ["content"], []]]
@@ -543,9 +558,10 @@ class TestLintSuppression:
 
     def test_enable_unnamed_closes_the_segment(self, tmp_path):
         payload = self.payload(
-            tmp_path, "<!-- md-check-disable lint -->\ntext\n<!-- md-check-enable -->\ntext\n"
+            tmp_path,
+            "<!-- md-check-disable markdownlint -->\ntext\n<!-- md-check-enable -->\ntext\n",
         )
-        assert payload["segments"] == [[0, 2, False, ["lint"], []]]
+        assert payload["segments"] == [[0, 2, False, ["markdownlint"], []]]
 
 
 def run_check(tmp_path, capsys, text: str) -> tuple[int, str]:

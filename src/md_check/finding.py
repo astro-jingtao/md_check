@@ -12,10 +12,10 @@ from enum import StrEnum
 import re
 
 #: Layer names of rule ids (``<layer>.<name>``); also the CLI's layer set.
-LAYER_NAMES = ("render", "reference", "lint", "content")
+LAYER_NAMES = ("render", "reference", "markdownlint", "content")
 
 #: A markdownlint rule name: ``MD`` plus digits. markdownlint's rules
-#: — and every place a rule pattern names one, bare or under ``lint.``.
+#: — and every place a rule pattern names one, bare or under ``markdownlint.``.
 MD_RULE_ID_RE = re.compile(r"MD\d+")
 
 
@@ -46,7 +46,7 @@ class Finding:
         Level after provider defaults, before user overrides.
     rule : str
         Rule id in ``<layer>.<rule>`` form (markdownlint rules keep their ids,
-        e.g. ``lint.MD001``).
+        e.g. ``markdownlint.MD001``).
     message : str
         Human-readable description of the defect.
     col : int or None, optional
@@ -83,7 +83,7 @@ def rule_matches(pattern: str, rule: str) -> bool:
     """True when a rule pattern selects a rule id.
 
     Exact ids match themselves, a bare name matches the same name under any
-    layer (``MD013`` → ``lint.MD013``), and a prefix matches the rules
+    layer (``MD013`` → ``markdownlint.MD013``), and a prefix matches the rules
     under it (``content`` or ``content.`` → every content rule). ``all``
     is the reserved every-rule selector — the same word ``select`` and
     ``ignore`` lists use.

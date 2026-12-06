@@ -5,7 +5,7 @@
 // input:  { "packageDir": "<npm prefix>", "anchor": "<config file's dir>",
 //           "settings": {"config": <rule table>, "customRules"?, "modulePaths"?},
 //           "strings": {<name>: <text>},
-//           "suppress": {<name>: <lint_suppression payload>} (fix runs only),
+//           "suppress": {<name>: <markdownlint_suppression payload>} (fix runs only),
 //           "fix": bool }
 // output: { "results": {<name>: [{lineNumber, ruleNames, ruleDescription,
 //                                     errorDetail, errorRange, severity}]},
@@ -119,8 +119,8 @@ const covers = (patternLists, rule) =>
 // spans; "points"/"after" hold the line-scoped verbs' pattern lists keyed
 // by their directive's own line (string keys — JSON objects carry them);
 // "file" holds the file verb's pattern lists (empty list = every rule).
-const lintSuppressed = (sup, line, ruleName) => {
-  const rule = "lint." + ruleName;
+const directiveSuppresses = (sup, line, ruleName) => {
+  const rule = "markdownlint." + ruleName;
   if (sup.file && covers(sup.file, rule)) {
     return true;
   }
@@ -164,7 +164,7 @@ for (const [name, errors] of Object.entries(results)) {
     const sup = input.suppress ? input.suppress[name] : undefined;
     const fixable = errors.filter(
       (error) =>
-        error.fixInfo && !(sup && lintSuppressed(sup, error.lineNumber - 1, error.ruleNames[0]))
+        error.fixInfo && !(sup && directiveSuppresses(sup, error.lineNumber - 1, error.ruleNames[0]))
     );
     out.fixed = out.fixed || {};
     out.applied = out.applied || {};

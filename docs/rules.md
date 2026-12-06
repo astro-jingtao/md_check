@@ -1,6 +1,6 @@
 # Rules reference
 
-Every rule md-check knows: its id, what it flags, whether `mdc check` reports it by default, and whether `mdc format` fixes it — and whether that fix is on by default. Rule ids have the form `<layer>.<name>` — for example `render.fence-unclosed` or `lint.MD013`. A rule belongs to one of four layers: **render**, **reference**, and **content** are md-check's own; **lint** is markdownlint's rule set — the one md-check runs rather than implements — and its rules keep their own ids under the `lint.` prefix. Findings carry a severity:
+Every rule md-check knows: its id, what it flags, whether `mdc check` reports it by default, and whether `mdc format` fixes it — and whether that fix is on by default. Rule ids have the form `<layer>.<name>` — for example `render.fence-unclosed` or `markdownlint.MD013`. A rule belongs to one of four layers: **render**, **reference**, and **content** are md-check's own; **markdownlint** is markdownlint's rule set — the one md-check runs rather than implements — and its rules keep their own ids under the `markdownlint.` prefix. Findings carry a severity:
 
 - **error** — a delivery defect; any error finding makes the run exit `1`.
 - **warn** — worth a look; the run still exits `0` with warnings only.
@@ -24,7 +24,7 @@ ignore = ["MD013", "content."]
 The complete configuration reference — every section and key, the markdownlint settings surface, and per-file matching — is [config.md](config.md). Three coarser switches exist next to the rule handling:
 
 - **Engines** — `[global.render] math_engine`, `[global.render] mermaid_engine`, `[global.reference] url_check` are booleans; `false` stops that engine's rules only, the built-in rules of the layer keep running.
-- **Layers** — `--no-render` / `--no-reference` / `--no-lint` / `--no-content`, or `--layers render,reference`.
+- **Layers** — `--no-render` / `--no-reference` / `--no-markdownlint` / `--no-content`, or `--layers render,reference`.
 - **Content data** — the content rules are driven by their data: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, `directive_misplaced = false` stops the misplaced-directive rule, `paragraph_multiline = true` turns on the one-paragraph-per-line rule (off by default), an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles, and `encoding = "*"` / `line_ending = "*"` (the defaults) accept any storage, so no storage convention is checked.
 
 ## Check and format
@@ -44,20 +44,20 @@ Leftover `.markdownlint*` files are read by neither flow: the embedded settings 
 
 ## Inline directives
 
-HTML comments inside a document suppress findings per rule and per line — one comment family for every layer, render and reference and lint and content alike:
+HTML comments inside a document suppress findings per rule and per line — one comment family for every layer, render and reference and markdownlint and content alike:
 
 | Comment | Effect |
 | --- | --- |
-| `<!-- md-check-disable lint.MD013 -->` | stop reporting the rule from this line on |
+| `<!-- md-check-disable markdownlint.MD013 -->` | stop reporting the rule from this line on |
 | `<!-- md-check-disable -->` | stop reporting every rule from this line on |
-| `<!-- md-check-disable-file lint.MD013 -->` | stop reporting the rule in the whole file |
+| `<!-- md-check-disable-file markdownlint.MD013 -->` | stop reporting the rule in the whole file |
 | `<!-- md-check-disable-next-line content.forbidden-word -->` | stop the rule on the next line only |
 | `<!-- md-check-disable-line content.cjk-latin-spacing -->` | stop the rule on this line only (inline at the end of the line) |
-| `<!-- md-check-enable lint.MD013 -->` | lift the disable for the rule |
+| `<!-- md-check-enable markdownlint.MD013 -->` | lift the disable for the rule |
 | `<!-- md-check-enable -->` | lift every disable |
 | `<!-- md-check-restore -->` | return to the state before the last `md-check-disable` |
 
-The rule names use the [global.lint] pattern grammar — exact ids (`content.forbidden-word`, `lint.MD013`), bare names (`MD013`), layer prefixes (`content`, `lint`), and the reserved every-rule selector `all`; an unnamed directive means every rule. Disables nest: `md-check-restore` unwinds one `md-check-disable`, and a named `md-check-enable` re-enables its rules even under a layer-level or unnamed disable. A suppressed finding is exactly one `mdc format` leaves unfixed — own formatters skip covered lines, and markdownlint's fix candidates are filtered through the same directive state, so a covered line is never rewritten by either family of fixers.
+The rule names use the [global.lint] pattern grammar — exact ids (`content.forbidden-word`, `markdownlint.MD013`), bare names (`MD013`), layer prefixes (`content`, `markdownlint`), and the reserved every-rule selector `all`; an unnamed directive means every rule. Disables nest: `md-check-restore` unwinds one `md-check-disable`, and a named `md-check-enable` re-enables its rules even under a layer-level or unnamed disable. A suppressed finding is exactly one `mdc format` leaves unfixed — own formatters skip covered lines, and markdownlint's fix candidates are filtered through the same directive state, so a covered line is never rewritten by either family of fixers.
 
 A directive comment is one line, and it counts only where Markdown renders it: inside fenced or indented code, math blocks, frontmatter, or an inline code span it is content, not a directive, and a comment split across lines is ordinary prose. The file verb is held to a position instead of an anchor: `md-check-disable-file` counts only at the top of the document body — the first non-blank line of the file, or the first non-blank line after the frontmatter's closing delimiter — and further file verbs right behind it count too, blank lines between them allowed; any other block before it (an ordinary comment included) ends that opening run, and below it the comment is an ordinary one that `content.directive-misplaced` reports. No `md-check-enable` lifts it. markdownlint's own `markdownlint-disable` family is inert under md-check — both flows run it with inline comments off (`noInlineConfig`), so a `markdownlint-` comment can be written anywhere, code spans and fences included, without acting.
 
@@ -232,65 +232,65 @@ Write to [us](mailto:support@example.com) or [broken](mailto:no-at-sign.example.
 
 Reported as: `doc.md:1: warn: reference.mailto-invalid: invalid mailto address: mailto:no-at-sign.example.com`.
 
-## Lint layer
+## markdownlint layer
 
 This layer asks whether the writing follows Markdown conventions, and it is [markdownlint](https://github.com/DavidAnson/markdownlint)'s rule set entire — the library, driven directly; md-check adds no rule to it. All 53 rules (MD001 through MD060, gaps where markdownlint retired ids) report by default at `warn` — a convention violation is not a delivery defect until the project says so, via `[global.lint.severity]`. 33 of the 53 rules carry a fixer; the table's last column says whether `mdc format` applies it.
 
 | Rule | What it checks | `mdc format` fixes |
 | --- | --- | --- |
-| `lint.MD001` | Heading levels should only increment by one level at a time | — |
-| `lint.MD003` | Heading style | — |
-| `lint.MD004` | Unordered list style | yes |
-| `lint.MD005` | Inconsistent indentation for list items at the same level | yes |
-| `lint.MD007` | Unordered list indentation | yes |
-| `lint.MD009` | Trailing spaces | yes |
-| `lint.MD010` | Hard tabs | off by default — `would_format` opts in |
-| `lint.MD011` | Reversed link syntax | yes |
-| `lint.MD012` | Multiple consecutive blank lines | yes |
-| `lint.MD013` | Line length | — |
-| `lint.MD014` | Dollar signs used before commands without showing output | off by default — `would_format` opts in |
-| `lint.MD018` | No space after hash on atx style heading | yes |
-| `lint.MD019` | Multiple spaces after hash on atx style heading | yes |
-| `lint.MD020` | No space inside hashes on closed atx style heading | yes |
-| `lint.MD021` | Multiple spaces inside hashes on closed atx style heading | yes |
-| `lint.MD022` | Headings should be surrounded by blank lines | yes |
-| `lint.MD023` | Headings must start at the beginning of the line | yes |
-| `lint.MD024` | Multiple headings with the same content | — |
-| `lint.MD025` | Multiple top-level headings in the same document | — |
-| `lint.MD026` | Trailing punctuation in heading | yes |
-| `lint.MD027` | Multiple spaces after blockquote symbol | yes |
-| `lint.MD028` | Blank line inside blockquote | — |
-| `lint.MD029` | Ordered list item prefix | yes |
-| `lint.MD030` | Spaces after list markers | yes |
-| `lint.MD031` | Fenced code blocks should be surrounded by blank lines | yes |
-| `lint.MD032` | Lists should be surrounded by blank lines | yes |
-| `lint.MD033` | Inline HTML | — |
-| `lint.MD034` | Bare URL used | yes |
-| `lint.MD035` | Horizontal rule style | — |
-| `lint.MD036` | Emphasis used instead of a heading | — |
-| `lint.MD037` | Spaces inside emphasis markers | yes |
-| `lint.MD038` | Spaces inside code span elements | yes |
-| `lint.MD039` | Spaces inside link text | yes |
-| `lint.MD040` | Fenced code blocks should have a language specified | — |
-| `lint.MD041` | First line in a file should be a top-level heading | — |
-| `lint.MD042` | No empty links | — |
-| `lint.MD043` | Required heading structure | — |
-| `lint.MD044` | Proper names should have the correct capitalization | off by default — `would_format` opts in |
-| `lint.MD045` | Images should have alternate text (alt text) | — |
-| `lint.MD046` | Code block style | — |
-| `lint.MD047` | Files should end with a single newline character | yes |
-| `lint.MD048` | Code fence style | — |
-| `lint.MD049` | Emphasis style | yes |
-| `lint.MD050` | Strong style | yes |
-| `lint.MD051` | Link fragments should be valid | yes |
-| `lint.MD052` | Reference links and images should use a label that is defined | — |
-| `lint.MD053` | Link and image reference definitions should be needed | yes |
-| `lint.MD054` | Link and image style | yes |
-| `lint.MD055` | Table pipe style | — |
-| `lint.MD056` | Table column count | — |
-| `lint.MD058` | Tables should be surrounded by blank lines | yes |
-| `lint.MD059` | Link text should be descriptive | — |
-| `lint.MD060` | Table column style | yes |
+| `markdownlint.MD001` | Heading levels should only increment by one level at a time | — |
+| `markdownlint.MD003` | Heading style | — |
+| `markdownlint.MD004` | Unordered list style | yes |
+| `markdownlint.MD005` | Inconsistent indentation for list items at the same level | yes |
+| `markdownlint.MD007` | Unordered list indentation | yes |
+| `markdownlint.MD009` | Trailing spaces | yes |
+| `markdownlint.MD010` | Hard tabs | off by default — `would_format` opts in |
+| `markdownlint.MD011` | Reversed link syntax | yes |
+| `markdownlint.MD012` | Multiple consecutive blank lines | yes |
+| `markdownlint.MD013` | Line length | — |
+| `markdownlint.MD014` | Dollar signs used before commands without showing output | off by default — `would_format` opts in |
+| `markdownlint.MD018` | No space after hash on atx style heading | yes |
+| `markdownlint.MD019` | Multiple spaces after hash on atx style heading | yes |
+| `markdownlint.MD020` | No space inside hashes on closed atx style heading | yes |
+| `markdownlint.MD021` | Multiple spaces inside hashes on closed atx style heading | yes |
+| `markdownlint.MD022` | Headings should be surrounded by blank lines | yes |
+| `markdownlint.MD023` | Headings must start at the beginning of the line | yes |
+| `markdownlint.MD024` | Multiple headings with the same content | — |
+| `markdownlint.MD025` | Multiple top-level headings in the same document | — |
+| `markdownlint.MD026` | Trailing punctuation in heading | yes |
+| `markdownlint.MD027` | Multiple spaces after blockquote symbol | yes |
+| `markdownlint.MD028` | Blank line inside blockquote | — |
+| `markdownlint.MD029` | Ordered list item prefix | yes |
+| `markdownlint.MD030` | Spaces after list markers | yes |
+| `markdownlint.MD031` | Fenced code blocks should be surrounded by blank lines | yes |
+| `markdownlint.MD032` | Lists should be surrounded by blank lines | yes |
+| `markdownlint.MD033` | Inline HTML | — |
+| `markdownlint.MD034` | Bare URL used | yes |
+| `markdownlint.MD035` | Horizontal rule style | — |
+| `markdownlint.MD036` | Emphasis used instead of a heading | — |
+| `markdownlint.MD037` | Spaces inside emphasis markers | yes |
+| `markdownlint.MD038` | Spaces inside code span elements | yes |
+| `markdownlint.MD039` | Spaces inside link text | yes |
+| `markdownlint.MD040` | Fenced code blocks should have a language specified | — |
+| `markdownlint.MD041` | First line in a file should be a top-level heading | — |
+| `markdownlint.MD042` | No empty links | — |
+| `markdownlint.MD043` | Required heading structure | — |
+| `markdownlint.MD044` | Proper names should have the correct capitalization | off by default — `would_format` opts in |
+| `markdownlint.MD045` | Images should have alternate text (alt text) | — |
+| `markdownlint.MD046` | Code block style | — |
+| `markdownlint.MD047` | Files should end with a single newline character | yes |
+| `markdownlint.MD048` | Code fence style | — |
+| `markdownlint.MD049` | Emphasis style | yes |
+| `markdownlint.MD050` | Strong style | yes |
+| `markdownlint.MD051` | Link fragments should be valid | yes |
+| `markdownlint.MD052` | Reference links and images should use a label that is defined | — |
+| `markdownlint.MD053` | Link and image reference definitions should be needed | yes |
+| `markdownlint.MD054` | Link and image style | yes |
+| `markdownlint.MD055` | Table pipe style | — |
+| `markdownlint.MD056` | Table column count | — |
+| `markdownlint.MD058` | Tables should be surrounded by blank lines | yes |
+| `markdownlint.MD059` | Link text should be descriptive | — |
+| `markdownlint.MD060` | Table column style | yes |
 
 The three opt-in fixers rewrite content by design: MD010 replaces each hard tab with a space (a single space per tab, inside code blocks too), MD014 strips `$` command prompts, MD044 re-spells proper names. Every other fixer preserves rendering.
 
@@ -300,7 +300,7 @@ The three opt-in fixers rewrite content by design: MD010 replaces each hard tab 
 # Another top-level heading
 ````
 
-Reported as: `doc.md:3: warn: lint.MD025: Multiple top-level headings in the same document` (rule description as markdownlint words it). Rule documentation for every entry: [markdownlint Rules](https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md).
+Reported as: `doc.md:3: warn: markdownlint.MD025: Multiple top-level headings in the same document` (rule description as markdownlint words it). Rule documentation for every entry: [markdownlint Rules](https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md).
 
 MD013 (line length, default 80) exempts what cannot wrap: the last run of non-whitespace may overrun the limit as long as it starts within it — a line with no spaces (one long token or URL) is therefore never flagged — and lines holding only a link or image are exempt too. `strict = true` removes every exemption; `stern` keeps them for spaceless lines. Per-context limits and scopes: `line_length`, `heading_line_length`, `code_block_line_length`, `code_blocks`, `headings`, `tables`.
 
@@ -417,7 +417,7 @@ Flags a `md-check-disable-file` comment that Markdown renders anywhere but the t
 ````markdown
 # Title
 
-<!-- md-check-disable-file lint.MD013 -->
+<!-- md-check-disable-file markdownlint.MD013 -->
 
 Body.
 ````

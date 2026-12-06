@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/astro-jingtao/md_check/actions/workflows/ci.yml/badge.svg)](https://github.com/astro-jingtao/md_check/actions/workflows/ci.yml)
 
-Markdown QA for authors, reviewers, and agents. md-check examines whether a finished Markdown delivery has defects: can the target renderer accept it (**render**), do references point at real targets (**reference**), does the writing follow Markdown conventions (**lint**), and are project content rules satisfied (**content**) — not whether the prose reads well.
+Markdown QA for authors, reviewers, and agents. md-check examines whether a finished Markdown delivery has defects: can the target renderer accept it (**render**), do references point at real targets (**reference**), does the writing follow Markdown conventions (**markdownlint**), and are project content rules satisfied (**content**) — not whether the prose reads well.
 
 Not another Markdown linter. The Markdown-conventions rules are [markdownlint](https://github.com/DavidAnson/markdownlint)'s — the library, driven directly, a rule set next to md-check's own — math is compiled by [KaTeX](https://katex.org/) (the renderer GitHub uses), and Mermaid diagrams are parsed by real [Mermaid](https://mermaid.js.org/). Built-in checks exist only where external tools genuinely do not cover the ground — and when an external engine is enabled but unavailable, md-check fails loudly with exit code 2 instead of silently degrading to a built-in substitute.
 
@@ -24,7 +24,7 @@ Node.js arrives with the Python package (via the [nodejs-wheel](https://pypi.org
 ```console
 mdc check README.md docs/              # all layers
 mdc check --layers render,reference docs/
-mdc check --no-lint --json README.md   # agent-friendly JSON
+mdc check --no-markdownlint --json README.md   # agent-friendly JSON
 mdc format docs/                       # rewrite in place
 mdc format --check docs/               # what would change? write nothing
 mdc format --diff docs/                # unified diffs, no writes
@@ -38,7 +38,7 @@ Exit codes: `0` no errors (warnings allowed), `1` error findings — or, for `fo
 
 Every flag and exit code of all three commands: **[docs/cli.md](docs/cli.md)**.
 
-`mdc format` runs md-check's own safe formatters and markdownlint's fixers (on by default — markdownlint's fixes preserve rendering by design; `[format] not_format` vetoes any fix by rule pattern, `lint` all of markdownlint's) under the same rule selection the check flow reports.
+`mdc format` runs md-check's own safe formatters and markdownlint's fixers (on by default — markdownlint's fixes preserve rendering by design; `[format] not_format` vetoes any fix by rule pattern, `markdownlint` all of markdownlint's) under the same rule selection the check flow reports.
 
 ### Claude Code skill
 
@@ -60,7 +60,7 @@ The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's Ma
 | Reference | `reference.path-case-mismatch` | built-in | a link path segment differing from the real filesystem entry only by letter case |
 | Reference | `reference.url-unreachable` | httpx | http(s) links that answer >= 400 (or fail transport) under HEAD-then-GET with one retry |
 | Reference | `reference.mailto-invalid` | built-in | a `mailto:` address that is not `local@domain` |
-| Lint | `lint.MD###` | markdownlint | markdownlint's full rule set (MD001–MD060); findings default to `warn` |
+| markdownlint | `markdownlint.MD###` | markdownlint | markdownlint's full rule set (MD001–MD060); findings default to `warn` |
 | Content | `content.frontmatter-invalid` / `content.frontmatter-dialect` / `content.frontmatter-missing-key` | built-in | a leading frontmatter block that is unclosed, unparsable in the declared dialect (`yaml`/`toml`/`json`), written in another dialect, or missing a required key |
 | Content | `content.required-title` | built-in | a configured title no heading satisfies — absent, at the wrong level, or not nested under the required parent (MD043 covers only full-sequence templates) |
 | Content | `content.forbidden-word` | built-in | configured words in prose — code blocks, code spans, math (display and inline), and frontmatter are excluded |

@@ -29,10 +29,10 @@ mermaid_engine = false
 url_check = false
 
 [global.lint]
-ignore = ["lint"]
+ignore = ["markdownlint"]
 
 [format]
-not_format = ["lint"]
+not_format = ["markdownlint"]
 """
 
 
@@ -444,8 +444,8 @@ class TestStorageConventions:
             "[global.render]\nmath_engine = false\nmermaid_engine = false\n"
             "[global.reference]\nurl_check = false\n"
             "[global.lint]\n"
-            'ignore = ["lint", "content.encoding-mismatch", "content.line-ending-mismatch"]\n'
-            '[format]\nnot_format = ["lint"]\n'
+            'ignore = ["markdownlint", "content.encoding-mismatch", "content.line-ending-mismatch"]\n'
+            '[format]\nnot_format = ["markdownlint"]\n'
             '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
         )
         data = b"\xff\xfe" + "# T\r\n".encode("utf-16-le")
@@ -454,7 +454,7 @@ class TestStorageConventions:
 
     def test_not_format_vetoes_the_conversion_while_check_reports(self, tmp_path, capsys):
         config = (
-            CHECKS_OFF + '[format]\nnot_format = ["lint", "content.encoding-mismatch"]\n'
+            CHECKS_OFF + '[format]\nnot_format = ["markdownlint", "content.encoding-mismatch"]\n'
             '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
         )
         data = b"\xff\xfe" + "# T\r\n".encode("utf-16-le")
@@ -472,7 +472,8 @@ class TestStorageConventions:
         # the finding is [format]'s decision, per rule.
         config = (
             ENGINES_OFF.replace(
-                'not_format = ["lint"]', 'not_format = ["lint", "content.line-ending-mismatch"]'
+                'not_format = ["markdownlint"]',
+                'not_format = ["markdownlint", "content.line-ending-mismatch"]',
             )
             + '[global.content]\nline_ending = "lf"\n'
         )
@@ -513,7 +514,8 @@ class TestStorageConventions:
         data = "中文a\r\n".encode("gbk")
         config = (
             ENGINES_OFF.replace(
-                'not_format = ["lint"]', 'not_format = ["lint", "content.encoding-mismatch"]'
+                'not_format = ["markdownlint"]',
+                'not_format = ["markdownlint", "content.encoding-mismatch"]',
             )
             + self.GBK_READ
             + 'encoding = "utf-8"\n'
@@ -933,7 +935,7 @@ mermaid_engine = false
 url_check = false
 
 [global.lint]
-ignore = ["lint"]
+ignore = ["markdownlint"]
 """
 
 
@@ -959,7 +961,7 @@ class TestDeadWouldFormat:
         )
         lines = dead_would_format(config)
         assert lines == [
-            "warning: would_format names lint.MD010, but the check selection never "
+            "warning: would_format names markdownlint.MD010, but the check selection never "
             "reports it (a fix is always a subset of check) — the fix stays off"
         ]
 
@@ -968,13 +970,13 @@ class TestDeadWouldFormat:
             lint=self.lint(select=["content"]),
             format=self.fmt(would_format=["MD010"]),
         )
-        assert any("lint.MD010" in line for line in dead_would_format(config))
+        assert any("markdownlint.MD010" in line for line in dead_would_format(config))
 
     def test_ignored_layer_warns(self):
         # markdownlint off the one way there is — its layer ignored — is a
         # selection that never reports the rule.
         config = self.config(
-            lint=self.lint(ignore=["lint"]),
+            lint=self.lint(ignore=["markdownlint"]),
             format=self.fmt(would_format=["MD010"]),
         )
         assert any(
@@ -983,7 +985,7 @@ class TestDeadWouldFormat:
 
     def test_vetoed_fixer_warns(self):
         config = self.config(
-            format=self.fmt(not_format=["lint"], would_format=["MD010"]),
+            format=self.fmt(not_format=["markdownlint"], would_format=["MD010"]),
         )
         assert any(
             "not_format vetoes every markdownlint fix" in line for line in dead_would_format(config)
@@ -999,7 +1001,9 @@ class TestDeadWouldFormat:
             format=self.fmt(would_format=["all"]),
         )
         lines = dead_would_format(config)
-        assert [line.split("names ", 1)[1].split(",", 1)[0] for line in lines] == ["lint.MD014"]
+        assert [line.split("names ", 1)[1].split(",", 1)[0] for line in lines] == [
+            "markdownlint.MD014"
+        ]
 
     def test_own_formatter_rule_ignored_warns(self):
         config = self.config(
@@ -1027,7 +1031,7 @@ class TestWouldFormatWarning:
         doc.write_text("# T\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            '[format]\nnot_format = ["lint"]\nwould_format = ["content.test-marker"]\n'
+            '[format]\nnot_format = ["markdownlint"]\nwould_format = ["content.test-marker"]\n'
             '[global.lint]\nignore = ["content.test-marker"]\n',
             encoding="utf-8",
         )
@@ -1049,7 +1053,7 @@ class TestFixSelection:
         monkeypatch,
         config_extra: str = "",
         fmt_extra: str = "",
-        base: str = '[format]\nnot_format = ["lint"]\n',
+        base: str = '[format]\nnot_format = ["markdownlint"]\n',
     ) -> tuple[int, str]:
         with_formatter(monkeypatch)
         doc = tmp_path / "doc.md"
@@ -1111,7 +1115,7 @@ class TestFixSelection:
             tmp_path,
             capsys,
             monkeypatch,
-            fmt_extra='not_format = ["lint", "content.test-marker"]\n',
+            fmt_extra='not_format = ["markdownlint", "content.test-marker"]\n',
             base="[format]\n",
         )
         assert code == 0
@@ -1278,8 +1282,8 @@ class TestParagraphFormat:
         config = tmp_path / "test.toml"
         config.write_text(
             PARAGRAPHS_ON.replace(
-                'not_format = ["lint"]',
-                'not_format = ["lint", "content.paragraph-multiline"]',
+                'not_format = ["markdownlint"]',
+                'not_format = ["markdownlint", "content.paragraph-multiline"]',
             ),
             encoding="utf-8",
         )
@@ -1321,7 +1325,7 @@ class TestConvergence:
         def fake_fix_documents(pending, context):
             fixer_calls.append([doc.path.name for doc in pending])
             texts = {doc.absolute_path: fixer(doc.text) for doc in pending}
-            changed = ("lint.test-fixer",)
+            changed = ("markdownlint.test-fixer",)
             rules = {
                 doc.absolute_path: changed
                 for doc in pending
@@ -1417,7 +1421,7 @@ class TestConvergence:
         assert final[(tmp_path / "a.md").resolve()] == "# A\n" + "<f>\n<o>\n" * 3
         assert warnings == [
             f"warning: {tmp_path / name} — formatting did not settle within 3 rounds: "
-            "content.test and lint.test-fixer kept changing it — run format again to "
+            "content.test and markdownlint.test-fixer kept changing it — run format again to "
             "continue, or veto one of them with not_format if two fixers keep undoing each other"
             for name in ("a.md", "b.md")
         ]
@@ -1437,7 +1441,7 @@ class TestConvergence:
         assert settled[(tmp_path / "b.md").resolve()] == "# fixed\n"
         assert len(warnings) == 1
         assert warnings[0].startswith(f"warning: {tmp_path / 'a.md'} — formatting did not settle")
-        assert "content.test and lint.test-fixer kept changing it" in warnings[0]
+        assert "content.test and markdownlint.test-fixer kept changing it" in warnings[0]
 
     def test_own_change_after_the_last_round_is_what_the_warning_names(self, tmp_path, monkeypatch):
         # With one round, a fixer that settles still lets the own pass

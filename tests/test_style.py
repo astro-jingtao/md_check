@@ -8,7 +8,7 @@ from md_check.providers.style_markdownlint import (
     DISCOVERED_CONFIG_NAMES,
     _engine_groups,
     _fixable,
-    _lintable,
+    _markdownlint_targets,
     discovered_configs,
     warn_discovered,
 )
@@ -95,7 +95,7 @@ class TestEngineGroups:
     def test_narrow_select_translates_disable_all_and_enable(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
-        config.lint.select = ["lint.MD047"]
+        config.lint.select = ["markdownlint.MD047"]
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
         assert group.table == {
             "default": False,
@@ -163,20 +163,20 @@ class TestLintable:
     def test_per_file_layer_ignore_excludes_document(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
-        config.per_file = {"*a.md": PerFileRules(lint=LintOverrides(ignore=["lint"]))}
-        assert _lintable([doc], config) == []
+        config.per_file = {"*a.md": PerFileRules(lint=LintOverrides(ignore=["markdownlint"]))}
+        assert _markdownlint_targets([doc], config) == []
 
-    def test_per_file_select_without_lint_excludes_document(self, tmp_path):
+    def test_per_file_select_without_markdownlint_excludes_document(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
         config.per_file = {"*a.md": PerFileRules(lint=LintOverrides(select=["render"]))}
-        assert _lintable([doc], config) == []
+        assert _markdownlint_targets([doc], config) == []
 
     def test_enabled_documents_pass_through(self, tmp_path):
         docs = [write_doc(tmp_path, "a.md", "x\n"), write_doc(tmp_path, "b.md", "x\n")]
         config = Config()
         config.per_file = {"*b.md": PerFileRules(lint=LintOverrides(ignore=["MD013"]))}
-        assert _lintable(docs, config) == docs
+        assert _markdownlint_targets(docs, config) == docs
 
 
 class TestDiscoveredConfigs:

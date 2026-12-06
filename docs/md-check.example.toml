@@ -17,7 +17,7 @@ proxy = ""                   # e.g. "http://127.0.0.1:10800"
 # Every fix is on by default. would_format re-enables the fix-off-by-default
 # content rewriters (MD010 tabs-to-spaces, MD014 $-prompt stripping, MD044
 # proper names); not_format vetoes a fix while the check keeps reporting —
-# "lint" vetoes every markdownlint fixer, "all" every fix.
+# "markdownlint" vetoes every markdownlint fixer, "all" every fix.
 would_format = []
 not_format = []
 # The markdownlint fixers and md-check's own formatters alternate over the
@@ -87,7 +87,7 @@ level = 2                   # optional: exact heading level (1-6)
 [global.lint]
 # Rule handling for every rule, md-check's own and markdownlint's: patterns
 # are exact ids, bare MD names, layer prefixes, "all". Disabling a rule is
-# ignore, never a severity; markdownlint as a whole is ignored with ["lint"].
+# ignore, never a severity; markdownlint as a whole is ignored with ["markdownlint"].
 select = ["all"]
 ignore = ["MD024"]
 
@@ -116,7 +116,7 @@ forbidden_words = ["XXX"]
 
 # Skip markdownlint for a file, and its URL checks:
 [per-file."CHANGELOG.md".lint]
-ignore = ["lint"]
+ignore = ["markdownlint"]
 
 [per-file."CHANGELOG.md".reference]
 url_check = false
@@ -127,7 +127,7 @@ MD013 = { line_length = 120 }
 
 # Re-level one rule for one glob:
 [per-file."docs/manual/*.md".lint.severity]
-"lint.MD026" = "info"
+"markdownlint.MD026" = "info"
 
 # Generated pages: no external engines, LaTeX delimiters are plain text:
 [per-file."docs/generated/*.md".render]
