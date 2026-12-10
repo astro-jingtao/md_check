@@ -2,6 +2,7 @@
 
 ## 2026-12-10
 
+- Changed — the configuration map's `[global.lint]` row states the rule-pattern grammar as the reader enforces it (a rule id, a bare markdownlint name, a layer's name, `all` — an alias or a tag names several rules and is rejected naming them), and the `[global.content]` row says what `ZH` covers.
 - Changed — the `ZH` language preset is strictly Chinese: half-width katakana and Hangul (`ｱｲｳ`) and the marks of Japanese writing (`々〆〒`) used to pass under `!(EN+ZH)` and are flagged now; the Han extensions H and I are in.
 - Changed — the `EN` language preset is the printable ASCII keyboard alone; an accented letter (`é` in `café`) has no key on it and is flagged under `!(EN+ZH)`. The Latin script's accented letters are their own preset, `LA`: `!(EN+LA+ZH)` is what `!(EN+ZH)` used to admit. The configuration map's `[global.content]` row says so.
 - Changed — a rule pattern or a severity key naming no rule stops the run with exit 2 and a did-you-mean hint (`'content.forbbidden-word' names no content rule — did you mean forbidden-word?`); a misspelled id used to match nothing silently. The configuration map's `[global.lint]` row says so.
