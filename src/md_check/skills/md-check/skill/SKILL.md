@@ -39,7 +39,7 @@ You run the `mdc` CLI (package md-check) as this project's Markdown quality gate
 | `[runtime]` | `auto_download`, `npm_registry`, `proxy` — npm cache behavior for the engines |
 | `[per-file."<glob>".<area>]` | per-glob settings — `<area>` is any of `render`, `reference`, `content`, `lint`, `markdownlint`, carrying the same keys as its `[global.<area>]` counterpart (no `files`): engine switches, URL settings, content rules, lint `select`/`ignore`/`severity`, and a `markdownlint` rule-settings table read after the global one for matching files (an entry naming a rule replaces its options and switches its state when it is explicit) — every matching section contributes |
 
-Every rule also has a per-rule entry in the tool's rules reference (`docs/rules.md` in the md-check source repository) — what it flags, its check default, and whether `mdc format` fixes it by default; `mdc --help` is the always-present command reference.
+Every rule also has a per-rule entry in the tool's rules reference (`docs/rules.md` in the md-check source repository) — what it flags, its check default, and whether `mdc format` fixes it by default; the whole configuration with every default written out as a value is `docs/md-check.defaults.toml` in the same repository; `mdc --help` is the always-present command reference.
 
 ## Facts that answer common findings
 

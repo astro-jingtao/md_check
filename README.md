@@ -104,7 +104,7 @@ MD013 = { line_length = 120 }  # markdownlint settings, only for these files
 required_titles = [{ title = "Usage", level = 2 }]
 ```
 
-The complete reference — every section and key, the per-file model, and the markdownlint settings surface — is **[docs/config.md](docs/config.md)**; a fully commented **[docs/md-check.example.toml](docs/md-check.example.toml)** shows every allowed entry. Per-rule examples and every disabling switch: **[docs/rules.md](docs/rules.md)**.
+The complete reference — every section and key, the per-file model, and the markdownlint settings surface — is **[docs/config.md](docs/config.md)**; a fully commented **[docs/md-check.example.toml](docs/md-check.example.toml)** shows every allowed entry, and **[docs/md-check.defaults.toml](docs/md-check.defaults.toml)** spells every default as a value — an absent key always means a value the file takes. Per-rule examples and every disabling switch: **[docs/rules.md](docs/rules.md)**.
 
 md-check reads markdownlint's configuration itself, table by table in reading order — `[global.markdownlint]`, then the matching `[per-file]` tables, plus the files they `extends` — and hands the library one resolved entry per rule; the library never receives a table of the user's. A rule runs only when something turned it on: a settings table without `enabled` (`MD009 = { br_spaces = 2 }`) carries options and leaves the rule's state as it is, and options given to a rule that is off are reported as a warning.
 
@@ -120,10 +120,10 @@ The cache location defaults to the platformdirs user cache (`%LOCALAPPDATA%\md-c
 pip install -e ".[dev]"
 pytest                       # whole suite, real engines included
 ruff check . && ruff format --check .
-python -m md_check.schema    # regenerate docs/config.md's key entries
+python -m md_check.schema    # regenerate docs/config.md's key entries and docs/md-check.defaults.toml
 ```
 
-The key entries of [docs/config.md](docs/config.md) — each key's default, allowed values, and notes — are generated from the configuration table the reader validates against (`src/md_check/schema/`), so the documented defaults are the ones the code applies; a test fails when the document is stale. The table is data, not code, in two files: `keys.toml` declares md-check's own keys, and `markdownlint.toml` holds markdownlint's rule set — its rules, their aliases and tags, and every option each takes — exported from the library's own configuration schema at the pinned version (`python -m md_check.schema --export-markdownlint` after a pin bump; a test fails when the file is stale).
+The key entries of [docs/config.md](docs/config.md) — each key's default, allowed values, and notes — are generated from the configuration table the reader validates against (`src/md_check/schema/`), so the documented defaults are the ones the code applies; a test fails when the document is stale. So is [docs/md-check.defaults.toml](docs/md-check.defaults.toml): the whole configuration with every default written out, each markdownlint rule on with its default options — loading it is loading no configuration at all, and tests fail when it is stale or when that stops being true, over `mdc check` and `mdc format` alike. The table is data, not code, in two files: `keys.toml` declares md-check's own keys, and `markdownlint.toml` holds markdownlint's rule set — its rules, their aliases and tags, and every option each takes — exported from the library's own configuration schema at the pinned version (`python -m md_check.schema --export-markdownlint` after a pin bump; a test fails when the file is stale).
 
 `pytest` runs the real engines (KaTeX, Mermaid, markdownlint) on every run: the npm packages install into `.md-check-itest-cache` on first use (git-ignored; move it with `MD_CHECK_ITEST_CACHE`), and a missing cache with no network fails the run rather than skipping it. `pytest --ignore=tests/test_integration.py` is the node-free fast loop.
 

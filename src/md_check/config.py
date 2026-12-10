@@ -57,12 +57,20 @@ from md_check.util import did_you_mean, with_article
 #: File name searched for while walking up from the working directory.
 CONFIG_FILENAME = ".md-check.toml"
 
+#: The tables that sit at the top level of the configuration file; every
+#: other section of the configuration table lives under ``[global]``.
+TOP_LEVEL_SECTIONS = frozenset(path for path, section in SECTIONS.items() if section.top_level)
+
 #: Sub-tables of ``[global]`` a ``[per-file."<glob>"]`` section can carry:
 #: the configuration table's per-file sections of the first level.
 PER_FILE_SECTION_NAMES = frozenset(
     path for path, section in SECTIONS.items() if section.per_file and "." not in path
 )
-GLOBAL_SECTION_NAMES = PER_FILE_SECTION_NAMES | {"files"}
+
+#: The first-level tables under ``[global]``: the per-file areas and ``files``.
+GLOBAL_SECTION_NAMES = frozenset(
+    path for path, section in SECTIONS.items() if not section.top_level and "." not in path
+)
 
 #: The any-value of the storage conventions ``[global.content] encoding``
 #: and ``line_ending``: every encoding, every line ending is accepted, no
@@ -814,11 +822,6 @@ def _build(path: Path, raw: dict) -> Config:
     return config
 
 
-#: The tables that sit at the top level of the file; every other section of
-#: the configuration table lives under ``[global]``.
-TOP_LEVEL_SECTIONS = frozenset({"runtime", "format"})
-
-
 def _read(
     path: Path, parent: dict, section: str, where: str | None = None, *, has_custom: bool = False
 ) -> dict[str, object]:
@@ -905,15 +908,6 @@ def _str_list(path: Path, table: dict, name: str, where: str) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ConfigError(f"{path}: {where}.{name} must be a list of strings")
     return list(value)
-
-
-def _parse_non_empty_str_list(
-    path: Path, table: dict, section: Section, key: Key, where: str
-) -> list[str]:
-    values = _str_list(path, table, key.name, where)
-    if not values:
-        raise ConfigError(f"{path}: {where}.{key.name} must not be empty")
-    return values
 
 
 def _literal_spellings(key: Key) -> list[str]:
@@ -1472,7 +1466,6 @@ PARSERS: dict[str, _Parse] = {
     "str": _parse_str,
     "enum": _parse_enum,
     "str-list": _parse_str_list,
-    "non-empty-str-list": _parse_non_empty_str_list,
     "rule-patterns": _parse_rule_patterns,
     "severity": _parse_severity,
     "methods": _parse_methods,

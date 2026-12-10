@@ -458,7 +458,6 @@ class TestInvalidValues:
             ("[nosuch]\nx = 1\n", "unknown config sections"),
             ("[severity]\nx = 1\n", "unknown config sections"),
             ("[global.nosuch]\nx = 1\n", "unknown [global] sections"),
-            ("[global.files]\nexclude = []\n", "must not be empty"),
             ("[global.reference.url]\nmethods = []\n", "must not be empty"),
             ('[global.reference.url]\nmethods = ["post"]\n', "unknown methods"),
             ("[global.content]\nalt_min_length = -1\n", ">= 0"),
@@ -574,6 +573,11 @@ class TestInvalidValues:
         with pytest.raises(ConfigError) as excinfo:
             load(tmp_path, toml_text)
         assert fragment in str(excinfo.value)
+
+    def test_an_empty_exclude_list_is_the_written_default(self, tmp_path):
+        # `[]` is what an absent `exclude` means, so the file takes it: every
+        # default has an explicit spelling that loads as no configuration.
+        assert load(tmp_path, "[global.files]\nexclude = []\n").files == Config().files
 
     def test_invalid_toml_syntax_raises(self, tmp_path):
         with pytest.raises(ConfigError, match="invalid TOML"):

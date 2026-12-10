@@ -2,14 +2,17 @@
 
 ```console
 python -m md_check.schema [FILE]
+python -m md_check.schema --defaults [FILE]
 python -m md_check.schema --export-markdownlint [SCHEMA]
 ```
 
 The first rewrites every generated block of a document from the table — the
 blocks between a ``<!-- md-check:keys <section> -->`` marker and its closing
 marker — leaving the rest as written; without ``FILE`` the repository's own
-``docs/config.md`` is regenerated. The second regenerates the table's
-exported part, ``markdownlint.toml``, from the markdownlint library's own
+``docs/config.md`` is regenerated, and with it the configuration with every
+default written out, ``docs/md-check.defaults.toml``. ``--defaults`` writes
+that file alone. ``--export-markdownlint`` regenerates the table's exported
+part, ``markdownlint.toml``, from the markdownlint library's own
 configuration schema (``schema/markdownlint-config-schema.json`` inside the
 installed package); without ``SCHEMA`` the schema of the package in the
 working directory's integration-test cache (``.md-check-itest-cache``, or
@@ -32,6 +35,9 @@ from md_check.runtime import cache_dir, package_dir
 from md_check.schema import MARKDOWNLINT_FILE, sync_keys
 
 DEFAULT_DOCS = Path(__file__).resolve().parents[3] / "docs" / "config.md"
+
+#: Where the configuration with every default written out is kept.
+DEFAULTS_FILE = Path(__file__).resolve().parents[3] / "docs" / "md-check.defaults.toml"
 
 #: Where the exported part is written: next to the module that reads it.
 MARKDOWNLINT_TABLE = Path(__file__).with_name(MARKDOWNLINT_FILE)
@@ -148,6 +154,18 @@ def cached_schema() -> Path:
     raise FileNotFoundError(msg)
 
 
+def write_defaults(path: Path) -> int:
+    """Write the configuration with every default written out to ``path``,
+    when it is not already that; returns the exit code."""
+    text = schema.render_defaults()
+    if path.is_file() and path.read_text(encoding="utf-8") == text:
+        print(f"{path}: defaults are current")
+        return 0
+    path.write_text(text, encoding="utf-8", newline="\n")
+    print(f"{path}: defaults written")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one command over the table; returns the exit code."""
     args_list = sys.argv[1:] if argv is None else argv
@@ -157,6 +175,16 @@ def main(argv: list[str] | None = None) -> int:
         nargs="?",
         type=Path,
         help="the document whose generated blocks are rewritten (default: docs/config.md)",
+    )
+    parser.add_argument(
+        "--defaults",
+        nargs="?",
+        type=Path,
+        const=None,
+        default=False,
+        metavar="FILE",
+        help="write the configuration with every default written out "
+        "(default: docs/md-check.defaults.toml)",
     )
     parser.add_argument(
         "--export-markdownlint",
@@ -169,6 +197,8 @@ def main(argv: list[str] | None = None) -> int:
         "(default: the installed package's)",
     )
     args = parser.parse_args(args_list)
+    if args.defaults is not False:
+        return write_defaults(args.defaults or DEFAULTS_FILE)
     if args.export_markdownlint is not False:
         schema_path = args.export_markdownlint or cached_schema()
         text = markdownlint_table_text(schema_path)
@@ -184,9 +214,11 @@ def main(argv: list[str] | None = None) -> int:
     synced = sync_keys(text)
     if synced == text:
         print(f"{docs}: key entries are current")
-        return 0
-    docs.write_text(synced, encoding="utf-8", newline="\n")
-    print(f"{docs}: key entries regenerated")
+    else:
+        docs.write_text(synced, encoding="utf-8", newline="\n")
+        print(f"{docs}: key entries regenerated")
+    if args.file is None:
+        return write_defaults(DEFAULTS_FILE)
     return 0
 
 

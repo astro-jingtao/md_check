@@ -6,7 +6,7 @@ The schema has four top-level sections. `[runtime]` configures the npm tool cach
 
 Each key below is listed with its default, its allowed values — one line per spelling, with what it means — and its notes. These entries are generated from the configuration table the reader validates against (`md_check.schema`): a documented default is the value an absent key takes, and a documented spelling is one the file accepts. The table is data, not code — `src/md_check/schema/keys.toml` in the package, next to `markdownlint.toml`, the rule set exported from the markdownlint library at its pinned version; regenerate the entries with `python -m md_check.schema` after editing it. `[global.markdownlint]` is read through that rule set: its four keys of its own are listed like every other key, and its remaining keys — markdownlint's rules — in the tables of its section.
 
-A complete, commented example lives in [md-check.example.toml](md-check.example.toml).
+A complete, commented example lives in [md-check.example.toml](md-check.example.toml). Every default is also written out as a value in [md-check.defaults.toml](md-check.defaults.toml), generated from the table with the entries above: an absent key means exactly the value written there, and writing that value is the same as leaving the key out — loading that whole file is loading no configuration at all, over `mdc check` and `mdc format` alike.
 
 ```toml
 [runtime]
@@ -314,7 +314,7 @@ Lint is md-check's whole check, so this section handles every rule — md-check'
     - `MD###` — a bare markdownlint rule name: `MD013` is `markdownlint.MD013`
   - A rule the selection admits and an ignore pattern matches does not run. Disabling a rule is `ignore`, never a severity value.
 - **`severity`**
-  - default: `{  }`
+  - default: `{}`
   - allowed values
     - `"<rule id>" = "error"` — the rule's findings fail the run: any error finding makes the exit code 1
     - `"<rule id>" = "warn"` — the rule's findings are worth a look; the run still exits 0

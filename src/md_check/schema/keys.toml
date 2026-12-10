@@ -5,7 +5,9 @@
 # (python -m md_check.schema).
 #
 # One [[sections]] entry per table of the configuration file — path is the
-# section's address, per_file false where it cannot appear under [per-file].
+# section's address, per_file false where it cannot appear under [per-file],
+# top_level true where the table sits at the top level of the file ([runtime],
+# [format]); every other section sits under [global].
 # One [[sections.keys]] entry per key: kind names the parser that validates a
 # present value, default is what an absent key means, and allowed lists each
 # spelling with its meaning — placeholder true where the spelling names a
@@ -36,6 +38,7 @@ placeholder = true
 path = "runtime"
 title = "npm tool cache"
 per_file = false
+top_level = true
 
 [[sections.keys]]
 name = "auto_download"
@@ -85,6 +88,7 @@ placeholder = true
 path = "format"
 title = "format flow"
 per_file = false
+top_level = true
 
 [[sections.keys]]
 name = "would_format"
@@ -128,7 +132,7 @@ per_file = false
 
 [[sections.keys]]
 name = "exclude"
-kind = "non-empty-str-list"
+kind = "str-list"
 default = []
 notes = [
     "Hidden and build directories (`.git`, `.claude`, `node_modules`, `__pycache__`, …) are never descended into; files passed explicitly on the command line are exempt from every discovery filter.",

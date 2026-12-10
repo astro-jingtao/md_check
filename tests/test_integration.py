@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 import pytest
@@ -34,7 +35,12 @@ from md_check.providers import style_markdownlint
 from md_check.providers.base import CheckContext
 from md_check.runtime import ensure_all, is_ready, package_dir, run_node
 from md_check.schema import MARKDOWNLINT_RULES, MARKDOWNLINT_TAGS
-from md_check.schema.__main__ import MARKDOWNLINT_TABLE, SCHEMA_IN_PACKAGE, markdownlint_table_text
+from md_check.schema.__main__ import (
+    DEFAULTS_FILE,
+    MARKDOWNLINT_TABLE,
+    SCHEMA_IN_PACKAGE,
+    markdownlint_table_text,
+)
 
 
 def cache_root() -> Path:
@@ -1662,3 +1668,137 @@ class TestDirectiveUnification:
             "<!-- md-check-restore -->\n"
             "d   \n"
         )
+
+
+KITCHEN_SINK = """# Title
+
+## Section A
+
+### Sub
+
+## Section A
+
+* item one
+- item two
+
+Hard\ttab here
+Trailing spaces
+[bad link](missing-target.md)
+![short](x.png)
+
+```
+naked fence
+```
+
+> quote
+after the quote without a blank line
+
+Text with中文 mixed in and a TODO marker.
+
+$inline math \\frac{1}{$
+
+$$
+\\alpha +
+$$
+"""
+
+#: The corpus every default is proven over: the repository's own documents
+#: — varied Markdown that exercises every layer — under a directory per
+#: source, with their http(s) links pointed at a missing file, so no run
+#: reaches the network.
+CORPUS_SOURCES = (
+    ("readme", "README.md"),
+    ("changelog", "CHANGELOG.md"),
+    ("docs", "docs"),
+    ("skill", "src/md_check/skills/md-check/skill"),
+)
+
+
+def corpus(root: Path) -> Path:
+    """A copy of the corpus under ``root``, one directory per source."""
+    repo = Path(__file__).resolve().parents[1]
+    for name, source in CORPUS_SOURCES:
+        target = root / name
+        target.mkdir(parents=True)
+        if (repo / source).is_file():
+            sources = [repo / source]
+        else:
+            sources = sorted(path for path in (repo / source).glob("*.md"))
+        for path in sources:
+            text = re.sub(r"https?://[^\s)>\]]+", "link-target", path.read_text(encoding="utf-8"))
+            (target / path.name).write_text(text, encoding="utf-8")
+    (root / "kitchen.md").write_text(KITCHEN_SINK, encoding="utf-8")
+    return root
+
+
+def rooted_out(report: object, root: Path) -> object:
+    """A JSON report with its root directory spelled the same in every run."""
+    if isinstance(report, dict):
+        return {key: rooted_out(value, root) for key, value in report.items()}
+    if isinstance(report, list):
+        return [rooted_out(item, root) for item in report]
+    if isinstance(report, str):
+        return report.replace(str(root), "<root>")
+    return report
+
+
+def snapshot(root: Path) -> dict[str, bytes]:
+    """Every Markdown file under ``root``, by its path relative to it."""
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes() for path in sorted(root.rglob("*.md"))
+    }
+
+
+class TestDefaultsAreNoConfiguration:
+    """``docs/md-check.defaults.toml`` writes every default out; loading it is
+    loading no configuration at all. Over one corpus — the repository's own
+    documents, every layer exercised — ``mdc check`` reports the same
+    findings and ``mdc format`` writes the same files without a configuration
+    file, with that one, and with it minus a key whose default is a list."""
+
+    RUNS = ("none", "defaults", "no-extends-line")
+
+    def prepare(self, name: str, tmp_path: Path, monkeypatch, runtime_cache) -> tuple[Path, list]:
+        """A fresh copy of the corpus for run ``name`` and the config arguments
+        that name stands for; the working directory is the corpus's own, so
+        the run without a configuration file finds none."""
+        root = corpus(tmp_path / name)
+        monkeypatch.chdir(root)
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        args: list[str] = []
+        if name == "defaults":
+            args += ["--config", str(DEFAULTS_FILE)]
+        elif name == "no-extends-line":
+            config = tmp_path / "no-extends-line.toml"
+            config.write_text(
+                DEFAULTS_FILE.read_text(encoding="utf-8").replace("extends = []\n", ""),
+                encoding="utf-8",
+            )
+            args += ["--config", str(config)]
+        return root, args
+
+    def test_check_reports_the_same_findings(self, monkeypatch, runtime_cache, tmp_path, capsys):
+        reports = {}
+        for name in self.RUNS:
+            root, args = self.prepare(name, tmp_path, monkeypatch, runtime_cache)
+            code = main(["--no-color", "--json", *args, str(root)])
+            reports[name] = (code, rooted_out(json.loads(capsys.readouterr().out), root))
+        assert reports["defaults"] == reports["none"]
+        assert reports["no-extends-line"] == reports["none"]
+        # The corpus is not silent: the comparison above is over real output.
+        layers = {finding["rule"].split(".")[0] for finding in reports["none"][1]["findings"]}
+        assert {"markdownlint", "reference"} <= layers
+
+    def test_format_writes_the_same_files(self, monkeypatch, runtime_cache, tmp_path, capsys):
+        written = {}
+        before = {}
+        for name in self.RUNS:
+            root, args = self.prepare(name, tmp_path, monkeypatch, runtime_cache)
+            before[name] = snapshot(root)
+            code = main(["format", "--json", *args, str(root)])
+            capsys.readouterr()
+            written[name] = (code, snapshot(root))
+        assert written["defaults"] == written["none"]
+        assert written["no-extends-line"] == written["none"]
+        # The fixers ran: something the corpus came with was rewritten.
+        assert written["none"][1] != before["none"]
