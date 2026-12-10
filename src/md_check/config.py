@@ -772,21 +772,36 @@ def apply_lint_handling(findings: list[Finding], config: Config) -> list[Finding
 
 _Parse = Callable[[Path, dict, Section, Key, str], object]
 
+#: The kinds whose parser also learns whether custom rules are loaded
+#: (``has_custom``, the argument after ``where``): a rule pattern and a
+#: severity key may then name a rule the table does not know.
+RULE_NAMING_KINDS = frozenset({"rule-patterns", "severity"})
+
 
 def _build(path: Path, raw: dict) -> Config:
     """Map a parsed TOML dict onto Config with strict value validation."""
     if not isinstance(raw, dict):
         msg = f"{path}: config root must be a table"
         raise ConfigError(msg)
-    unknown = set(raw) - {"runtime", "global", "per-file", "format"}
+    allowed = TOP_LEVEL_SECTIONS | {"global", "per-file"}
+    unknown = set(raw) - allowed
     if unknown:
-        msg = f"{path}: unknown config sections {sorted(unknown)} (allowed: format, global, per-file, runtime)"
+        msg = (
+            f"{path}: unknown config sections {sorted(unknown)} "
+            f"(allowed: {', '.join(sorted(allowed))})"
+        )
         raise ConfigError(msg)
     config = Config()
     config.source = path
-    _apply(config.runtime, _read(path, raw, "runtime"))
-    _apply(config.format, _read(path, raw, "format"))
     global_table = _table(path, raw, "global")
+    # Whether custom rules are loaded decides what may name a rule the table
+    # does not know: a rule pattern under markdownlint, or a key of a
+    # markdownlint table. A customRules value that is not a list is left for
+    # the section's own reader to reject.
+    custom_rules = _table(path, global_table, "markdownlint", "global").get("customRules", [])
+    has_custom = not isinstance(custom_rules, list) or bool(custom_rules)
+    _apply(config.runtime, _read(path, raw, "runtime"))
+    _apply(config.format, _read(path, raw, "format", has_custom=has_custom))
     unknown = set(global_table) - GLOBAL_SECTION_NAMES
     if unknown:
         msg = (
@@ -804,12 +819,7 @@ def _build(path: Path, raw: dict) -> Config:
         config.content, {name: value for name, value in content.items() if name != "frontmatter"}
     )
     _apply(config.content.frontmatter, content.get("frontmatter", {}))
-    _apply(config.lint, _read(path, global_table, "lint"))
-    # Whether custom rules are loaded decides what a key naming no built-in
-    # rule may be, in every markdownlint table of the file: a value that is
-    # not a list is left for the section's own reader to reject.
-    custom_rules = _table(path, global_table, "markdownlint", "global").get("customRules", [])
-    has_custom = not isinstance(custom_rules, list) or bool(custom_rules)
+    _apply(config.lint, _read(path, global_table, "lint", has_custom=has_custom))
     _apply_markdownlint(
         config.markdownlint, _read(path, global_table, "markdownlint", has_custom=has_custom)
     )
@@ -853,11 +863,16 @@ def _read(
                 f"declare it under [global.{spec.path}]"
             )
             raise ConfigError(msg)
-    values = {
-        key.name: PARSERS[key.kind](path, table, spec, key, location)
-        for key in spec.keys
-        if key.name in table
-    }
+    values = {}
+    for key in spec.keys:
+        if key.name not in table:
+            continue
+        if key.kind in RULE_NAMING_KINDS:
+            values[key.name] = PARSERS[key.kind](
+                path, table, spec, key, location, has_custom=has_custom
+            )
+        else:
+            values[key.name] = PARSERS[key.kind](path, table, spec, key, location)
     if unknown:
         read_key = OPEN_READERS[spec.open]
         values.update((name, read_key(path, table, name, location, has_custom)) for name in unknown)
@@ -925,13 +940,15 @@ def _parse_enum(path: Path, table: dict, section: Section, key: Key, where: str)
 
 
 def _parse_rule_patterns(
-    path: Path, table: dict, section: Section, key: Key, where: str
+    path: Path, table: dict, section: Section, key: Key, where: str, *, has_custom: bool = False
 ) -> list[str]:
     """A rule-pattern list (``select``/``ignore``/``would_format``/``not_format``):
-    non-empty patterns, ``all`` alone, and each pattern naming something a
-    configuration can address — a rule id under a real layer, a markdownlint
-    rule name, a layer. ``lintt.MD013``, the retired ``lint``, and
-    ``lint.MD013`` are configuration errors, not silently dead patterns."""
+    non-empty patterns, ``all`` alone, and each pattern naming a rule the
+    configuration table knows — a rule id under a real layer, a markdownlint
+    rule's id, a layer. ``lintt.MD013``, the retired ``lint``, ``lint.MD013``,
+    and a misspelled id are configuration errors, not silently dead patterns;
+    with ``customRules`` loaded, a name under markdownlint may be a custom
+    rule's."""
     patterns = _str_list(path, table, key.name, where)
     if any(not pattern.strip() for pattern in patterns):
         raise ConfigError(f"{path}: {where}.{key.name} patterns must be non-empty strings")
@@ -940,30 +957,72 @@ def _parse_rule_patterns(
             f'{path}: {where}.{key.name} = ["all"] cannot be combined with other patterns'
         )
     for pattern in patterns:
-        _check_pattern(path, pattern, f"{where}.{key.name}")
+        _check_pattern(path, pattern, f"{where}.{key.name}", has_custom)
     return patterns
 
 
-def _check_pattern(path: Path, pattern: str, where: str) -> None:
-    """Reject a rule pattern naming nothing a configuration can address: a
-    dotted pattern whose layer md-check does not have, or a bare word that is
-    neither ``all``, a layer, nor a markdownlint rule name."""
+def _check_pattern(path: Path, pattern: str, where: str, has_custom: bool) -> None:
+    """Reject a rule pattern that addresses no rule: an unknown layer, an id
+    no rule of its layer carries, or a bare word that is neither ``all``, a
+    layer, nor a markdownlint rule's id. An id under markdownlint that names
+    no built-in rule stands when custom rules are loaded — it may be theirs."""
     if "." in pattern:
-        layer = pattern.split(".", 1)[0]
+        layer, name = pattern.split(".", 1)
         if layer not in LAYER_NAMES:
             raise ConfigError(
                 f"{path}: {where}: {pattern!r} names unknown layer {layer!r} "
                 f"(layers: {', '.join(LAYER_NAMES)})"
             )
-    elif pattern != "all" and pattern not in LAYER_NAMES and not MD_RULE_ID_RE.fullmatch(pattern):
+        if layer == schema.MARKDOWNLINT_LAYER:
+            _check_markdownlint_rule(path, pattern, name, where, has_custom)
+        elif pattern not in schema.OWN_RULES_BY_LAYER[layer]:
+            names = [rule_id.split(".", 1)[1] for rule_id in schema.OWN_RULES_BY_LAYER[layer]]
+            msg = f"{path}: {where}: {pattern!r} names no {layer} rule{did_you_mean(name, names)}"
+            raise ConfigError(msg)
+    elif pattern != "all" and pattern not in LAYER_NAMES:
+        if has_custom:
+            return
+        if MD_RULE_ID_RE.fullmatch(pattern):
+            _check_markdownlint_rule(path, pattern, pattern, where, has_custom=False)
+            return
         raise ConfigError(
             f"{path}: {where}: {pattern!r} is not a rule pattern (a rule id <layer>.<name>, "
             f"a markdownlint name such as MD013, a layer — {', '.join(LAYER_NAMES)} — or all)"
         )
 
 
+def _check_markdownlint_rule(
+    path: Path, pattern: str, name: str, where: str, has_custom: bool
+) -> None:
+    """Reject ``pattern``, whose ``name`` under the markdownlint layer is no
+    built-in rule's id as a finding carries it: unknown, a case variant, or
+    an alias or a tag — which key settings, not rules. A custom rule's name
+    passes when custom rules are loaded."""
+    if has_custom or name in schema.MARKDOWNLINT_RULES:
+        return
+    rule = schema.rule_named(name)
+    if rule is not None and rule.id.upper() == name.upper():
+        msg = (
+            f"{path}: {where}: {pattern!r} names no markdownlint rule as its findings carry it"
+            f" — did you mean {schema.MARKDOWNLINT_LAYER}.{rule.id}?"
+        )
+    elif rule is not None or schema.tag_named(name) is not None:
+        ids = schema.rules_named(name)
+        msg = (
+            f"{path}: {where}: {pattern!r} names rules by an alias or a tag; a rule pattern "
+            "names each rule as its findings carry it — "
+            + ", ".join(f"{schema.MARKDOWNLINT_LAYER}.{rule_id}" for rule_id in ids)
+        )
+    else:
+        msg = (
+            f"{path}: {where}: {pattern!r} names no markdownlint rule"
+            f"{did_you_mean(name, sorted(schema.MARKDOWNLINT_RULES))}"
+        )
+    raise ConfigError(msg)
+
+
 def _parse_severity(
-    path: Path, table: dict, section: Section, key: Key, where: str
+    path: Path, table: dict, section: Section, key: Key, where: str, *, has_custom: bool = False
 ) -> dict[str, str]:
     value = table[key.name]
     if not isinstance(value, dict):
@@ -977,7 +1036,7 @@ def _parse_severity(
                 f"{path}: {where}.{key.name}.{rule}: {rule!r} is not a rule id "
                 f"(<layer>.<name>; layers: {', '.join(LAYER_NAMES)})"
             )
-        _check_pattern(path, rule, f"{where}.{key.name}")
+        _check_pattern(path, rule, f"{where}.{key.name}", has_custom)
         if not isinstance(level, str) or level not in SEVERITY_VALUES:
             hint = (
                 "; disabling a rule is [global.lint] ignore, not a severity"

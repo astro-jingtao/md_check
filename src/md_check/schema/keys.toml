@@ -14,6 +14,83 @@
 # family of values rather than one. A key whose allowed values another key
 # also lists names a shared list instead (allowed = "rule-patterns"), defined
 # once under [shared]. Optional fields are omitted when empty.
+#
+# `layers` lists the layers of rule ids in the order the CLI names them;
+# `[[rules]]` lists md-check's own rules by id. markdownlint's rules are the
+# exported part's (markdownlint.toml); every layer names rules in one of the
+# two — a layer without a rule, or a rule whose layer is not listed, is an
+# error at import.
+
+layers = ["render", "reference", "markdownlint", "content"]
+
+[[rules]]
+id = "render.fence-unclosed"
+
+[[rules]]
+id = "render.math-adjacency"
+
+[[rules]]
+id = "render.math-delimiters"
+
+[[rules]]
+id = "render.latex-delimiters"
+
+[[rules]]
+id = "render.math-katex"
+
+[[rules]]
+id = "render.mermaid-syntax"
+
+[[rules]]
+id = "reference.link-missing"
+
+[[rules]]
+id = "reference.anchor-missing"
+
+[[rules]]
+id = "reference.slug-collision"
+
+[[rules]]
+id = "reference.path-case-mismatch"
+
+[[rules]]
+id = "reference.url-unreachable"
+
+[[rules]]
+id = "reference.mailto-invalid"
+
+[[rules]]
+id = "content.frontmatter-invalid"
+
+[[rules]]
+id = "content.frontmatter-dialect"
+
+[[rules]]
+id = "content.frontmatter-missing-key"
+
+[[rules]]
+id = "content.required-title"
+
+[[rules]]
+id = "content.forbidden-word"
+
+[[rules]]
+id = "content.cjk-latin-spacing"
+
+[[rules]]
+id = "content.directive-misplaced"
+
+[[rules]]
+id = "content.paragraph-multiline"
+
+[[rules]]
+id = "content.image-alt-short"
+
+[[rules]]
+id = "content.encoding-mismatch"
+
+[[rules]]
+id = "content.line-ending-mismatch"
 
 [[shared.rule-patterns.allowed]]
 spelling = "all"

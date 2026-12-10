@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import importlib
 from importlib.resources import files
 from pathlib import Path
+import pkgutil
 import re
 
 import pytest
 
-from md_check import schema
+from md_check import providers, schema
 from md_check.config import ANY_VALUE, PARSERS, Config, load_config
 from md_check.document import DEFAULT_READ_ENCODINGS, LINE_ENDING_STYLES
+from md_check.format import OWN_FORMATTERS
 from md_check.runtime import TOOLS
 from md_check.schema import KEYS_BEGIN, SECTIONS, render_block, render_keys
 
@@ -52,7 +55,7 @@ class TestConfigurationTable:
         }
         monkeypatch.setattr(schema, "_read_table", lambda _name: broken)
         with pytest.raises(ValueError, match=r"unknown fields \['defalt'\]"):
-            schema._load_sections()
+            schema._load_own()
         broken = {
             "sections": [
                 {
@@ -64,7 +67,34 @@ class TestConfigurationTable:
         }
         monkeypatch.setattr(schema, "_read_table", lambda _name: broken)
         with pytest.raises(ValueError, match="no shared value list named 'nope'"):
-            schema._load_sections()
+            schema._load_own()
+
+    def test_the_layers_and_the_own_rules_are_data_read_at_import(self, monkeypatch):
+        # A rule whose layer is not listed, a rule listed twice, or a table
+        # the file does not define is a hand edit to name.
+        broken = {"sections": [], "layers": ["render"], "rules": [{"id": "content.nope"}]}
+        monkeypatch.setattr(schema, "_read_table", lambda _name: broken)
+        with pytest.raises(ValueError, match=r"rule 'content\.nope' opens with no listed layer"):
+            schema._load_own()
+        broken = {
+            "sections": [],
+            "layers": ["render"],
+            "rules": [{"id": "render.a"}, {"id": "render.a"}],
+        }
+        monkeypatch.setattr(schema, "_read_table", lambda _name: broken)
+        with pytest.raises(ValueError, match=r"rule 'render\.a' is listed twice"):
+            schema._load_own()
+        broken = {"sections": [], "layers": [], "rules": [], "layrs": []}
+        monkeypatch.setattr(schema, "_read_table", lambda _name: broken)
+        with pytest.raises(ValueError, match=r"unknown tables \['layrs'\]"):
+            schema._load_own()
+
+    def test_every_layer_holds_rules_and_every_rule_opens_with_a_listed_layer(self):
+        with_rules = {rule_id.split(".", 1)[0] for rule_id in schema.OWN_RULES}
+        with_rules.add(schema.MARKDOWNLINT_LAYER)  # the exported part's rules
+        assert with_rules == set(schema.LAYERS)
+        for layer, rule_ids in schema.OWN_RULES_BY_LAYER.items():
+            assert all(rule_id.startswith(f"{layer}.") for rule_id in rule_ids)
 
     def test_the_rule_pattern_lists_share_one_allowed_list(self):
         # select, ignore, would_format, and not_format document the same
@@ -144,6 +174,36 @@ class TestExportedPart:
         assert schema.rules_named("noBanner") == ()
         assert schema.rule_named("MD01") is None
         assert len(schema.MARKDOWNLINT_RULES) == 53
+
+
+def provider_rule_ids() -> set[str]:
+    """Every ``RULE_*`` constant the provider modules carry."""
+    ids: set[str] = set()
+    for module_info in pkgutil.iter_modules(providers.__path__):
+        module = importlib.import_module(f"md_check.providers.{module_info.name}")
+        ids.update(
+            value
+            for name, value in vars(module).items()
+            if name.startswith("RULE_") and isinstance(value, str)
+        )
+    return ids
+
+
+class TestOwnRules:
+    """md-check's own rule ids are the table's: the providers report under
+    them, the formatters fix under them, and the rules reference documents
+    each — a rule added in one place and not the other fails here."""
+
+    def test_the_table_lists_the_rules_the_providers_report(self):
+        assert provider_rule_ids() == set(schema.OWN_RULES)
+
+    def test_the_own_formatters_fix_rules_the_table_lists(self):
+        assert {rule for rule, _formatter in OWN_FORMATTERS} <= set(schema.OWN_RULES)
+
+    def test_every_own_rule_has_its_entry_in_the_rules_reference(self):
+        text = (DOCS / "rules.md").read_text(encoding="utf-8")
+        documented = set(re.findall(r"^### `([a-z]+\.[a-z-]+)`", text, re.MULTILINE))
+        assert documented == set(schema.OWN_RULES)
 
 
 class TestGeneratedEntries:

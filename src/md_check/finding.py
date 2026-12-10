@@ -11,8 +11,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 import re
 
+from md_check import schema
+
 #: Layer names of rule ids (``<layer>.<name>``); also the CLI's layer set.
-LAYER_NAMES = ("render", "reference", "markdownlint", "content")
+#: The configuration table lists them (:data:`md_check.schema.LAYERS`).
+LAYER_NAMES = schema.LAYERS
 
 #: A markdownlint rule name: ``MD`` plus digits. markdownlint's rules
 #: — and every place a rule pattern names one, bare or under ``markdownlint.``.

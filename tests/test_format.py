@@ -47,8 +47,12 @@ def run(tmp_path, capsys, doc_text: str, extra_args: list[str] | None = None):
     return code, captured.out, captured.err
 
 
-def with_formatter(monkeypatch, rule: str = "content.test-marker"):
-    """Inject an own formatter that appends a marker line."""
+def with_formatter(monkeypatch, rule: str = "content.required-title"):
+    """Inject an own formatter that appends a marker line.
+
+    The rule is one of the table's own: a configuration file can name it in
+    ``ignore``, ``would_format``, and ``not_format`` only because it is.
+    """
     monkeypatch.setattr(
         md_check.format,
         "OWN_FORMATTERS",
@@ -68,7 +72,7 @@ class TestWriteMode:
         monkeypatch.setattr(
             md_check.format,
             "OWN_FORMATTERS",
-            [("content.test-marker", lambda doc, config: doc.text)],
+            [("content.required-title", lambda doc, config: doc.text)],
         )
         code, _, err = run(tmp_path, capsys, "# T\n")
         assert code == 0
@@ -603,7 +607,7 @@ class TestPreviewModes:
         monkeypatch.setattr(
             md_check.format,
             "OWN_FORMATTERS",
-            [("content.test-marker", lambda doc, config: doc.text)],
+            [("content.required-title", lambda doc, config: doc.text)],
         )
         code, out, _ = run(tmp_path, capsys, "# T\n", extra_args=["--check"])
         assert code == 0
@@ -808,7 +812,7 @@ class TestJsonReport:
         monkeypatch.setattr(
             md_check.format,
             "OWN_FORMATTERS",
-            [("content.test-marker", lambda doc, config: doc.text)],
+            [("content.required-title", lambda doc, config: doc.text)],
         )
         code, payload, err, _ = self.run_json(tmp_path, capsys, b"# T\n", ENGINES_OFF)
         assert (code, payload, err) == (0, {"changed": [], "warnings": []}, "")
@@ -1031,14 +1035,14 @@ class TestWouldFormatWarning:
         doc.write_text("# T\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            '[format]\nnot_format = ["markdownlint"]\nwould_format = ["content.test-marker"]\n'
-            '[global.lint]\nignore = ["content.test-marker"]\n',
+            '[format]\nnot_format = ["markdownlint"]\nwould_format = ["content.required-title"]\n'
+            '[global.lint]\nignore = ["content.required-title"]\n',
             encoding="utf-8",
         )
         code = main(["format", "--config", str(config), str(doc)])
         err = capsys.readouterr().err
         assert code == 0
-        assert "warning: would_format names content.test-marker" in err
+        assert "warning: would_format names content.required-title" in err
         assert "the fix stays off" in err
 
 
@@ -1074,7 +1078,7 @@ class TestFixSelection:
             tmp_path,
             capsys,
             monkeypatch,
-            '[global.lint]\nignore = ["content.test-marker"]\n',
+            '[global.lint]\nignore = ["content.required-title"]\n',
         )
         assert code == 0
         assert text == "# T\n"
@@ -1084,8 +1088,8 @@ class TestFixSelection:
             tmp_path,
             capsys,
             monkeypatch,
-            '[global.lint]\nignore = ["content.test-marker"]\n',
-            fmt_extra='would_format = ["content.test-marker"]\n',
+            '[global.lint]\nignore = ["content.required-title"]\n',
+            fmt_extra='would_format = ["content.required-title"]\n',
         )
         assert code == 0
         assert text == "# T\n"
@@ -1105,7 +1109,7 @@ class TestFixSelection:
             tmp_path,
             capsys,
             monkeypatch,
-            '[global.lint]\nselect = ["content.test-marker"]\n',
+            '[global.lint]\nselect = ["content.required-title"]\n',
         )
         assert code == 0
         assert text == "# T\n<formatted>\n"
@@ -1115,7 +1119,7 @@ class TestFixSelection:
             tmp_path,
             capsys,
             monkeypatch,
-            fmt_extra='not_format = ["markdownlint", "content.test-marker"]\n',
+            fmt_extra='not_format = ["markdownlint", "content.required-title"]\n',
             base="[format]\n",
         )
         assert code == 0

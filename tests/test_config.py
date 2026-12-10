@@ -7,6 +7,7 @@ import re
 
 import pytest
 
+from md_check import schema
 from md_check.config import (
     Config,
     ConfigError,
@@ -607,6 +608,97 @@ class TestInvalidValues:
         assert load(tmp_path, '[global.lint]\nignore = ["markdownlint"]\n').lint.ignore == [
             "markdownlint"
         ]
+
+
+class TestRuleNames:
+    """A rule pattern and a severity key name a rule the configuration table
+    knows: md-check's own rules by id, markdownlint's by rule id — a
+    misspelled one matched nothing silently and reported nothing."""
+
+    @pytest.mark.parametrize(
+        ("toml_text", "fragment"),
+        [
+            (
+                '[global.lint]\nignore = ["content.forbbidden-word"]\n',
+                "'content.forbbidden-word' names no content rule — did you mean forbidden-word?",
+            ),
+            (
+                '[format]\nnot_format = ["render.fence-unlosed"]\n',
+                "'render.fence-unlosed' names no render rule — did you mean fence-unclosed?",
+            ),
+            (
+                '[per-file."x.md".lint.severity]\n"reference.nope" = "warn"\n',
+                "per-file.\"x.md\".lint.severity: 'reference.nope' names no reference rule",
+            ),
+            (
+                '[global.lint.severity]\n"content.forbbidden-word" = "error"\n',
+                "names no content rule — did you mean forbidden-word?",
+            ),
+            (
+                '[global.lint]\nselect = ["markdownlint.MD01"]\n',
+                "'markdownlint.MD01' names no markdownlint rule — did you mean",
+            ),
+            (
+                '[global.lint]\nignore = ["MD0144"]\n',
+                "'MD0144' names no markdownlint rule — did you mean MD014 or MD044?",
+            ),
+            ('[global.lint]\nignore = ["MD999"]\n', "ignore: 'MD999' names no markdownlint rule"),
+            (
+                '[global.lint]\nignore = ["markdownlint.md013"]\n',
+                "names no markdownlint rule as its findings carry it — did you mean markdownlint.MD013?",
+            ),
+            (
+                '[global.lint]\nignore = ["markdownlint.whitespace"]\n',
+                "names rules by an alias or a tag; a rule pattern names each rule as its findings "
+                "carry it — markdownlint.MD009",
+            ),
+            (
+                '[global.lint.severity]\n"markdownlint.line-length" = "warn"\n',
+                "names rules by an alias or a tag; a rule pattern names each rule as its findings "
+                "carry it — markdownlint.MD013",
+            ),
+        ],
+    )
+    def test_a_pattern_naming_no_rule_stops_the_run(self, tmp_path, toml_text, fragment):
+        with pytest.raises(ConfigError) as excinfo:
+            load(tmp_path, toml_text)
+        assert fragment in str(excinfo.value)
+        if "MD999" in toml_text:
+            assert "did you mean" not in str(excinfo.value)  # nothing is one edit away
+
+    def test_every_rule_is_a_pattern_and_a_severity_key(self, tmp_path):
+        # What the table lists, the file takes — a rule of either part, as a
+        # severity key and as an ignore pattern (bare for markdownlint's).
+        for rule_id in schema.OWN_RULES:
+            config = load(tmp_path, f'[global.lint]\nignore = ["{rule_id}"]\n')
+            assert config.lint.ignore == [rule_id]
+            config = load(tmp_path, f'[global.lint.severity]\n"{rule_id}" = "warn"\n')
+            assert config.lint.severity == {rule_id: "warn"}
+        for rule_id in schema.MARKDOWNLINT_RULES:
+            full = f"{schema.MARKDOWNLINT_LAYER}.{rule_id}"
+            for pattern in (rule_id, full):
+                config = load(tmp_path, f'[global.lint]\nignore = ["{pattern}"]\n')
+                assert config.lint.ignore == [pattern]
+            config = load(tmp_path, f'[global.lint.severity]\n"{full}" = "warn"\n')
+            assert config.lint.severity == {full: "warn"}
+
+    def test_with_custom_rules_loaded_a_name_under_markdownlint_may_be_theirs(self, tmp_path):
+        # A custom rule's names are known once the rules load; until then a
+        # bare word or an id under markdownlint is taken as one of theirs.
+        for pattern in ("markdownlint.no-banana", "no-banana", "banana"):
+            config = load(
+                tmp_path,
+                '[global.markdownlint]\ncustomRules = ["./rules.mjs"]\n'
+                f'[global.lint]\nignore = ["{pattern}"]\n',
+            )
+            assert config.lint.ignore == [pattern]
+        # An md-check rule is still checked: custom rules add to markdownlint.
+        with pytest.raises(ConfigError, match="names no content rule"):
+            load(
+                tmp_path,
+                '[global.markdownlint]\ncustomRules = ["./rules.mjs"]\n'
+                '[global.lint]\nignore = ["content.forbbidden-word"]\n',
+            )
 
 
 class TestForbiddenWordGroups:

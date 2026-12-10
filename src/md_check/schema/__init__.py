@@ -31,11 +31,15 @@ from md_check.util import with_article
 __all__ = [
     "ANY",
     "GIT",
+    "LAYERS",
+    "MARKDOWNLINT_LAYER",
     "MARKDOWNLINT_NAMES",
     "MARKDOWNLINT_RULES",
     "MARKDOWNLINT_TAGS",
     "MARKDOWNLINT_VERSION",
     "MARKDOWNLINT_VOCABULARY",
+    "OWN_RULES",
+    "OWN_RULES_BY_LAYER",
     "SECTIONS",
     "Key",
     "Option",
@@ -66,6 +70,9 @@ GIT = "git"
 #: The two data files of the table, inside the package.
 KEYS_FILE = "keys.toml"
 MARKDOWNLINT_FILE = "markdownlint.toml"
+
+#: The layer markdownlint's rules form: their ids read ``markdownlint.MD###``.
+MARKDOWNLINT_LAYER = "markdownlint"
 
 
 @dataclass(frozen=True)
@@ -247,12 +254,14 @@ def _load_section(row: dict, shared: dict[str, tuple[Value, ...]]) -> Section:
     )
 
 
-def _load_sections() -> dict[str, Section]:
-    """The table's own part, read from its data file."""
+def _load_own() -> tuple[dict[str, Section], tuple[str, ...], tuple[str, ...]]:
+    """The table's own part, read from its data file: the sections, the
+    layers, and md-check's own rule ids. A rule id whose layer is not listed
+    is a hand edit to name."""
     raw = _read_table(KEYS_FILE)
-    unknown = sorted(set(raw) - {"sections", "shared"})
+    unknown = sorted(set(raw) - {"sections", "shared", "layers", "rules"})
     if unknown:
-        msg = f"{KEYS_FILE}: unknown tables {unknown} (allowed: sections, shared)"
+        msg = f"{KEYS_FILE}: unknown tables {unknown} (allowed: layers, rules, sections, shared)"
         raise ValueError(msg)
     shared = {
         name: _load_values(
@@ -261,13 +270,27 @@ def _load_sections() -> dict[str, Section]:
         for name, spec in raw.get("shared", {}).items()
     }
     sections = [_load_section(row, shared) for row in raw["sections"]]
-    return {section.path: section for section in sections}
+    layers = tuple(raw.get("layers", ()))
+    rules = []
+    for row in raw.get("rules", ()):
+        rule_id = _fields(row, ("id",), f"rule {row.get('id')}")["id"]
+        if not isinstance(rule_id, str) or rule_id.split(".", 1)[0] not in layers:
+            msg = f"{KEYS_FILE}: rule {rule_id!r} opens with no listed layer (layers: {', '.join(layers)})"
+            raise ValueError(msg)
+        if rule_id in rules:
+            msg = f"{KEYS_FILE}: rule {rule_id!r} is listed twice"
+            raise ValueError(msg)
+        rules.append(rule_id)
+    return {section.path: section for section in sections}, layers, tuple(rules)
 
 
-#: The configuration table, md-check's own part: one :class:`Section` per
-#: table of the configuration file, keyed by its path, in the data file's
-#: order.
-SECTIONS: dict[str, Section] = _load_sections()
+SECTIONS, LAYERS, OWN_RULES = _load_own()
+
+#: md-check's own rule ids by layer, in the data file's order.
+OWN_RULES_BY_LAYER: dict[str, tuple[str, ...]] = {
+    layer: tuple(rule_id for rule_id in OWN_RULES if rule_id.split(".", 1)[0] == layer)
+    for layer in LAYERS
+}
 
 
 def _load_option(row: dict, where: str) -> Option:
@@ -324,6 +347,17 @@ def _load_markdownlint() -> tuple[str, dict[str, Rule], dict[str, str], dict[str
 MARKDOWNLINT_VERSION, MARKDOWNLINT_RULES, MARKDOWNLINT_NAMES, MARKDOWNLINT_TAGS = (
     _load_markdownlint()
 )
+
+rule_layers = {rule_id.split(".", 1)[0] for rule_id in OWN_RULES}
+if MARKDOWNLINT_RULES:
+    rule_layers.add(MARKDOWNLINT_LAYER)
+if rule_layers != set(LAYERS):
+    _unlisted = sorted(rule_layers - set(LAYERS))
+    _empty = sorted(set(LAYERS) - rule_layers)
+    raise ValueError(
+        f"{KEYS_FILE}: layers {_unlisted} hold rules but are not listed; "
+        f"layers {_empty} are listed but hold no rule"
+    )
 
 #: Every key a markdownlint table accepts for a rule's setting, as the
 #: library spells it: the rule ids, their aliases, and the tags.
