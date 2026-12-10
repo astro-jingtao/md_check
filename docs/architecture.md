@@ -30,7 +30,7 @@ flowchart LR
 | Module | Responsibility |
 | --- | --- |
 | `cli.py` | Argument parsing, configuration discovery, runtime ensurement, and orchestration of the check and format flows; the only module reading environment variables (`MD_CHECK_CACHE`) |
-| `schema/` | The configuration table — every `.md-check.toml` key with its default, its allowed values, and its notes; data only. `config.py` validates through it and `docs/config.md`'s key entries are generated from it (`python -m md_check.schema`) |
+| `schema/` | The configuration table — every `.md-check.toml` key with its default, its allowed values, and its notes — kept as data, never spelled in code: `keys.toml` is md-check's own part and `markdownlint.toml` the part exported from the pinned markdownlint library's own configuration schema (`python -m md_check.schema --export-markdownlint`); both are read at import into one table. `config.py` validates through it and `docs/config.md`'s key entries are generated from it (`python -m md_check.schema`) |
 | `config.py` | The configuration reader — `.md-check.toml` discovery, each key parsed by the parser its table entry names (`[runtime]`, `[format]`, `[global.<area>]`, `[per-file."<glob>".<area>]`), and the effective per-file settings |
 | `document.py` | File decoding (byte-order mark, then the `read_encodings` chain in order; line endings), the block scan (containers, fences, `$$` blocks, HTML blocks, headings, tables, link reference definitions), and the inline pass (code spans, `$…$` math, links, images, autolinks), every position placed on the raw lines |
 | `directives.py` | The `md-check-` HTML-comment suppression family and the suppression state every layer's findings pass through |

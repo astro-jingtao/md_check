@@ -1,38 +1,51 @@
 """The configuration table: every key ``.md-check.toml`` accepts, its default, its allowed values, and its notes.
 
-This module is data only. It imports nothing from md-check, and nothing here
-parses: :mod:`md_check.config` reads a config file through it — a key that is
+The table is data, kept in two files next to this module and read here when
+the package is imported — nothing is spelled in Python — and the two are one
+table in memory: ``keys.toml`` is md-check's own part, one section per table
+of the configuration file; ``markdownlint.toml`` is the part exported from
+markdownlint (its rules, their aliases and tags, and every option each rule
+takes — :mod:`md_check.schema.__main__` regenerates it from the library's own
+configuration schema at the pinned version), the vocabulary of the
+``[global.markdownlint]`` section. This module parses no configuration:
+:mod:`md_check.config` reads a config file through the table — a key that is
 present is validated by the parser its ``kind`` names and used, a key that is
 absent takes the ``default`` the table states, and a key the table does not
 list is a configuration error — and ``docs/config.md`` carries the key entries
-rendered from it (:func:`render_keys`, :mod:`md_check.schema.__main__`), so the
-documented default and allowed values are the ones the code applies.
-
-``[global.markdownlint]`` is not in the table: its keys are markdownlint's own
-(rule names, aliases, tags, ``default``, ``extends``), and the library is their
-judge.
+rendered from it (:func:`render_keys`), so the documented default and allowed
+values are the ones the code applies.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from importlib.resources import files
 import re
+import tomllib
 from typing import Any
 
 __all__ = [
     "ANY",
     "GIT",
-    "RULE_PATTERN_VALUES",
+    "MARKDOWNLINT_NAMES",
+    "MARKDOWNLINT_RULES",
+    "MARKDOWNLINT_TAGS",
+    "MARKDOWNLINT_VERSION",
     "SECTIONS",
     "Key",
+    "Option",
     "P",
+    "Rule",
     "Section",
     "Value",
     "default",
     "render_block",
     "render_keys",
+    "rule_named",
+    "rules_named",
     "sync_keys",
+    "tag_named",
     "toml_literal",
 ]
 
@@ -44,6 +57,10 @@ ANY = "*"
 #: The ``line_ending`` spelling that takes the convention from the
 #: repository's git configuration.
 GIT = "git"
+
+#: The two data files of the table, inside the package.
+KEYS_FILE = "keys.toml"
+MARKDOWNLINT_FILE = "markdownlint.toml"
 
 
 @dataclass(frozen=True)
@@ -103,606 +120,204 @@ class Section:
     per_file: bool = True
 
 
-#: What a rule-pattern list accepts — ``select``, ``ignore``, ``would_format``,
-#: and ``not_format`` share the grammar.
-RULE_PATTERN_VALUES: tuple[Value, ...] = (
-    Value("all", "every rule; it stands alone in a list"),
-    P(
-        "<layer>",
-        "every rule of one layer, named with or without the trailing dot: "
-        "`render`, `reference`, `markdownlint`, `content`",
-    ),
-    P("<layer>.<name>", "one rule by its id, for example `content.forbidden-word`"),
-    P("MD###", "a bare markdownlint rule name: `MD013` is `markdownlint.MD013`"),
-)
+@dataclass(frozen=True)
+class Option:
+    """One option a markdownlint rule takes, as the library's own
+    configuration schema declares it.
 
-SECTIONS: dict[str, Section] = {
-    section.path: section
-    for section in (
-        Section(
-            "runtime",
-            "npm tool cache",
-            per_file=False,
-            keys=(
-                Key(
-                    "auto_download",
-                    "bool",
-                    True,
-                    (
-                        Value(
-                            True,
-                            "missing npm packages (markdownlint, KaTeX, Mermaid) install into the "
-                            "user cache on first use",
-                        ),
-                        Value(
-                            False,
-                            "a missing package stops the run with exit code 2 and a fix hint — the "
-                            "same as `--no-runtime-download`",
-                        ),
-                    ),
-                    notes=("`mdc runtime ensure` pre-populates the cache before a run needs it.",),
-                ),
-                Key(
-                    "npm_registry",
-                    "str",
-                    "",
-                    (
-                        Value("", "npm's default registry"),
-                        P(
-                            "<url>",
-                            "a registry mirror, for example `https://registry.npmmirror.com`",
-                        ),
-                    ),
-                ),
-                Key(
-                    "proxy",
-                    "str",
-                    "",
-                    (
-                        Value("", "no proxy"),
-                        P("<url>", "an npm proxy, for example `http://127.0.0.1:10800`"),
-                    ),
-                ),
-            ),
-        ),
-        Section(
-            "format",
-            "format flow",
-            per_file=False,
-            keys=(
-                Key(
-                    "would_format",
-                    "rule-patterns",
-                    [],
-                    RULE_PATTERN_VALUES,
-                    notes=(
-                        "Re-enables fixes that are off by default: the markdownlint fixers that rewrite "
-                        "content by design — MD010 (hard tabs become spaces), MD014 (`$` command prompts "
-                        "are stripped), MD044 (proper names are re-spelled).",
-                        "An entry whose fix is off anyway — `not_format` vetoes every markdownlint fix, "
-                        "or the global check selection never reports the rule — prints one warning when "
-                        "`mdc format` starts: the re-enable is dead weight.",
-                    ),
-                ),
-                Key(
-                    "not_format",
-                    "rule-patterns",
-                    [],
-                    RULE_PATTERN_VALUES,
-                    notes=(
-                        "Vetoes the fix of each named rule; the check keeps reporting it.",
-                        "`markdownlint` (or `all`) vetoes markdownlint's whole fix phase, `content` the "
-                        "own formatters and the two storage conversions, an exact id one fixer.",
-                    ),
-                ),
-                Key(
-                    "max_rounds",
-                    "int",
-                    10,
-                    (
-                        P(
-                            "<integer>",
-                            "how often the two fixer families may alternate, at least 1",
-                        ),
-                    ),
-                    notes=(
-                        "markdownlint's fixers and md-check's own formatters alternate, each pass over "
-                        "the documents the previous pass changed, until a pass changes nothing: a fix by "
-                        "one family can uncover work for the other (MD009 strips the trailing spaces of "
-                        "a hard break, and the two lines left are the wrapped paragraph "
-                        "`content.paragraph-multiline` joins).",
-                        "A document markdownlint leaves alone costs one pass, one that converges two. "
-                        "The cap guards against two fixers that keep undoing each other: when it is "
-                        "reached, each document still changing is named in a stderr warning that lists "
-                        "the rules which changed it in the last round, and keeps its last text.",
-                    ),
-                    minimum=1,
-                ),
-            ),
-        ),
-        Section(
-            "files",
-            "document discovery",
-            per_file=False,
-            keys=(
-                Key(
-                    "exclude",
-                    "non-empty-str-list",
-                    [],
-                    (
-                        P(
-                            "<fnmatch pattern>",
-                            "drops a file when the pattern matches its slash-separated path relative "
-                            "to its discovery root — `*` crosses directory boundaries — or any single "
-                            "path component",
-                        ),
-                    ),
-                    notes=(
-                        "Hidden and build directories (`.git`, `.claude`, `node_modules`, "
-                        "`__pycache__`, …) are never descended into; files passed explicitly on the "
-                        "command line are exempt from every discovery filter.",
-                    ),
-                ),
-            ),
-        ),
-        Section(
-            "render",
-            "render engines",
-            keys=(
-                Key(
-                    "math_engine",
-                    "bool",
-                    True,
-                    (
-                        Value(
-                            True,
-                            "the KaTeX engine runs: `render.math-katex` compiles every formula",
-                        ),
-                        Value(
-                            False,
-                            "the engine stops; the render layer's built-in rules keep running",
-                        ),
-                    ),
-                    notes=(
-                        "An engine that is enabled but cannot be made available aborts the run with "
-                        "exit code 2 — never a silent skip.",
-                    ),
-                ),
-                Key(
-                    "mermaid_engine",
-                    "bool",
-                    True,
-                    (
-                        Value(
-                            True,
-                            "the Mermaid engine runs: `render.mermaid-syntax` parses every "
-                            "`mermaid` fence",
-                        ),
-                        Value(
-                            False,
-                            "the engine stops; the render layer's built-in rules keep running",
-                        ),
-                    ),
-                    notes=(
-                        "An engine that is enabled but cannot be made available aborts the run with "
-                        "exit code 2 — never a silent skip.",
-                    ),
-                ),
-                Key(
-                    "latex_delimiters",
-                    "enum",
-                    "forbid",
-                    (
-                        Value(
-                            "parse",
-                            "the delimiters are math: shape-checked by `render.latex-delimiters`, "
-                            "compiled by KaTeX",
-                        ),
-                        Value(
-                            "ignore",
-                            "the delimiters are plain text: no shape check, no compilation",
-                        ),
-                        Value(
-                            "forbid",
-                            "every real occurrence of `\\(`, `\\)`, `\\[`, `\\]` is an error; write "
-                            "`$…$` or `$$…$$` instead",
-                        ),
-                    ),
-                    notes=(
-                        "Most Markdown readers do not render `\\(…\\)` as math, which is why the "
-                        "default forbids the delimiters.",
-                    ),
-                ),
-                Key(
-                    "math_allow_space",
-                    "bool",
-                    False,
-                    (
-                        Value(
-                            False,
-                            "whitespace right after an opening `$` or right before a closing `$` "
-                            "fails the pair — it renders as literal dollars",
-                        ),
-                        Value(True, "space-padded `$` pairs are math"),
-                    ),
-                ),
-                Key(
-                    "math_allow_digits",
-                    "bool",
-                    False,
-                    (
-                        Value(
-                            False,
-                            "a digit touching either delimiter fails the pair — currency like `5$` "
-                            "and `$3` never starts math",
-                        ),
-                        Value(True, "digit-adjacent `$` pairs are math"),
-                    ),
-                ),
-                Key(
-                    "math_inline_double_dollar",
-                    "enum",
-                    "display",
-                    (
-                        Value(
-                            "display",
-                            "an inline `$$…$$` is one display-math formula: compiled by KaTeX in "
-                            "display mode, masked whole, invisible to the `$$` delimiter count",
-                        ),
-                        Value(
-                            "single",
-                            "single dollars are paired instead, so `$$x$$` is a literal `$`, the "
-                            "math `x`, and another literal `$`",
-                        ),
-                    ),
-                    notes=(
-                        "Under either mode a double pair that fails the grammar falls back to the "
-                        "single-dollar attempt.",
-                    ),
-                ),
-            ),
-        ),
-        Section(
-            "reference",
-            "URL checks",
-            keys=(
-                Key(
-                    "url_check",
-                    "bool",
-                    True,
-                    (
-                        Value(True, "http(s) links are fetched: `reference.url-unreachable` runs"),
-                        Value(
-                            False, "no link is fetched; the built-in reference rules keep running"
-                        ),
-                    ),
-                ),
-                Key("url", "table", None, ()),
-            ),
-        ),
-        Section(
-            "reference.url",
-            "URL checks",
-            keys=(
-                Key(
-                    "timeout_ms",
-                    "int",
-                    10000,
-                    (P("<integer>", "each request's bound, in milliseconds"),),
-                ),
-                Key(
-                    "methods",
-                    "methods",
-                    ["head", "get"],
-                    (
-                        Value("head", "an HTTP HEAD request"),
-                        Value("get", "an HTTP GET request"),
-                    ),
-                    notes=(
-                        "The methods are tried in order; a HEAD answered 404, 405, or 501 falls "
-                        "through to the next. The list is not empty.",
-                    ),
-                ),
-            ),
-        ),
-        Section(
-            "content",
-            "project content rules",
-            keys=(
-                Key(
-                    "forbidden_words",
-                    "forbidden-words",
-                    [],
-                    (
-                        P("<word>", "one literal word, banned everywhere, default finding text"),
-                        P(
-                            "{ words = […] }",
-                            "a group of literal words, sharing the scope and the message below",
-                        ),
-                        P(
-                            "{ re = […] }",
-                            "a group of Python `re` sources — TOML literal strings recommended: "
-                            "`['TODO-\\d+']`; validated at config load",
-                        ),
-                        P(
-                            "{ languages = […] }",
-                            "a group of language entries — `EN`, `!EN`, `(EN+ZH)`, `!(EN+ZH)`: the "
-                            "characters a language's writing uses, banned, or with a leading `!` "
-                            "everything outside the presets named; presets: EN, ZH",
-                        ),
-                    ),
-                    notes=(
-                        "A group table carries at least one of `words`, `re`, and `languages`; its "
-                        "other keys are `title` — bans the group only inside the sections under "
-                        "headings with that exact text, nested sections included — and `message` — "
-                        "replaces the default finding text for the group's matches.",
-                        "Words match case-sensitively and unanchored (`TODO` also matches `TODOS`); "
-                        "a pattern opts out inline with `(?i)`. A language entry matches a run of "
-                        "adjacent characters — one finding per run — and never bans a space or a "
-                        "tab; a character that prints as blank is named by its code point "
-                        "(`<U+00A0>`).",
-                        "Scanned: prose lines and the visible HTML block lines. Excluded: fenced and "
-                        "indented code, code spans, math (display and inline), a closed frontmatter "
-                        "block, and opaque HTML blocks (script/style/textarea bodies, comments, "
-                        "declarations, processing instructions, CDATA). The rule is "
-                        "`content.forbidden-word`.",
-                    ),
-                ),
-                Key(
-                    "alt_min_length",
-                    "int",
-                    0,
-                    (
-                        P(
-                            "<integer>",
-                            "the fewest characters an image's alt text may hold, at least 0",
-                        ),
-                    ),
-                    notes=(
-                        "`0` disables the alt-length check (`content.image-alt-short`); markdownlint's "
-                        "MD045 covers only an absent alt.",
-                    ),
-                    minimum=0,
-                ),
-                Key(
-                    "cjk_latin_spacing",
-                    "bool",
-                    True,
-                    (
-                        Value(
-                            True,
-                            "CJK text meeting Latin letters or digits without exactly one space "
-                            "between them is flagged (`content.cjk-latin-spacing`) and `mdc format` "
-                            "applies the fixes",
-                        ),
-                        Value(False, "the spacing rule does not run"),
-                    ),
-                    notes=("Documents without CJK text are never touched.",),
-                ),
-                Key(
-                    "directive_misplaced",
-                    "bool",
-                    True,
-                    (
-                        Value(
-                            True,
-                            "a rendered `md-check-disable-file` comment below the top of the "
-                            "document body, where it suppresses nothing, is flagged "
-                            "(`content.directive-misplaced`)",
-                        ),
-                        Value(False, "the misplaced-directive rule does not run"),
-                    ),
-                ),
-                Key(
-                    "paragraph_multiline",
-                    "bool",
-                    False,
-                    (
-                        Value(
-                            True,
-                            "a paragraph written over more than one source line is flagged "
-                            "(`content.paragraph-multiline`) and `mdc format` puts it on one line, "
-                            "a hard line break keeping its line",
-                        ),
-                        Value(False, "wrapped paragraphs are not flagged"),
-                    ),
-                    notes=("It contradicts markdownlint's MD013: turn MD013 off when this is on.",),
-                ),
-                Key("frontmatter", "table", None, ()),
-                Key(
-                    "required_titles",
-                    "required-titles",
-                    [],
-                    (
-                        P(
-                            '{ title = "…", level = N, parent = "…" }',
-                            "one heading every document must carry: `title` is the heading text, "
-                            "`level` (optional) the exact heading level 1-6, `parent` (optional) the "
-                            "text of a heading this one must nest under, transitively",
-                        ),
-                    ),
-                    notes=(
-                        "An array of tables: `[[global.content.required_titles]]`. A requirement is "
-                        "met when any one heading with the text satisfies every constraint; the empty "
-                        "list runs no check. The rule is `content.required-title`.",
-                    ),
-                ),
-                Key(
-                    "encoding",
-                    "encoding",
-                    ANY,
-                    (
-                        Value(
-                            "*",
-                            "any encoding; each file keeps the encoding it was read with and the "
-                            "rule reports nothing",
-                        ),
-                        P(
-                            "<codec>",
-                            "the encoding every document is stored in, by Python codec name: "
-                            "`utf-8`, `gbk`, `shift_jis`, `cp1252`, … — the plain name is the "
-                            "mark-less spelling",
-                        ),
-                        P(
-                            "<codec>-bom",
-                            "the marked form of a UTF codec: `utf-8-bom`, `utf-16-le-bom`, "
-                            "`utf-32-be-bom` — a convention of its own next to the plain name",
-                        ),
-                    ),
-                    notes=(
-                        "A document conforms when md-check can read it as that encoding — its bytes "
-                        "decode in the codec without error, carrying the mark the spelling names — "
-                        "judged byte-exactly: the file's bytes are that mark plus its text "
-                        "re-encoded in the codec. A pure-ASCII file conforms to every ASCII-superset "
-                        "encoding.",
-                        "Anything else is flagged under `content.encoding-mismatch` and `mdc format` "
-                        "writes it the declared way — a file `read_encodings` read in another codec "
-                        "is transcoded — unless `not_format` vetoes the fix.",
-                        "Codecs carrying the mark inside themselves (`utf-8-sig`, `utf-16`, "
-                        "`utf-32`) are rejected: name the byte order and the mark. Aliases are "
-                        "normalized (`GBK` is `gbk`).",
-                    ),
-                ),
-                Key(
-                    "line_ending",
-                    "line-ending",
-                    ANY,
-                    (
-                        Value(
-                            "*",
-                            "any line ending; each file keeps its own and the rule reports nothing",
-                        ),
-                        Value("lf", "every line ends with `\\n`"),
-                        Value("crlf", "every line ends with `\\r\\n`"),
-                        Value("cr", "every line ends with `\\r`"),
-                        Value(
-                            GIT,
-                            "the line ending git gives the file in the working tree: the file's `eol` "
-                            "attribute, else its `text` attribute with `core.eol`, else "
-                            "`core.autocrlf` — where git converts nothing, any line ending is "
-                            'accepted, as under `"*"`',
-                        ),
-                    ),
-                    notes=(
-                        "A document whose lines end in anything else, a mixed file included, is "
-                        "flagged under `content.line-ending-mismatch`, and `mdc format` writes every "
-                        "line of it this way unless `not_format` vetoes the fix. A document with no "
-                        "line break at all has none to judge.",
-                    ),
-                ),
-                Key(
-                    "read_encodings",
-                    "read-encodings",
-                    ["utf-8"],
-                    (
-                        P(
-                            '["<codec>", …]',
-                            "the codecs a file without a byte-order mark is tried with, in order; "
-                            "the first strict decode that yields no NUL character reads it",
-                        ),
-                    ),
-                    notes=(
-                        "The byte-order mark comes first under every configuration and is not part of "
-                        "this list: a file opening with one is read under its mark's codec alone "
-                        "(`EF BB BF` UTF-8, `FF FE` UTF-16 LE, `FE FF` UTF-16 BE, `FF FE 00 00` "
-                        "UTF-32 LE, `00 00 FE FF` UTF-32 BE). The default list is exactly the "
-                        'configuration `read_encodings = ["utf-8"]`: a mark-less file is strict '
-                        "UTF-8 unless the list says otherwise.",
-                        "A file no listed codec reads is undecodable — one warning on stderr as it "
-                        "is read, never rewritten; under a declared `encoding` it is flagged too.",
-                        "A legacy encoding carries no mark, so md-check cannot recognize it: declare "
-                        'it — `["utf-8", "gbk"]` reads a GBK tree, `["utf-8", "utf-16-le"]` '
-                        "mark-less UTF-16, which the default list deliberately does not guess. The "
-                        "list is a declaration, not a detector: order decides where codecs overlap "
-                        "(`latin-1` never fails, so it belongs last).",
-                        "The list is not empty; entries are text-encoding names. `utf-8-sig`, "
-                        "`utf-16`, `utf-32`, and `-bom` spellings are rejected here — the mark is "
-                        "recognized before the list is consulted.",
-                    ),
-                ),
-            ),
-        ),
-        Section(
-            "content.frontmatter",
-            "project content rules",
-            keys=(
-                Key(
-                    "format",
-                    "enum",
-                    "yaml",
-                    (
-                        Value("yaml", "blocks open and close with `---`"),
-                        Value("toml", "blocks open and close with `+++`"),
-                        Value("json", "blocks open and close with `---` around a JSON body"),
-                    ),
-                    notes=(
-                        "A block in another dialect is flagged under `content.frontmatter-dialect` "
-                        "and `mdc format` rewrites it in the declared one; a block already valid in "
-                        "it is never rewritten.",
-                    ),
-                ),
-                Key(
-                    "required",
-                    "str-list",
-                    [],
-                    (P('["<key>", …]', "keys a frontmatter block must carry"),),
-                    notes=("Checked only when the document has frontmatter.",),
-                ),
-            ),
-        ),
-        Section(
-            "lint",
-            "rule handling",
-            keys=(
-                Key(
-                    "select",
-                    "rule-patterns",
-                    ["all"],
-                    RULE_PATTERN_VALUES,
-                    notes=(
-                        "A rule runs only when a select pattern admits it.",
-                        "When the selection cannot admit any markdownlint rule, markdownlint is not "
-                        'run at all: `ignore = ["markdownlint"]` or `select = ["content"]` never '
-                        "starts it.",
-                    ),
-                ),
-                Key(
-                    "ignore",
-                    "rule-patterns",
-                    [],
-                    RULE_PATTERN_VALUES,
-                    notes=(
-                        "A rule the selection admits and an ignore pattern matches does not run. "
-                        "Disabling a rule is `ignore`, never a severity value.",
-                    ),
-                ),
-                Key(
-                    "severity",
-                    "severity",
-                    {},
-                    (
-                        P(
-                            '"<rule id>" = "error"',
-                            "the rule's findings fail the run: any error finding makes the exit code 1",
-                        ),
-                        P(
-                            '"<rule id>" = "warn"',
-                            "the rule's findings are worth a look; the run still exits 0",
-                        ),
-                        P('"<rule id>" = "info"', "the rule's findings are informational"),
-                    ),
-                    notes=(
-                        "A table: each key is a rule id, md-check's own or markdownlint's; there is "
-                        "no `off` value.",
-                        "markdownlint findings default to `warn` — a convention violation is not a "
-                        "delivery defect until the project says so; md-check's own rules start at "
-                        "the severity [rules.md](rules.md) states for each.",
-                    ),
-                ),
-            ),
+    ``types`` are the JSON type names the value may have (``boolean``,
+    ``string``, ``integer``, ``array``, ``null``), ``enum`` the strings it may
+    be, ``minimum``/``maximum`` its integer bounds, ``items`` the JSON type of
+    an array's elements and ``pattern`` a regular expression each of them
+    matches, and ``default`` what the rule reads when the option is absent
+    (None: the rule has no default for it).
+    """
+
+    name: str
+    types: tuple[str, ...]
+    default: Any = None
+    enum: tuple[str, ...] = ()
+    minimum: int | None = None
+    maximum: int | None = None
+    items: str | None = None
+    pattern: str | None = None
+
+
+@dataclass(frozen=True)
+class Rule:
+    """One markdownlint rule: its id (``MD013``), the aliases its settings
+    can be keyed by, the tags it carries, its description as the library
+    words it, and the options it takes."""
+
+    id: str
+    description: str
+    aliases: tuple[str, ...] = ()
+    tags: tuple[str, ...] = ()
+    options: tuple[Option, ...] = ()
+
+
+def _read_table(name: str) -> dict:
+    """One data file of the table, parsed."""
+    return tomllib.loads(files(__package__).joinpath(name).read_text(encoding="utf-8"))
+
+
+def _fields(row: dict, allowed: tuple[str, ...], where: str, file: str = KEYS_FILE) -> dict:
+    """``row`` checked to hold only ``allowed`` fields — a hand edit of the
+    data file that adds or misspells a field is named, not ignored."""
+    unknown = sorted(set(row) - set(allowed))
+    if unknown:
+        msg = f"{file}: {where}: unknown fields {unknown} (allowed: {', '.join(sorted(allowed))})"
+        raise ValueError(msg)
+    return row
+
+
+def _load_value(row: dict, where: str) -> Value:
+    fields = _fields(row, ("spelling", "meaning", "placeholder"), where)
+    return Value(
+        spelling=fields["spelling"],
+        meaning=fields["meaning"],
+        placeholder=fields.get("placeholder", False),
+    )
+
+
+def _load_values(rows: list[dict], where: str) -> tuple[Value, ...]:
+    return tuple(_load_value(row, f"{where}[{index}]") for index, row in enumerate(rows))
+
+
+def _load_key(row: dict, shared: dict[str, tuple[Value, ...]], where: str) -> Key:
+    fields = _fields(
+        row,
+        ("name", "kind", "default", "allowed", "notes", "minimum"),
+        f"{where}.{row.get('name')}",
+    )
+    allowed = fields.get("allowed", [])
+    if isinstance(allowed, str):
+        where_allowed = f"{where}.{fields['name']}.allowed"
+        if allowed not in shared:
+            msg = f"{KEYS_FILE}: {where_allowed}: no shared value list named {allowed!r}"
+            raise ValueError(msg)
+        allowed = shared[allowed]
+    else:
+        allowed = _load_values(allowed, f"{where}.{fields['name']}.allowed")
+    return Key(
+        name=fields["name"],
+        kind=fields["kind"],
+        default=fields.get("default"),
+        allowed=allowed,
+        notes=tuple(fields.get("notes", ())),
+        minimum=fields.get("minimum"),
+    )
+
+
+def _load_section(row: dict, shared: dict[str, tuple[Value, ...]]) -> Section:
+    fields = _fields(row, ("path", "title", "per_file", "keys"), f"section {row.get('path')}")
+    where = f"section {fields['path']}.keys"
+    return Section(
+        path=fields["path"],
+        title=fields["title"],
+        keys=tuple(_load_key(key, shared, where) for key in fields["keys"]),
+        per_file=fields.get("per_file", True),
+    )
+
+
+def _load_sections() -> dict[str, Section]:
+    """The table's own part, read from its data file."""
+    raw = _read_table(KEYS_FILE)
+    unknown = sorted(set(raw) - {"sections", "shared"})
+    if unknown:
+        msg = f"{KEYS_FILE}: unknown tables {unknown} (allowed: sections, shared)"
+        raise ValueError(msg)
+    shared = {
+        name: _load_values(
+            _fields(spec, ("allowed",), f"shared.{name}")["allowed"], f"shared.{name}.allowed"
+        )
+        for name, spec in raw.get("shared", {}).items()
+    }
+    sections = [_load_section(row, shared) for row in raw["sections"]]
+    return {section.path: section for section in sections}
+
+
+#: The configuration table, md-check's own part: one :class:`Section` per
+#: table of the configuration file, keyed by its path, in the data file's
+#: order.
+SECTIONS: dict[str, Section] = _load_sections()
+
+
+def _load_option(row: dict, where: str) -> Option:
+    fields = _fields(
+        row,
+        ("name", "types", "default", "enum", "minimum", "maximum", "items", "pattern"),
+        where,
+        MARKDOWNLINT_FILE,
+    )
+    return Option(
+        name=fields["name"],
+        types=tuple(fields["types"]),
+        default=fields.get("default"),
+        enum=tuple(fields.get("enum", ())),
+        minimum=fields.get("minimum"),
+        maximum=fields.get("maximum"),
+        items=fields.get("items"),
+        pattern=fields.get("pattern"),
+    )
+
+
+def _load_rule(row: dict, tags: dict[str, tuple[str, ...]]) -> Rule:
+    where = f"rule {row.get('id')}"
+    fields = _fields(row, ("id", "description", "aliases", "options"), where, MARKDOWNLINT_FILE)
+    rule_id = fields["id"]
+    return Rule(
+        id=rule_id,
+        description=fields["description"],
+        aliases=tuple(fields.get("aliases", ())),
+        tags=tuple(sorted(tag for tag, ids in tags.items() if rule_id in ids)),
+        options=tuple(
+            _load_option(option, f"{where}.options") for option in fields.get("options", ())
         ),
     )
-}
+
+
+def _load_markdownlint() -> tuple[str, dict[str, Rule], dict[str, str], dict[str, tuple[str, ...]]]:
+    """The exported part, read from its data file: the library's version,
+    its rules by id, every name a rule's settings can be keyed by (its id
+    and its aliases, upper-cased — the library matches names without regard
+    to case) mapped to the id, and each tag, upper-cased likewise, mapped to
+    the rules carrying it."""
+    raw = _read_table(MARKDOWNLINT_FILE)
+    unknown = sorted(set(raw) - {"version", "tags", "rules"})
+    if unknown:
+        msg = f"{MARKDOWNLINT_FILE}: unknown tables {unknown} (allowed: rules, tags, version)"
+        raise ValueError(msg)
+    tags = {tag: tuple(ids) for tag, ids in raw.get("tags", {}).items()}
+    rules = {rule.id: rule for rule in (_load_rule(row, tags) for row in raw["rules"])}
+    names = {name.upper(): rule.id for rule in rules.values() for name in (rule.id, *rule.aliases)}
+    return raw["version"], rules, names, {tag.upper(): ids for tag, ids in tags.items()}
+
+
+MARKDOWNLINT_VERSION, MARKDOWNLINT_RULES, MARKDOWNLINT_NAMES, MARKDOWNLINT_TAGS = (
+    _load_markdownlint()
+)
+
+
+def rule_named(name: str) -> Rule | None:
+    """The rule a markdownlint configuration key names — its id or one of
+    its aliases, in any case — or None when it names no rule."""
+    rule_id = MARKDOWNLINT_NAMES.get(name.upper())
+    return None if rule_id is None else MARKDOWNLINT_RULES[rule_id]
+
+
+def tag_named(name: str) -> tuple[str, ...] | None:
+    """The rules a markdownlint configuration key names as one of their
+    tags, in any case; None when it names no tag."""
+    return MARKDOWNLINT_TAGS.get(name.upper())
+
+
+def rules_named(key: str) -> tuple[str, ...]:
+    """The rule ids a markdownlint configuration key addresses: the one rule
+    its id or an alias names, every rule of a tag it names, none otherwise."""
+    if (rule := rule_named(key)) is not None:
+        return (rule.id,)
+    return tag_named(key) or ()
 
 
 def default(section: str, key: str) -> object:

@@ -121,7 +121,7 @@ ruff check . && ruff format --check .
 python -m md_check.schema    # regenerate docs/config.md's key entries
 ```
 
-The key entries of [docs/config.md](docs/config.md) — each key's default, allowed values, and notes — are generated from the configuration table the reader validates against (`src/md_check/schema/`), so the documented defaults are the ones the code applies; a test fails when the document is stale.
+The key entries of [docs/config.md](docs/config.md) — each key's default, allowed values, and notes — are generated from the configuration table the reader validates against (`src/md_check/schema/`), so the documented defaults are the ones the code applies; a test fails when the document is stale. The table is data, not code, in two files: `keys.toml` declares md-check's own keys, and `markdownlint.toml` holds markdownlint's rule set — its rules, their aliases and tags, and every option each takes — exported from the library's own configuration schema at the pinned version (`python -m md_check.schema --export-markdownlint` after a pin bump; a test fails when the file is stale).
 
 `pytest` runs the real engines (KaTeX, Mermaid, markdownlint) on every run: the npm packages install into `.md-check-itest-cache` on first use (git-ignored; move it with `MD_CHECK_ITEST_CACHE`), and a missing cache with no network fails the run rather than skipping it. `pytest --ignore=tests/test_integration.py` is the node-free fast loop.
 

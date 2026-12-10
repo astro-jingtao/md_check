@@ -32,7 +32,9 @@ from md_check.config import Config, RuntimeConfig
 from md_check.document import Document
 from md_check.providers import style_markdownlint
 from md_check.providers.base import CheckContext
-from md_check.runtime import ensure_all, is_ready, package_dir
+from md_check.runtime import ensure_all, is_ready, package_dir, run_node
+from md_check.schema import MARKDOWNLINT_RULES, MARKDOWNLINT_TAGS
+from md_check.schema.__main__ import MARKDOWNLINT_TABLE, SCHEMA_IN_PACKAGE, markdownlint_table_text
 
 
 def cache_root() -> Path:
@@ -218,6 +220,56 @@ CUSTOM_RULE = """export default {
   },
 };
 """
+
+
+class TestExportedMarkdownlintTable:
+    """The table's exported part is the pinned library's own rule set: current
+    against the installed package, and equal to what the library's rule
+    objects declare."""
+
+    RULES_SCRIPT = """\
+import { pathToFileURL } from "node:url";
+import path from "node:path";
+const rules = (await import(pathToFileURL(path.join(process.argv[2], "node_modules", "markdownlint", "lib", "rules.mjs")))).default;
+const tags = {};
+const out = rules.map((rule) => {
+  for (const tag of rule.tags) {
+    (tags[tag] ??= []).push(rule.names[0]);
+  }
+  return [rule.names, rule.tags, rule.description];
+});
+console.log(JSON.stringify({ rules: out, tags }));
+"""
+
+    def test_the_table_is_current_for_the_pinned_package(self, runtime_cache):
+        # Regenerating from the installed library's schema must reproduce the
+        # file byte for byte: a bumped pin without a re-export fails here.
+        schema_path = package_dir(runtime_cache, "markdownlint") / SCHEMA_IN_PACKAGE
+        assert markdownlint_table_text(schema_path) == MARKDOWNLINT_TABLE.read_text(
+            encoding="utf-8"
+        ), "run python -m md_check.schema --export-markdownlint"
+
+    def test_the_table_matches_the_librarys_rule_objects(self, runtime_cache, tmp_path):
+        # The export reads the library's JSON schema; the names, aliases,
+        # tags, and descriptions it carries are checked against the rule
+        # objects the library itself loads.
+        script = tmp_path / "rules.mjs"
+        script.write_text(self.RULES_SCRIPT, encoding="utf-8")
+        out = json.loads(
+            run_node([str(script), str(package_dir(runtime_cache, "markdownlint"))], 60)
+        )
+        library = {
+            names[0]: (tuple(names[1:]), frozenset(tags), description)
+            for names, tags, description in out["rules"]
+        }
+        table = {
+            rule.id: (rule.aliases, frozenset(rule.tags), rule.description)
+            for rule in MARKDOWNLINT_RULES.values()
+        }
+        assert library == table
+        assert {tag: sorted(ids) for tag, ids in out["tags"].items()} == {
+            tag.lower(): sorted(ids) for tag, ids in MARKDOWNLINT_TAGS.items()
+        }
 
 
 class TestUnknownMarkdownlintKeys:

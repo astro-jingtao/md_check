@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from importlib.resources import files
 from pathlib import Path
 import re
 
@@ -10,6 +11,7 @@ import pytest
 from md_check import schema
 from md_check.config import ANY_VALUE, PARSERS, Config, load_config
 from md_check.document import DEFAULT_READ_ENCODINGS, LINE_ENDING_STYLES
+from md_check.runtime import TOOLS
 from md_check.schema import KEYS_BEGIN, SECTIONS, render_block, render_keys
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
@@ -37,6 +39,40 @@ def _flatten(section: str, prefix: str = ""):
 
 
 class TestConfigurationTable:
+    def test_the_table_is_data_read_at_import(self, tmp_path, monkeypatch):
+        # The table is not spelled in Python: schema reads keys.toml from the
+        # package, and a hand edit of that file that adds or misspells a
+        # field, or names a shared value list that does not exist, is an
+        # error naming the place.
+        assert (files("md_check.schema").joinpath(schema.KEYS_FILE)).is_file()
+        broken = {
+            "sections": [
+                {"path": "s", "title": "t", "keys": [{"name": "k", "kind": "bool", "defalt": True}]}
+            ]
+        }
+        monkeypatch.setattr(schema, "_read_table", lambda _name: broken)
+        with pytest.raises(ValueError, match=r"unknown fields \['defalt'\]"):
+            schema._load_sections()
+        broken = {
+            "sections": [
+                {
+                    "path": "s",
+                    "title": "t",
+                    "keys": [{"name": "k", "kind": "bool", "allowed": "nope"}],
+                }
+            ]
+        }
+        monkeypatch.setattr(schema, "_read_table", lambda _name: broken)
+        with pytest.raises(ValueError, match="no shared value list named 'nope'"):
+            schema._load_sections()
+
+    def test_the_rule_pattern_lists_share_one_allowed_list(self):
+        # select, ignore, would_format, and not_format document the same
+        # grammar from one shared list in the data file.
+        keys = [k for s in SECTIONS.values() for k in s.keys if k.kind == "rule-patterns"]
+        assert len(keys) == 4
+        assert len({id(key.allowed) for key in keys}) == 1
+
     def test_every_key_kind_has_a_parser(self):
         # A key the table declares is a key the reader can validate: a new
         # kind without a parser would fail only when a file sets the key.
@@ -76,6 +112,38 @@ class TestConfigurationTable:
         first = schema.default("lint", "select")
         first.append("content")
         assert schema.default("lint", "select") == ["all"]
+
+
+class TestExportedPart:
+    def test_the_table_names_the_pinned_library_version(self):
+        # The exported part is the pinned package's rule set: bumping the pin
+        # without re-exporting (python -m md_check.schema --export-markdownlint)
+        # fails here.
+        (pin,) = [p for p in TOOLS["markdownlint"].packages if p.startswith("markdownlint@")]
+        assert pin == f"markdownlint@{schema.MARKDOWNLINT_VERSION}"
+
+    def test_every_rule_option_is_declared_with_a_known_shape(self):
+        types = {"boolean", "string", "integer", "array", "null"}
+        for rule in schema.MARKDOWNLINT_RULES.values():
+            assert rule.id.startswith("MD")
+            for option in rule.options:
+                assert set(option.types) <= types, (rule.id, option.name)
+                assert option.items in (None, "string", "integer"), (rule.id, option.name)
+                assert ("array" in option.types) == (option.items is not None), (
+                    rule.id,
+                    option.name,
+                )
+
+    def test_a_key_is_resolved_to_its_rules_without_regard_to_case(self):
+        # The library matches a configuration key against names and tags
+        # upper-cased: so does the table.
+        assert schema.rules_named("md009") == ("MD009",)
+        assert schema.rules_named("No-Trailing-Spaces") == ("MD009",)
+        assert schema.rules_named("whitespace")[0] == "MD009"
+        assert len(schema.rules_named("WHITESPACE")) == 9
+        assert schema.rules_named("noBanner") == ()
+        assert schema.rule_named("MD01") is None
+        assert len(schema.MARKDOWNLINT_RULES) == 53
 
 
 class TestGeneratedEntries:
