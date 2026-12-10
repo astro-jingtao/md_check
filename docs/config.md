@@ -4,7 +4,7 @@ Everything `.md-check.toml` can carry. md-check looks for the file in the workin
 
 The schema has four top-level sections. `[runtime]` configures the npm tool cache; `[format]` configures `mdc format`; `[global]` holds the check settings every document runs under — one sub-table per rule family (`render`, `reference`, `content`, `markdownlint`), `files` for document discovery, and `lint` for the rule handling every family's findings pass through; `[per-file."<glob>"]` re-scopes those settings to the files a glob selects.
 
-Each key below is listed with its default, its allowed values — one line per spelling, with what it means — and its notes. These entries are generated from the configuration table the reader validates against (`md_check.schema`): a documented default is the value an absent key takes, and a documented spelling is one the file accepts. The table is data, not code — `src/md_check/schema/keys.toml` in the package, next to `markdownlint.toml`, the rule set exported from the markdownlint library at its pinned version; regenerate the entries with `python -m md_check.schema` after editing it. `[global.markdownlint]` is the exception — its keys are markdownlint's own and are described in prose.
+Each key below is listed with its default, its allowed values — one line per spelling, with what it means — and its notes. These entries are generated from the configuration table the reader validates against (`md_check.schema`): a documented default is the value an absent key takes, and a documented spelling is one the file accepts. The table is data, not code — `src/md_check/schema/keys.toml` in the package, next to `markdownlint.toml`, the rule set exported from the markdownlint library at its pinned version; regenerate the entries with `python -m md_check.schema` after editing it. `[global.markdownlint]` is read through that rule set: its four keys of its own are listed like every other key, and its remaining keys — markdownlint's rules — in the tables of its section.
 
 A complete, commented example lives in [md-check.example.toml](md-check.example.toml).
 
@@ -328,19 +328,171 @@ A **rule pattern** is an exact id (`content.forbidden-word`), a bare markdownlin
 
 ## `[global.markdownlint]` — markdownlint rule settings
 
-markdownlint is one rule set next to md-check's own, and this is its section, parallel to `[global.render]` or `[global.content]`: markdownlint's own settings, written as TOML and handed to the library verbatim.
+markdownlint is one rule set next to md-check's own, and this is its section, parallel to `[global.render]` or `[global.content]`: markdownlint's own settings, written as TOML. md-check does not pass them through — it reads them through the rule set the configuration table exports from the library, so every key of this section and of the `[per-file]` markdownlint tables is checked when the file is read.
 
-- Rule settings sit at the top level: a rule id is a key — `MD013 = false` disables the rule — and a rule's options nest under its id (`[global.markdownlint.MD013] line_length = 100`).
-- `default` is markdownlint's switch for every rule the table does not name: `true` (what an absent key means) leaves them enabled, `false` turns them all off until a setting enables one (`MD047 = true`). A rule named in the table is never subject to `default` — its own setting decides.
-- `extends` names another markdownlint configuration file — JSON or JSONC, its path relative to the .md-check.toml — whose settings come under this table's: a key this table sets replaces the extended file's setting for that key, and a key only the extended file sets applies as written. It is how several repositories share one rules file (`extends = "markdownlint.jsonc"`) while each keeps its exceptions here.
-- `customRules` — module references (paths or package names) to custom rule modules. A custom rule must declare a parser (`"micromark"`) — markdownlint's rules parse with micromark, and rules written for markdown-it (parser undefined) are not supported: they stop the markdownlint run with a visible error.
-- `modulePaths` — extra directories module references resolve from.
+- A rule's id is a key: `MD013 = false` disables the rule, and a rule's options nest under its id (`[global.markdownlint.MD013] line_length = 100`). An alias keys the same rule (`line-length = { line_length = 100 }`); a tag keys every rule carrying it (`whitespace = false`) and takes `true` or `false` — a tag has no options. Names match without regard to case, as the library matches them. The tables at the end of this section list every rule with its aliases, each option it takes, and its default.
+- Each option is checked against what the rule takes: an option the rule does not take, a value of the wrong type, a string outside its allowed set, or an integer outside its bounds stops the run naming the option and the near ones (`unknown option 'tabless' (the rule takes: code_block_line_length, …) — did you mean tables?`). The library itself never checks an option — it reads a misspelled one as absent.
+- A key naming no rule, alias, or tag stops the run when the file is read, naming the near ones (`'MD13' names no markdownlint rule, alias, or tag — did you mean MD013?`); a key of the retired markdownlint-cli2 wrapper (`noBanner`, `outputFormatters`, …) is such a key. With `customRules` naming modules, a key may name one of the custom rules they export — those names are known only once the rules load, so they are judged there.
+- A rule's level is not set here. markdownlint's own severity vocabulary is rejected with a pointer to `[global.lint.severity]`: `MD013 = "error"`, `default = "warning"`, and a `severity` entry inside a rule's options. Every markdownlint finding is `warn` until re-leveled there.
+
+<!-- md-check:keys markdownlint -->
+
+- **`default`**
+  - default: `true`
+  - allowed values
+    - `true` — every rule the table does not name runs with the options it reads by default
+    - `false` — every rule the table does not name is off, until its own setting turns it on
+  - The switch for every rule the table does not name; a rule the table names is governed by its own setting alone.
+  - A rule this switch turns off stays off when it is given options: `default = false` with `MD009 = { br_spaces = 2 }` leaves MD009 off — turning it back on takes `MD009 = true` or `enabled = true` next to the options.
+- **`extends`**
+  - default: `[]`
+  - allowed values
+    - `[]` — no file is extended
+    - `"<file>"` — one configuration file, for example `markdownlint.jsonc`
+    - `["<file>", …]` — several configuration files, merged in order
+  - The extended file's settings come under this table's: a key this table sets replaces the extended file's setting for that key, and a key only the extended file sets applies as written. The library merges one level — an `extends` inside the extended file is not followed.
+  - The extended file is JSON or JSONC; its keys are checked where it is read, when markdownlint runs. Relative paths resolve against the directory of the .md-check.toml.
+- **`customRules`**
+  - default: `[]`
+  - allowed values
+    - `["<module>", …]` — module references — paths relative to the .md-check.toml, or package names — each exporting one custom rule or several
+  - A custom rule must declare a parser (`"micromark"`) — markdownlint's rules parse with micromark, and rules written for markdown-it (parser undefined) are not supported: they stop the markdownlint run with a visible error. While this key names modules, a key of this section may name one of the custom rules they export; those names are checked when the rules load.
+- **`modulePaths`**
+  - default: `[]`
+  - allowed values
+    - `["<directory>", …]` — extra directories module references resolve from, after the directory of the .md-check.toml
+
+<!-- /md-check:keys -->
 
 Front matter needs no key: markdownlint's built-in default strips the `---`, `+++`, and `{`…`}` block shapes md-check itself detects (driven by `[global.content.frontmatter] format`), so front matter is never linted as Markdown.
 
-Keys steering file discovery, fixing, per-file patching, inline comments, or front-matter matching are rejected with the md-check job that owns them: `fix` (fixing belongs to `mdc format`), `globs` and `ignores` (file selection belongs to `[global.files]`), `overrides` (per-glob rule settings belong in `[per-file."<glob>".markdownlint]`), `noInlineConfig` (md-check always runs inline comments off — suppression is the `md-check-` directive family, and markdownlint's own comments are inert), `frontMatter` (the built-in default already covers the block shapes md-check detects). So is `config` — nothing nests under it, the rule settings sit directly in the table. Every other key is a rule's setting and reaches markdownlint as written, and a key that names no rule, rule alias, or rule tag stops the run with exit 2 once the rules are loaded — markdownlint would ignore it, so a misspelled id (`MD01`) would disable nothing and report nothing; the error names the rules one edit away (`'MD13' names no rule, alias, or tag — did you mean MD013?`; `'MD01'` names twelve), and a key of the retired markdownlint-cli2 wrapper (`noBanner`, `outputFormatters`, …) is such a key. The check covers the `[per-file]` tables and the `extends` file as well. Values must be JSON-representable (TOML dates are not).
+Keys steering file discovery, fixing, per-file patching, inline comments, or front-matter matching are rejected with the md-check job that owns them: `fix` (fixing belongs to `mdc format`), `globs` and `ignores` (file selection belongs to `[global.files]`), `overrides` (per-glob rule settings belong in `[per-file."<glob>".markdownlint]`), `noInlineConfig` (md-check always runs inline comments off — suppression is the `md-check-` directive family, and markdownlint's own comments are inert), `frontMatter` (the built-in default already covers the block shapes md-check detects). So is `config` — nothing nests under it, the rule settings sit directly in the table. Values must be JSON-representable (TOML dates are not).
 
-Relative paths (`extends`, `customRules`, `modulePaths`) resolve against the directory of the .md-check.toml — also the anchor module references resolve from at lint time. This table is the rule set's one configuration source: `.markdownlint*` files are not read. A leftover file from an earlier setup that did read them is still detected (each document's ancestor chain, no further than the configuration root) and announced — one warning per distinct file, naming the migration path: move its rule settings into `[global.markdownlint]` and `[per-file."<glob>".markdownlint]` sections. A project run by md-check should carry no `.markdownlint*` at all.
+This table is the rule set's one configuration source: `.markdownlint*` files are not read. A leftover file from an earlier setup that did read them is still detected (each document's ancestor chain, no further than the configuration root) and announced — one warning per distinct file, naming the migration path: move its rule settings into `[global.markdownlint]` and `[per-file."<glob>".markdownlint]` sections. A project run by md-check should carry no `.markdownlint*` at all.
+
+Every rule's options, as the library's own configuration schema declares them:
+
+<!-- md-check:keys markdownlint.options -->
+
+| Rule | Option | Takes | Default |
+| --- | --- | --- | --- |
+| `MD001` (`heading-increment`) | `front_matter_title` | a string | `"^\\s*title\\s*[:=]"` |
+| `MD003` (`heading-style`) | `style` | `consistent`, `atx`, `atx_closed`, `setext`, `setext_with_atx`, `setext_with_atx_closed` | `"consistent"` |
+| `MD004` (`ul-style`) | `style` | `consistent`, `asterisk`, `plus`, `dash`, `sublist` | `"consistent"` |
+| `MD005` (`list-indent`) | — | — | — |
+| `MD007` (`ul-indent`) | `indent` | an integer, at least 1 | `2` |
+| `MD007` | `start_indented` | a boolean | `false` |
+| `MD007` | `start_indent` | an integer, at least 1 | `2` |
+| `MD009` (`no-trailing-spaces`) | `br_spaces` | an integer, at least 0 | `2` |
+| `MD009` | `code_blocks` | a boolean | `false` |
+| `MD009` | `list_item_empty_lines` | a boolean | `false` |
+| `MD009` | `strict` | a boolean | `false` |
+| `MD010` (`no-hard-tabs`) | `code_blocks` | a boolean | `true` |
+| `MD010` | `ignore_code_languages` | an array of strings | `[]` |
+| `MD010` | `spaces_per_tab` | an integer, at least 0 | `1` |
+| `MD011` (`no-reversed-links`) | — | — | — |
+| `MD012` (`no-multiple-blanks`) | `maximum` | an integer, at least 1 | `1` |
+| `MD013` (`line-length`) | `line_length` | an integer, at least 1 | `80` |
+| `MD013` | `heading_line_length` | an integer, at least 1 | `80` |
+| `MD013` | `code_block_line_length` | an integer, at least 1 | `80` |
+| `MD013` | `code_blocks` | a boolean | `true` |
+| `MD013` | `tables` | a boolean | `true` |
+| `MD013` | `headings` | a boolean | `true` |
+| `MD013` | `strict` | a boolean | `false` |
+| `MD013` | `stern` | a boolean | `false` |
+| `MD014` (`commands-show-output`) | — | — | — |
+| `MD018` (`no-missing-space-atx`) | — | — | — |
+| `MD019` (`no-multiple-space-atx`) | — | — | — |
+| `MD020` (`no-missing-space-closed-atx`) | — | — | — |
+| `MD021` (`no-multiple-space-closed-atx`) | — | — | — |
+| `MD022` (`blanks-around-headings`) | `include_front_matter` | a boolean | `false` |
+| `MD022` | `lines_above` | an integer, at least -1, or an array of integers | `1` |
+| `MD022` | `lines_below` | an integer, at least -1, or an array of integers | `1` |
+| `MD023` (`heading-start-left`) | — | — | — |
+| `MD024` (`no-duplicate-heading`) | `siblings_only` | a boolean | `false` |
+| `MD025` (`single-title`, `single-h1`) | `front_matter_title` | a string | `"^\\s*title\\s*[:=]"` |
+| `MD025` | `level` | an integer, at least 1, at most 6 | `1` |
+| `MD026` (`no-trailing-punctuation`) | `punctuation` | a string | `".,;:!。，；：！"` |
+| `MD027` (`no-multiple-space-blockquote`) | `list_items` | a boolean | `true` |
+| `MD028` (`no-blanks-blockquote`) | — | — | — |
+| `MD029` (`ol-prefix`) | `style` | `one`, `ordered`, `one_or_ordered`, `zero` | `"one_or_ordered"` |
+| `MD030` (`list-marker-space`) | `ul_single` | an integer, at least 1 | `1` |
+| `MD030` | `ol_single` | an integer, at least 1 | `1` |
+| `MD030` | `ul_multi` | an integer, at least 1 | `1` |
+| `MD030` | `ol_multi` | an integer, at least 1 | `1` |
+| `MD031` (`blanks-around-fences`) | `list_items` | a boolean | `true` |
+| `MD032` (`blanks-around-lists`) | — | — | — |
+| `MD033` (`no-inline-html`) | `allowed_elements` | an array of strings | `[]` |
+| `MD033` | `table_allowed_elements` | an array of strings | `[]` |
+| `MD034` (`no-bare-urls`) | — | — | — |
+| `MD035` (`hr-style`) | `style` | a string | `"consistent"` |
+| `MD036` (`no-emphasis-as-heading`) | `punctuation` | a string | `".,;:!?。，；：！？"` |
+| `MD037` (`no-space-in-emphasis`) | — | — | — |
+| `MD038` (`no-space-in-code`) | — | — | — |
+| `MD039` (`no-space-in-links`) | — | — | — |
+| `MD040` (`fenced-code-language`) | `allowed_languages` | an array of strings | `[]` |
+| `MD040` | `language_only` | a boolean | `false` |
+| `MD041` (`first-line-heading`, `first-line-h1`) | `allow_preamble` | a boolean | `false` |
+| `MD041` | `front_matter_title` | a string | `"^\\s*title\\s*[:=]"` |
+| `MD041` | `level` | an integer, at least 1, at most 6 | `1` |
+| `MD042` (`no-empty-links`) | — | — | — |
+| `MD043` (`required-headings`) | `headings` | an array of strings, or absent | — |
+| `MD043` | `match_case` | a boolean | `false` |
+| `MD044` (`proper-names`) | `names` | an array of strings | `[]` |
+| `MD044` | `code_blocks` | a boolean | `true` |
+| `MD044` | `html_elements` | a boolean | `true` |
+| `MD045` (`no-alt-text`) | — | — | — |
+| `MD046` (`code-block-style`) | `style` | `consistent`, `fenced`, `indented` | `"consistent"` |
+| `MD047` (`single-trailing-newline`) | — | — | — |
+| `MD048` (`code-fence-style`) | `style` | `consistent`, `backtick`, `tilde` | `"consistent"` |
+| `MD049` (`emphasis-style`) | `style` | `consistent`, `asterisk`, `underscore` | `"consistent"` |
+| `MD050` (`strong-style`) | `style` | `consistent`, `asterisk`, `underscore` | `"consistent"` |
+| `MD051` (`link-fragments`) | `ignore_case` | a boolean | `false` |
+| `MD051` | `ignored_pattern` | a string | `""` |
+| `MD052` (`reference-links-images`) | `ignored_labels` | an array of strings | `["x"]` |
+| `MD052` | `shortcut_syntax` | a boolean | `false` |
+| `MD053` (`link-image-reference-definitions`) | `ignored_definitions` | an array of strings | `["//"]` |
+| `MD054` (`link-image-style`) | `autolink` | a boolean | `true` |
+| `MD054` | `inline` | a boolean | `true` |
+| `MD054` | `full` | a boolean | `true` |
+| `MD054` | `collapsed` | a boolean | `true` |
+| `MD054` | `shortcut` | a boolean | `true` |
+| `MD054` | `url_inline` | a boolean | `true` |
+| `MD055` (`table-pipe-style`) | `style` | `consistent`, `leading_only`, `trailing_only`, `leading_and_trailing`, `no_leading_or_trailing`, `per_table` | `"consistent"` |
+| `MD056` (`table-column-count`) | — | — | — |
+| `MD058` (`blanks-around-tables`) | — | — | — |
+| `MD059` (`descriptive-link-text`) | `prohibited_texts` | an array of strings | `["click here", "here", "link", "more"]` |
+| `MD060` (`table-column-style`) | `style` | `any`, `aligned`, `compact`, `tight` | `"any"` |
+| `MD060` | `aligned_delimiter` | a boolean | `false` |
+
+| Tag | Rules it keys |
+| --- | --- |
+| `accessibility` | MD045, MD059 |
+| `atx` | MD018, MD019 |
+| `atx_closed` | MD020, MD021 |
+| `blank_lines` | MD012, MD022, MD031, MD032, MD047 |
+| `blockquote` | MD027, MD028 |
+| `bullet` | MD004, MD005, MD007, MD032 |
+| `code` | MD014, MD031, MD038, MD040, MD046, MD048 |
+| `emphasis` | MD036, MD037, MD049, MD050 |
+| `hard_tab` | MD010 |
+| `headings` | MD001, MD003, MD018, MD019, MD020, MD021, MD022, MD023, MD024, MD025, MD026, MD036, MD041, MD043 |
+| `hr` | MD035 |
+| `html` | MD033 |
+| `images` | MD045, MD052, MD053, MD054 |
+| `indentation` | MD005, MD007, MD027 |
+| `language` | MD040 |
+| `line_length` | MD013 |
+| `links` | MD011, MD034, MD039, MD042, MD051, MD052, MD053, MD054, MD059 |
+| `ol` | MD029, MD030, MD032 |
+| `spaces` | MD018, MD019, MD020, MD021, MD023 |
+| `spelling` | MD044 |
+| `table` | MD055, MD056, MD058, MD060 |
+| `ul` | MD004, MD005, MD007, MD030, MD032 |
+| `url` | MD034 |
+| `whitespace` | MD009, MD010, MD012, MD027, MD028, MD030, MD037, MD038, MD039 |
+
+<!-- /md-check:keys -->
 
 ## `[per-file."<glob>".<area>]` — per-glob settings
 
@@ -369,6 +521,6 @@ Semantics, area by area:
 - **`render` / `reference`** — a key set here replaces the global value for the matching files, so an engine can be off everywhere except one subtree, or on everywhere except one. A per-file enabled engine still obeys the no-degradation contract: its npm packages are ensured before checking starts.
 - **`content`** — each key set here replaces the global value for the matching files, so `required_titles` can demand headings only these files need, a legacy directory can keep its own storage convention (`[per-file."docs/legacy/*.md".content] line_ending = "crlf"`), and it can be read its own way (`read_encodings = ["utf-8", "gbk"]`).
 - **`lint`** — `select` and severity rule ids set here replace the global value for the matching files; `ignore` patterns add to the global list (`ignore = ["markdownlint"]` keeps the files out of the markdownlint run entirely).
-- **`markdownlint`** — a rule-settings table carrying the keys `[global.markdownlint]` configures rules with (`customRules` and `modulePaths` load code for the whole run and exist only there). A rule id set here replaces the global setting of that id for the matching files only: change a rule's parameters, enable a rule the global table disabled, or disable one it enabled (set the id to `false`). There is no replace mode — the global table always applies underneath.
+- **`markdownlint`** — a rule-settings table carrying the keys `[global.markdownlint]` configures rules with — `default`, `extends`, rule ids, aliases, tags — read with the same checks (`customRules` and `modulePaths` load code for the whole run and exist only there). A key set here replaces the global setting of that key for the matching files only: change a rule's parameters, enable a rule the global table disabled, or disable one it enabled (set the id to `false`). There is no replace mode — the global table always applies underneath.
 
 Every section whose glob matches a file contributes — there is no first-match rule. For scalar keys and tables, a later section's setting replaces an earlier one's; `ignore` patterns accumulate; `markdownlint` rule settings replace one another per rule id. A glob matches a finding's file when it fnmatches any spelling of the path: as md-check displays it (POSIX-normalized), absolute, or relative to the working directory. `*` crosses `/`, as in `[global.files] exclude` — `docs/*.md` also matches `docs/deep/a.md`.

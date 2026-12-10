@@ -107,6 +107,10 @@ ignore = ["MD024"]
 # `customRules`, `modulePaths`. Front matter needs no key: the library's
 # built-in default strips the ---/+++/{ block shapes md-check detects.
 MD013 = { line_length = 100 }
+default = true                  # every rule the table does not name runs
+extends = []                    # no other configuration file is extended
+customRules = []                # custom rule modules, e.g. ["./rules/own.mjs"] (global only)
+modulePaths = []                # directories module references resolve from (global only)
 
 # ---- per-file examples -------------------------------------------------
 # Any area except `files`, same keys as its [global.<area>] counterpart.

@@ -288,7 +288,9 @@ class TestUnknownMarkdownlintKeys:
     def test_a_misspelled_id_stops_the_run_naming_the_near_rules(
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
-        # markdownlint would ignore the key: MD01 disables nothing.
+        # markdownlint would ignore the key: MD01 disables nothing. The rule
+        # set is in the configuration table, so the run stops when the file
+        # is read, before markdownlint starts.
         code, _, err = self.run(
             "[global.markdownlint]\nMD01 = true\n", monkeypatch, runtime_cache, tmp_path, capsys
         )
@@ -296,8 +298,8 @@ class TestUnknownMarkdownlintKeys:
         # Every rule one insertion, deletion, or substitution away: MD001
         # (a zero short) and each MD0n1, MD01n rule (a digit short).
         assert err.endswith(
-            "mdc: config error: markdownlint rule configuration: 'MD01' names no rule, alias, "
-            "or tag — did you mean MD001, MD010 to MD014, MD018 to MD019, MD021, MD031, MD041 "
+            ": global.markdownlint.MD01: 'MD01' names no markdownlint rule, alias, or tag"
+            " — did you mean MD001, MD010 to MD014, MD018 to MD019, MD021, MD031, MD041 "
             "or MD051?\n"
         )
 
@@ -306,6 +308,39 @@ class TestUnknownMarkdownlintKeys:
             "[global.markdownlint]\nMD13 = true\n", monkeypatch, runtime_cache, tmp_path, capsys
         )
         assert "did you mean MD013?" in err
+
+    def test_the_check_runs_even_when_markdownlint_does_not(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # A misspelled key used to be judged only when markdownlint ran; a
+        # run with the layer off, or with no document to lint, never saw it.
+        code, _, err = self.run(
+            "[global.markdownlint]\nMD13 = true\n",
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 2
+        assert "did you mean MD013?" in err
+        assert main(["--no-markdownlint", "--config", str(tmp_path / "config.toml")]) == 2
+        capsys.readouterr()
+
+    def test_an_option_a_rule_does_not_take_stops_the_run(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # The library reads a misspelled option as absent and lints on under
+        # the default; md-check stops before linting.
+        code, out, err = self.run(
+            "[global.markdownlint]\nMD013 = { line_lenght = 100 }\n",
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 2
+        assert out == ""
+        assert "global.markdownlint.MD013: unknown option 'line_lenght' (the rule takes:" in err
 
     def test_a_retired_wrapper_key_names_no_rule(
         self, monkeypatch, runtime_cache, tmp_path, capsys
@@ -319,8 +354,9 @@ class TestUnknownMarkdownlintKeys:
                 capsys,
             )
             assert code == 2
-            assert f"'{key}' names no rule, alias, or tag" in err
+            assert f"'{key}' names no markdownlint rule, alias, or tag" in err
             assert "did you mean" not in err
+            assert "a custom rule's settings need customRules" in err
 
     def test_a_per_file_table_and_an_extends_file_are_covered(
         self, monkeypatch, runtime_cache, tmp_path, capsys
@@ -333,7 +369,9 @@ class TestUnknownMarkdownlintKeys:
             capsys,
         )
         assert code == 2
-        assert "'MD01' names no rule" in err
+        assert "per-file.\"*doc.md\".markdownlint.MD01: 'MD01' names no markdownlint rule" in err
+        # An extends file is read when markdownlint runs: its keys are
+        # judged there.
         (tmp_path / "rules.json").write_text('{"MD01": true}\n', encoding="utf-8")
         code, _, err = self.run(
             '[global.markdownlint]\nextends = "rules.json"\n',
@@ -343,7 +381,7 @@ class TestUnknownMarkdownlintKeys:
             capsys,
         )
         assert code == 2
-        assert "'MD01' names no rule" in err
+        assert "markdownlint rule configuration: 'MD01' names no rule, alias, or tag" in err
 
     def test_rule_names_aliases_and_tags_are_known_keys(
         self, monkeypatch, runtime_cache, tmp_path, capsys

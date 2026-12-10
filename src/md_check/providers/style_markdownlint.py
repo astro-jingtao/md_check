@@ -8,11 +8,13 @@ names, the rule configuration passes as a plain object, and results come
 back under those same names — no generated config files, no file discovery,
 no formatter round-trip. The ``[global.markdownlint]`` settings (rule
 configuration, customRules, modulePaths), overlaid by the matching
-``[per-file]`` tables, reach the library with the semantics they always
-had: module references resolve against the ``.md-check.toml`` directory
-(plus ``modulePaths``), and ``extends`` targets parse as JSONC. A key
-naming no rule, alias, or tag stops the run — the library would ignore it
-(:func:`_reject_unknown_keys`). Front
+``[per-file]`` tables, were checked when the configuration file was read,
+against the rule set the configuration table exports from the library; two
+things only the loaded rules can judge are judged here: a key of an
+``extends`` file naming no rule, alias, or tag, and a key meant for a custom
+rule (:func:`_reject_unknown_keys`) — the library would ignore both.
+Module references resolve against the ``.md-check.toml`` directory (plus
+``modulePaths``), and ``extends`` targets parse as JSONC. Front
 matter needs no setting: the library's built-in default strips the
 ``---``/``+++``/``{`` block shapes md-check itself detects. Project-level
 ``.markdownlint*`` files are not read — the embedded settings are the rule
@@ -47,7 +49,6 @@ from dataclasses import dataclass, field
 from importlib.resources import files
 import json
 from pathlib import Path
-import re
 
 from md_check.config import (
     Config,
@@ -68,7 +69,7 @@ from md_check.finding import (
 )
 from md_check.providers.base import CheckContext
 from md_check.runtime import run_node
-from md_check.util import scratch_dir
+from md_check.util import did_you_mean, scratch_dir
 
 #: markdownlint rules whose fixes rewrite content by design — off for
 #: ``format`` unless ``[format] would_format`` names them: MD010 replaces
@@ -409,7 +410,9 @@ def _reject_unknown_keys(out: dict) -> None:
 
     The library ignores such a key silently (``MD01`` disables nothing), so
     the shim reports them before linting; the error names each key with the
-    rule names one edit away.
+    rule names one edit away. The configuration file's own tables were
+    checked when they were read — what reaches here comes from an ``extends``
+    file or names a custom rule.
     """
     unknown = out.get("unknownKeys")
     if not unknown:
@@ -418,55 +421,9 @@ def _reject_unknown_keys(out: dict) -> None:
     raise ConfigError(
         "markdownlint rule configuration: "
         + "; ".join(
-            f"{key!r} names no rule, alias, or tag{_did_you_mean(key, names)}" for key in unknown
+            f"{key!r} names no rule, alias, or tag{did_you_mean(key, names)}" for key in unknown
         )
     )
-
-
-def _did_you_mean(key: str, names: list[str]) -> str:
-    """The hint for a key naming no rule: the rules one edit away, or none."""
-    upper = key.upper()
-    close = [name for name in names if _one_edit_apart(upper, name.upper())]
-    if not close:
-        return ""
-    return f" — did you mean {_spelled(close)}?"
-
-
-def _one_edit_apart(a: str, b: str) -> bool:
-    """True when one insertion, deletion, or substitution turns ``a`` into ``b``."""
-    if abs(len(a) - len(b)) > 1:
-        return False
-    if len(a) == len(b):
-        return sum(x != y for x, y in zip(a, b, strict=True)) == 1
-    short, long_ = (a, b) if len(a) < len(b) else (b, a)
-    return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
-
-
-_NUMBERED_NAME_RE = re.compile(r"^([A-Z]+\D*?)(\d+)$")
-
-
-def _spelled(names: list[str]) -> str:
-    """Candidate names in words; numbered names in a row run together.
-
-    ``MD01`` is one digit short of ten rules, and ``MD010 to MD019`` says so
-    better than the ten names.
-    """
-    groups: list[str] = []
-    index = 0
-    while index < len(names):
-        last = index
-        match = _NUMBERED_NAME_RE.match(names[index])
-        if match:
-            stem, digits = match.groups()
-            number = int(digits)
-            while (
-                last + 1 < len(names) and names[last + 1] == f"{stem}{number + 1:0{len(digits)}d}"
-            ):
-                last += 1
-                number += 1
-        groups.append(names[index] if last == index else f"{names[index]} to {names[last]}")
-        index = last + 1
-    return ", ".join(groups[:-1]) + " or " + groups[-1] if len(groups) > 1 else groups[0]
 
 
 @dataclass

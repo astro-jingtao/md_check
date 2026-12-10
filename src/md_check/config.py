@@ -19,7 +19,12 @@ that table: a key the table lists is validated by the parser its kind names
 and used when it is present, takes the table's default when it is absent,
 and a key the table does not list stops the run naming the keys that are
 allowed. The dataclasses below take their defaults from the same table.
-``[global.markdownlint]`` is the exception: its keys are markdownlint's own.
+``[global.markdownlint]`` is a section of the table like the others: its
+four keys of its own are declared and read the same way, and every other
+key of its tables — a markdownlint rule's id or alias, or a tag — is read
+against the rule set the table exports from the library, so a misspelled
+rule id, an option a rule does not take, and a value of the wrong type stop
+the run when the file is read.
 """
 
 from __future__ import annotations
@@ -46,14 +51,17 @@ from md_check.finding import (
     rule_admitted,
 )
 from md_check.languages import LanguageEntry, LanguageSyntaxError, parse_entry
-from md_check.schema import SECTIONS, Key, Section
+from md_check.schema import SECTIONS, Key, Option, Rule, Section
+from md_check.util import did_you_mean, with_article
 
 #: File name searched for while walking up from the working directory.
 CONFIG_FILENAME = ".md-check.toml"
 
-#: Sub-tables of ``[global]``: the rule handling (``lint``), one sub-table
-#: per rule family, and ``files``, which selects the documents.
-PER_FILE_SECTION_NAMES = frozenset({"render", "reference", "content", "lint", "markdownlint"})
+#: Sub-tables of ``[global]`` a ``[per-file."<glob>"]`` section can carry:
+#: the configuration table's per-file sections of the first level.
+PER_FILE_SECTION_NAMES = frozenset(
+    path for path, section in SECTIONS.items() if section.per_file and "." not in path
+)
 GLOBAL_SECTION_NAMES = PER_FILE_SECTION_NAMES | {"files"}
 
 #: The any-value of the storage conventions ``[global.content] encoding``
@@ -62,11 +70,13 @@ GLOBAL_SECTION_NAMES = PER_FILE_SECTION_NAMES | {"files"}
 #: with. It is the default — an absent key is this value.
 ANY_VALUE = schema.ANY
 
-#: Keys of a markdownlint table that load code or files for the whole run
+#: Keys of the markdownlint section that load code or files for the whole run
 #: instead of configuring a rule: md-check resolves their paths against the
 #: .md-check.toml directory and hands them to the library as its own
 #: options, so they exist only under ``[global.markdownlint]``.
-MARKDOWNLINT_LOADING_KEYS = frozenset({"customRules", "modulePaths"})
+MARKDOWNLINT_LOADING_KEYS = frozenset(
+    key.name for key in SECTIONS["markdownlint"].keys if key.global_only
+)
 
 #: Keys rejected everywhere a markdownlint table is written, each with the
 #: reason md-check rejects it: md-check owns which files get linted
@@ -372,21 +382,30 @@ class ContentOverrides:
 class MarkdownlintConfig:
     """The markdownlint rule set's settings (``[global.markdownlint]``).
 
-    The table is markdownlint's own configuration written as TOML. Rule ids
-    with their options, ``default``, and ``extends`` sit at its top level
-    and make up ``config`` — what the library reads as its rule
-    configuration. Two keys load code for the whole run and configure no
-    rule: ``custom_rules`` (custom rule modules) and ``module_paths``
-    (directories module references resolve from); their relative paths
-    resolve against the directory of the .md-check.toml they came from —
-    also the anchor module references resolve from at lint time. This table
-    is the rule set's one configuration source: ``.markdownlint*`` files are
-    not read, only warned about when discovered. Keys steering file
-    discovery, fixing, per-file patching, or inline comments are reserved
-    and rejected at load time (``noInlineConfig`` among them — md-check
-    always runs markdownlint's inline comments off and governs suppression
-    itself, through ``md-check-`` directives), and values must be
-    JSON-representable.
+    The table is markdownlint's rule configuration written as TOML, read
+    through the rule set the configuration table exports from the library:
+    a rule's id or alias keys its setting — ``true``, ``false``, or a table
+    of ``enabled`` and the options the rule takes, each checked against the
+    name, type, allowed strings, and bounds the library's schema declares; a
+    tag keys the state of every rule carrying it (``true`` or ``false``).
+    markdownlint's own severity vocabulary (``"error"``/``"warning"`` for a
+    rule or for ``default``, a ``severity`` entry) is rejected — a rule's
+    level is ``[global.lint.severity]``'s to set. A key naming no built-in
+    rule, alias, or tag stops the run when the file is read, unless
+    ``customRules`` loads modules: a custom rule's names are known only once
+    the rules load, so its settings are judged there. ``config`` holds what
+    reaches the library — the rule settings, ``default``, and ``extends``.
+    The two loading keys configure no rule: ``custom_rules`` (custom rule
+    modules) and ``module_paths`` (directories module references resolve
+    from); their relative paths resolve against the directory of the
+    .md-check.toml they came from — also the anchor module references
+    resolve from at lint time. This table is the rule set's one
+    configuration source: ``.markdownlint*`` files are not read, only warned
+    about when discovered. Keys steering file discovery, fixing, per-file
+    patching, or inline comments are reserved and rejected at load time
+    (``noInlineConfig`` among them — md-check always runs markdownlint's
+    inline comments off and governs suppression itself, through ``md-check-``
+    directives), and values must be JSON-representable.
     """
 
     config: dict = field(default_factory=dict)
@@ -758,13 +777,20 @@ def _build(path: Path, raw: dict) -> Config:
     )
     _apply(config.content.frontmatter, content.get("frontmatter", {}))
     _apply(config.lint, _read(path, global_table, "lint"))
-    _build_markdownlint(path, global_table, config)
+    # Whether custom rules are loaded decides what a key naming no built-in
+    # rule may be, in every markdownlint table of the file: a value that is
+    # not a list is left for the section's own reader to reject.
+    custom_rules = _table(path, global_table, "markdownlint", "global").get("customRules", [])
+    has_custom = not isinstance(custom_rules, list) or bool(custom_rules)
+    _apply_markdownlint(
+        config.markdownlint, _read(path, global_table, "markdownlint", has_custom=has_custom)
+    )
     per_file = _table(path, raw, "per-file")
     if not isinstance(per_file, dict):
         msg = f"{path}: [per-file] must be a table of per-glob tables"
         raise ConfigError(msg)
     for glob, entry in per_file.items():
-        config.per_file[glob] = _per_file_section(path, glob, entry)
+        config.per_file[glob] = _per_file_section(path, glob, entry, has_custom)
     return config
 
 
@@ -773,29 +799,46 @@ def _build(path: Path, raw: dict) -> Config:
 TOP_LEVEL_SECTIONS = frozenset({"runtime", "format"})
 
 
-def _read(path: Path, parent: dict, section: str, where: str | None = None) -> dict[str, object]:
+def _read(
+    path: Path, parent: dict, section: str, where: str | None = None, *, has_custom: bool = False
+) -> dict[str, object]:
     """The values a file's table carries for ``section`` of the configuration
     table: one per key present, each validated by its parser. A key the
-    table does not list stops the run naming the keys that are allowed;
-    ``where`` is the TOML location the messages name for a per-file section
+    table does not list stops the run naming the keys that are allowed —
+    unless the section is open (``[global.markdownlint]``), when every
+    further key is read against the rule set instead (:func:`_read_markdownlint_key`,
+    with ``has_custom`` telling whether custom rules are loaded). A key
+    marked global-only is rejected under ``[per-file]``. ``where`` is the
+    TOML location the messages name for a per-file section
     (``per-file."<glob>".render``) — a global table is located by its own
     path."""
     spec = SECTIONS[section]
     location = where or (spec.path if spec.path in TOP_LEVEL_SECTIONS else f"global.{spec.path}")
     table = _table(path, parent, spec.path.rsplit(".", 1)[-1], _parent_of(location))
     known = {key.name for key in spec.keys}
-    unknown = set(table) - known
-    if unknown:
+    unknown = [name for name in table if name not in known]
+    if unknown and spec.open is None:
         label = f"[{location}]" if location in TOP_LEVEL_SECTIONS else location
         msg = (
             f"{path}: {label}: unknown keys {sorted(unknown)} (allowed: {', '.join(sorted(known))})"
         )
         raise ConfigError(msg)
-    return {
+    for key in spec.keys:
+        if key.global_only and where is not None and key.name in table:
+            msg = (
+                f"{path}: {location}.{key.name} loads code for the whole run — "
+                f"declare it under [global.{spec.path}]"
+            )
+            raise ConfigError(msg)
+    values = {
         key.name: PARSERS[key.kind](path, table, spec, key, location)
         for key in spec.keys
         if key.name in table
     }
+    if unknown:
+        read_key = OPEN_READERS[spec.open]
+        values.update((name, read_key(path, table, name, location, has_custom)) for name in unknown)
+    return values
 
 
 def _parent_of(location: str) -> str:
@@ -1133,6 +1176,242 @@ def _parse_read_encodings(
     return result
 
 
+def _parse_markdownlint_default(
+    path: Path, table: dict, section: Section, key: Key, where: str
+) -> bool:
+    """``default``: true or false. markdownlint's severity spellings for it
+    are rejected here as everywhere — a rule's level is not this table's."""
+    value = table[key.name]
+    if not isinstance(value, bool):
+        raise ConfigError(f"{path}: {where}.{key.name}: {_not_a_state(value, 'true or false')}")
+    return value
+
+
+def _parse_markdownlint_extends(
+    path: Path, table: dict, section: Section, key: Key, where: str
+) -> str | list[str]:
+    """``extends``: one configuration file or a list of them, each resolved
+    against the config file's directory; the empty list — the default —
+    extends nothing."""
+    value = table[key.name]
+    if not isinstance(value, str | list):
+        msg = f"{path}: {where}.{key.name} must be a file reference or a list of file references"
+        raise ConfigError(msg)
+    refs = [value] if isinstance(value, str) else _str_list(path, table, key.name, where)
+    at = f"{where}.{key.name}"
+    places = [at] if isinstance(value, str) else [f"{at}[{index}]" for index in range(len(refs))]
+    base = path.parent.resolve()
+    resolved = [
+        _file_ref(path, ref, place, base, "file") for ref, place in zip(refs, places, strict=True)
+    ]
+    return resolved[0] if isinstance(value, str) else resolved
+
+
+def _parse_module_refs(
+    path: Path, table: dict, section: Section, key: Key, where: str
+) -> list[str]:
+    """``customRules``: module references — package names stay as written,
+    paths resolve against the config file's directory."""
+    at = f"{where}.{key.name}"
+    refs = _str_list(path, table, key.name, where)
+    return [
+        _module_ref(path, ref, f"{at}[{index}]", path.parent.resolve())
+        for index, ref in enumerate(refs)
+    ]
+
+
+def _parse_file_refs(path: Path, table: dict, section: Section, key: Key, where: str) -> list[str]:
+    """``modulePaths``: directories module references resolve from, resolved
+    against the config file's directory."""
+    at = f"{where}.{key.name}"
+    refs = _str_list(path, table, key.name, where)
+    return [
+        _file_ref(path, ref, f"{at}[{index}]", path.parent.resolve(), "directory")
+        for index, ref in enumerate(refs)
+    ]
+
+
+def _file_ref(path: Path, ref: str, at: str, base: Path, what: str) -> str:
+    """One non-empty file reference, resolved against ``base``."""
+    if not ref.strip():
+        msg = f"{path}: {at}: names no {what}"
+        raise ConfigError(msg)
+    return _resolve_file_ref(ref, base)
+
+
+def _module_ref(path: Path, ref: str, at: str, base: Path) -> str:
+    """One non-empty module reference, resolved like the shim resolves it."""
+    if not ref.strip():
+        msg = f"{path}: {at}: names no module"
+        raise ConfigError(msg)
+    return _resolve_module_ref(ref, base)
+
+
+def _read_markdownlint_key(
+    path: Path, table: dict, name: str, location: str, has_custom: bool
+) -> object:
+    """One key of a markdownlint table beyond the section's own: a rule's
+    setting by its id or an alias, or the state of every rule carrying a
+    tag. A key naming no built-in rule, alias, or tag stops the run here
+    unless ``customRules`` loads modules — a custom rule is not loaded yet,
+    so its setting's shape is checked and its names are judged when the
+    rules load."""
+    reason = _MARKDOWNLINT_RESERVED_REASONS.get(name)
+    if reason is not None:
+        raise ConfigError(f"{path}: {location}.{name} is reserved by md-check: {reason}")
+    value = table[name]
+    at = f"{location}.{name}"
+    if (rule := schema.rule_named(name)) is not None:
+        return _rule_setting(path, rule, value, at)
+    if schema.tag_named(name) is not None:
+        if not isinstance(value, bool):
+            reason = (
+                "true or false: a tag turns its rules on or off, options go under a rule's own id"
+            )
+            raise ConfigError(f"{path}: {at}: {_not_a_state(value, reason)}")
+        return value
+    if not has_custom:
+        hint = did_you_mean(name, schema.MARKDOWNLINT_VOCABULARY)
+        if not hint:
+            hint = " — a custom rule's settings need customRules under [global.markdownlint]"
+        msg = f"{path}: {at}: {name!r} names no markdownlint rule, alias, or tag{hint}"
+        raise ConfigError(msg)
+    return _custom_rule_setting(path, value, at)
+
+
+def _rule_setting(path: Path, rule: Rule, value: object, at: str) -> object:
+    """A rule's setting: ``true``, ``false``, or a table of ``enabled`` and
+    the rule's options — each option checked against its declaration (its
+    name, its type, its allowed strings, its bounds, its array's items)."""
+    if isinstance(value, bool):
+        return value
+    if not isinstance(value, dict):
+        _validate_jsonish(path, value, at)
+        raise ConfigError(f"{path}: {at}: {_not_a_state(value, _RULE_TAKES)}")
+    _validate_jsonish(path, value, at)
+    settings = {}
+    for name, item in value.items():
+        if name == "severity":
+            raise ConfigError(f"{path}: {at}.severity {_SEVERITY_IS_RESERVED} ({rule.id})")
+        if name == "enabled":
+            if not isinstance(item, bool):
+                msg = f"{path}: {at}.enabled must be a boolean"
+                raise ConfigError(msg)
+        else:
+            _check_option(path, rule, name, item, at)
+        settings[name] = item
+    return settings
+
+
+#: What a rule's setting takes, for the messages of a value that is none of it.
+_RULE_TAKES = "true, false, or a table of the rule's options"
+
+#: Why markdownlint's ``severity`` key is not accepted, for the messages.
+_SEVERITY_IS_RESERVED = (
+    "is markdownlint's severity key; a rule's level is [global.lint.severity]'s to set"
+)
+
+
+def _custom_rule_setting(path: Path, value: object, at: str) -> object:
+    """A custom rule's setting: the shape of a rule's setting — the rule's
+    names and options are judged when the rules load."""
+    if isinstance(value, bool):
+        return value
+    if not isinstance(value, dict):
+        _validate_jsonish(path, value, at)
+        raise ConfigError(f"{path}: {at}: {_not_a_state(value, _RULE_TAKES)}")
+    _validate_jsonish(path, value, at)
+    if "severity" in value:
+        raise ConfigError(f"{path}: {at}.severity {_SEVERITY_IS_RESERVED}")
+    if "enabled" in value and not isinstance(value["enabled"], bool):
+        msg = f"{path}: {at}.enabled must be a boolean"
+        raise ConfigError(msg)
+    return dict(value)
+
+
+def _check_option(path: Path, rule: Rule, name: str, value: object, at: str) -> None:
+    """One entry of a rule's settings against the option it names: a name
+    the rule takes, a value of a type the option admits — within its
+    allowed strings, its integer bounds, and its array's element type."""
+    option = rule.option(name)
+    if option is None:
+        names = sorted(each.name for each in rule.options)
+        takes = f"the rule takes: {', '.join(names)}" if names else "the rule takes no options"
+        msg = f"{path}: {at}: unknown option {name!r} ({takes}){did_you_mean(name, names)}"
+        raise ConfigError(msg)
+    kind = _json_kind(value)
+    if kind not in option.types:
+        expected = " or ".join(with_article(each) for each in option.types)
+        msg = f"{path}: {at}.{name} must be {expected}, not {with_article(kind)}"
+        raise ConfigError(msg)
+    if option.enum and value not in option.enum:
+        msg = (
+            f"{path}: {at}.{name}: {value!r} is not one of {', '.join(option.enum)}"
+            f"{did_you_mean(str(value), option.enum)}"
+        )
+        raise ConfigError(msg)
+    if kind == "integer":
+        _check_integer(path, option, value, f"{at}.{name}")
+    if kind == "array":
+        _check_items(path, option, value, f"{at}.{name}")
+
+
+def _check_integer(path: Path, option: Option, value: int, at: str) -> None:
+    """An integer option's value within the bounds the option declares."""
+    if option.minimum is not None and value < option.minimum:
+        msg = f"{path}: {at} must be >= {option.minimum}"
+        raise ConfigError(msg)
+    if option.maximum is not None and value > option.maximum:
+        msg = f"{path}: {at} must be <= {option.maximum}"
+        raise ConfigError(msg)
+
+
+def _check_items(path: Path, option: Option, value: list, at: str) -> None:
+    """An array option's items: each of the element type the option
+    declares and, where it declares one, matching its pattern."""
+    for index, item in enumerate(value):
+        if _json_kind(item) != option.items:
+            msg = f"{path}: {at}[{index}] must be {with_article(option.items)}"
+            raise ConfigError(msg)
+        if option.pattern and not re.fullmatch(option.pattern, item):
+            msg = f"{path}: {at}[{index}]: {item!r} does not match {option.pattern}"
+            raise ConfigError(msg)
+
+
+#: The JSON type name of each TOML value type, in the order that matters
+#: (a bool is an int in Python; it is a boolean in JSON).
+_JSON_KINDS = (
+    (bool, "boolean"),
+    (int, "integer"),
+    (float, "number"),
+    (str, "string"),
+    (list, "array"),
+    (dict, "object"),
+)
+
+
+def _json_kind(value: object) -> str:
+    """The JSON type name of a value; one JSON cannot spell keeps the name
+    of its Python type."""
+    for kind, name in _JSON_KINDS:
+        if isinstance(value, kind):
+            return name
+    return type(value).__name__
+
+
+def _not_a_state(value: object, takes: str) -> str:
+    """Why ``value`` is not a rule's state: markdownlint's own severity
+    spelling (a rule's level is ``[global.lint.severity]``'s to set), or a
+    value of a type the place does not take."""
+    if isinstance(value, str) and value in ("error", "warning"):
+        return (
+            f"{value!r} is markdownlint's severity spelling; a rule's level is "
+            '[global.lint.severity]\'s to set ("markdownlint.MD013" = "error")'
+            f" — {takes}"
+        )
+    return f"must be {takes}, not {with_article(_json_kind(value))}"
+
+
 PARSERS: dict[str, _Parse] = {
     "bool": _parse_bool,
     "int": _parse_int,
@@ -1149,50 +1428,27 @@ PARSERS: dict[str, _Parse] = {
     "encoding": _parse_encoding,
     "read-encodings": _parse_read_encodings,
     "line-ending": _parse_enum,
+    "markdownlint-default": _parse_markdownlint_default,
+    "markdownlint-extends": _parse_markdownlint_extends,
+    "module-refs": _parse_module_refs,
+    "file-refs": _parse_file_refs,
+}
+
+#: The readers of an open section's further keys, by the section's ``open`` name.
+OPEN_READERS: dict[str, Callable[[Path, dict, str, str, bool], object]] = {
+    "markdownlint": _read_markdownlint_key,
 }
 
 
-def _build_markdownlint(path: Path, global_table: dict, config: Config) -> None:
-    """Validate and apply the [global.markdownlint] section."""
-    table = _table(path, global_table, "markdownlint", "global")
-    where = "global.markdownlint"
-    settings = _markdownlint_table(path, table, where)
-    for key in sorted(MARKDOWNLINT_LOADING_KEYS):
-        if key in settings and not isinstance(settings[key], list):
-            raise ConfigError(f"{path}: {where}.{key} must be a list")
-    _resolve_markdownlint_paths(settings, path.parent.resolve())
-    config.markdownlint.config = {
-        key: value for key, value in settings.items() if key not in MARKDOWNLINT_LOADING_KEYS
+def _apply_markdownlint(config: MarkdownlintConfig, values: dict[str, object]) -> None:
+    """The ``[global.markdownlint]`` table as read, split: the two keys that
+    load code go to their fields, everything else is the rule configuration
+    the library reads."""
+    config.custom_rules = values.get("customRules", [])
+    config.module_paths = values.get("modulePaths", [])
+    config.config = {
+        name: value for name, value in values.items() if name not in MARKDOWNLINT_LOADING_KEYS
     }
-    config.markdownlint.custom_rules = settings.get("customRules", [])
-    config.markdownlint.module_paths = settings.get("modulePaths", [])
-
-
-def _markdownlint_table(path: Path, table: dict, where: str, *, loading: bool = True) -> dict:
-    """Validate one markdownlint table — a rule configuration written as
-    TOML — and return a copy of it.
-
-    Every key but the loading ones configures a rule and reaches markdownlint
-    as written, so md-check vouches only for what it knows: a reserved key
-    is rejected with the md-check job that owns it, and — with ``loading``
-    false, under ``[per-file]`` — a key that loads code for the whole run.
-    Values must be JSON-representable. Whether a key names a rule, an
-    alias, or a tag is judged when the rules are loaded, in the shim
-    (:func:`md_check.providers.style_markdownlint._reject_unknown_keys`):
-    a key naming none of them stops the run there.
-    """
-    for key in table:
-        reason = _MARKDOWNLINT_RESERVED_REASONS.get(key)
-        if reason is not None:
-            raise ConfigError(f"{path}: {where}.{key} is reserved by md-check: {reason}")
-        if not loading and key in MARKDOWNLINT_LOADING_KEYS:
-            raise ConfigError(
-                f"{path}: {where}.{key} loads code for the whole run — "
-                "declare it under [global.markdownlint]"
-            )
-    settings = dict(table)
-    _validate_jsonish(path, settings, where)
-    return settings
 
 
 def _validate_jsonish(path: Path, value: object, where: str) -> None:
@@ -1220,32 +1476,6 @@ def _validate_jsonish(path: Path, value: object, where: str) -> None:
     raise ConfigError(f"{path}: {where}: {type(value).__name__} value is not representable in JSON")
 
 
-def _resolve_markdownlint_paths(settings: dict, base: Path) -> None:
-    """Absolutize the documented path-bearing markdownlint keys.
-
-    Keys whose values resolve relative to the config file they came from
-    (``customRules``, ``modulePaths``, ``extends``) are rewritten against
-    ``base`` — the config file's directory, the same anchor the shim
-    resolves module references from, so relative spellings keep one meaning.
-    Everything else passes through untouched.
-    """
-    settings["customRules"] = [
-        _resolve_module_ref(ref, base) if isinstance(ref, str) else ref
-        for ref in settings.get("customRules", [])
-    ]
-    settings["modulePaths"] = [
-        _resolve_file_ref(ref, base) if isinstance(ref, str) else ref
-        for ref in settings.get("modulePaths", [])
-    ]
-    extends = settings.get("extends")
-    if isinstance(extends, str):
-        settings["extends"] = _resolve_file_ref(extends, base)
-    elif isinstance(extends, list):
-        settings["extends"] = [
-            _resolve_file_ref(ref, base) if isinstance(ref, str) else ref for ref in extends
-        ]
-
-
 def _resolve_file_ref(ref: str, base: Path) -> str:
     """Resolve a file reference against the config directory."""
     return ref if _is_absolute_ref(ref) else (base / ref).as_posix()
@@ -1271,7 +1501,7 @@ def _is_absolute_ref(ref: str) -> bool:
     return ref.startswith(("/", "\\")) or _WINDOWS_DRIVE_RE.match(ref) is not None
 
 
-def _per_file_section(path: Path, glob: str, entry: object) -> PerFileRules:
+def _per_file_section(path: Path, glob: str, entry: object, has_custom: bool) -> PerFileRules:
     """Parse one ``[per-file."<glob>"]`` table into PerFileRules."""
     where = f'per-file."{glob}"'
     if not isinstance(entry, dict):
@@ -1306,11 +1536,10 @@ def _per_file_section(path: Path, glob: str, entry: object) -> PerFileRules:
             severity=values.get("severity", {}),
         )
     if "markdownlint" in entry:
-        table = entry["markdownlint"]
-        if not isinstance(table, dict):
-            raise ConfigError(f"{path}: {where}.markdownlint must be a table of rule settings")
         rules.markdownlint = MarkdownlintOverrides(
-            config=_markdownlint_table(path, table, f"{where}.markdownlint", loading=False)
+            config=_read(
+                path, entry, "markdownlint", f"{where}.markdownlint", has_custom=has_custom
+            )
         )
     return rules
 

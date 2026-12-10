@@ -147,17 +147,20 @@ class TestExportedPart:
 
 
 class TestGeneratedEntries:
+    def test_every_generated_block_is_documented(self):
+        # config.md carries one block per renderer: each section's key entries
+        # and the table of markdownlint's rule options.
+        text = CONFIG_MD.read_text(encoding="utf-8")
+        documented = set(re.findall(re.escape("<!-- md-check:keys ") + r"([\w.]+)" + " -->", text))
+        # A sub-table's keys render inside its parent's block.
+        assert documented == set(DOCUMENTED) | {"markdownlint.options"}
+
     @pytest.mark.parametrize("section", DOCUMENTED)
     def test_documented_entry_is_current(self, section):
         # The key entries in docs/config.md are the table rendered: editing
         # the table without regenerating fails here.
         text = CONFIG_MD.read_text(encoding="utf-8")
         assert render_block(section) in text, f"run python -m md_check.schema ({section})"
-
-    def test_every_section_is_documented(self):
-        text = CONFIG_MD.read_text(encoding="utf-8")
-        documented = set(re.findall(re.escape("<!-- md-check:keys ") + r"([\w.]+)" + " -->", text))
-        assert documented == set(DOCUMENTED)
 
     def test_entries_carry_default_values_and_meanings(self):
         entry = render_keys("render")

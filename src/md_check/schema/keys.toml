@@ -542,3 +542,76 @@ placeholder = true
 spelling = "\"<rule id>\" = \"info\""
 meaning = "the rule's findings are informational"
 placeholder = true
+
+[[sections]]
+path = "markdownlint"
+title = "markdownlint rule settings"
+# Every other key of this section names a markdownlint rule, an alias of
+# one, or a tag — the vocabulary schema/markdownlint.toml exports from the
+# library. customRules and modulePaths exist only under [global.markdownlint].
+open = "markdownlint"
+
+[[sections.keys]]
+name = "default"
+kind = "markdownlint-default"
+default = true
+notes = [
+    "The switch for every rule the table does not name; a rule the table names is governed by its own setting alone.",
+    "A rule this switch turns off stays off when it is given options: `default = false` with `MD009 = { br_spaces = 2 }` leaves MD009 off — turning it back on takes `MD009 = true` or `enabled = true` next to the options.",
+]
+
+[[sections.keys.allowed]]
+spelling = true
+meaning = "every rule the table does not name runs with the options it reads by default"
+
+[[sections.keys.allowed]]
+spelling = false
+meaning = "every rule the table does not name is off, until its own setting turns it on"
+
+[[sections.keys]]
+name = "extends"
+kind = "markdownlint-extends"
+default = []
+notes = [
+    "The extended file's settings come under this table's: a key this table sets replaces the extended file's setting for that key, and a key only the extended file sets applies as written. The library merges one level — an `extends` inside the extended file is not followed.",
+    "The extended file is JSON or JSONC; its keys are checked where it is read, when markdownlint runs. Relative paths resolve against the directory of the .md-check.toml.",
+]
+
+[[sections.keys.allowed]]
+spelling = []
+meaning = "no file is extended"
+
+[[sections.keys.allowed]]
+spelling = "\"<file>\""
+meaning = "one configuration file, for example `markdownlint.jsonc`"
+placeholder = true
+
+[[sections.keys.allowed]]
+spelling = "[\"<file>\", …]"
+meaning = "several configuration files, merged in order"
+placeholder = true
+
+[[sections.keys]]
+name = "customRules"
+kind = "module-refs"
+default = []
+global_only = true
+notes = [
+    "A custom rule must declare a parser (`\"micromark\"`) — markdownlint's rules parse with micromark, and rules written for markdown-it (parser undefined) are not supported: they stop the markdownlint run with a visible error. While this key names modules, a key of this section may name one of the custom rules they export; those names are checked when the rules load.",
+]
+
+[[sections.keys.allowed]]
+spelling = "[\"<module>\", …]"
+meaning = "module references — paths relative to the .md-check.toml, or package names — each exporting one custom rule or several"
+placeholder = true
+
+[[sections.keys]]
+name = "modulePaths"
+kind = "file-refs"
+default = []
+global_only = true
+
+[[sections.keys.allowed]]
+spelling = "[\"<directory>\", …]"
+meaning = "extra directories module references resolve from, after the directory of the .md-check.toml"
+placeholder = true

@@ -5,7 +5,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+import re
 import tempfile
+
+_NUMBERED_NAME_RE = re.compile(r"^([A-Z]+\D*?)(\d+)$")
 
 
 def joined(names: Iterable[str]) -> str:
@@ -16,6 +19,56 @@ def joined(names: Iterable[str]) -> str:
         return "".join(names)
     separator = " and " if len(names) == 2 else ", and "
     return ", ".join(names[:-1]) + separator + names[-1]
+
+
+def with_article(kind: str) -> str:
+    """A type name with its article: ``an integer``, ``a string``."""
+    return f"an {kind}" if kind[0] in "aeiou" else f"a {kind}"
+
+
+def one_edit_apart(a: str, b: str) -> bool:
+    """True when one insertion, deletion, or substitution turns ``a`` into ``b``."""
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b, strict=True)) == 1
+    short, long_ = (a, b) if len(a) < len(b) else (b, a)
+    return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
+
+
+def spelled(names: list[str]) -> str:
+    """Candidate names in words; numbered names in a row run together.
+
+    ``MD01`` is one digit short of ten rules, and ``MD010 to MD019`` says so
+    better than the ten names.
+    """
+    groups: list[str] = []
+    index = 0
+    while index < len(names):
+        last = index
+        match = _NUMBERED_NAME_RE.match(names[index])
+        if match:
+            stem, digits = match.groups()
+            number = int(digits)
+            while (
+                last + 1 < len(names) and names[last + 1] == f"{stem}{number + 1:0{len(digits)}d}"
+            ):
+                last += 1
+                number += 1
+        groups.append(names[index] if last == index else f"{names[index]} to {names[last]}")
+        index = last + 1
+    return ", ".join(groups[:-1]) + " or " + groups[-1] if len(groups) > 1 else groups[0]
+
+
+def did_you_mean(name: str, candidates: Iterable[str]) -> str:
+    """The hint for a name that matches none of ``candidates``: the ones one
+    edit away (insertion, deletion, or substitution, case left aside), or no
+    text when none is."""
+    upper = name.upper()
+    close = sorted({c for c in candidates if one_edit_apart(upper, c.upper())})
+    if not close:
+        return ""
+    return f" — did you mean {spelled(close)}?"
 
 
 @contextmanager

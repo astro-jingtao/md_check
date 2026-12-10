@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 import pytest
 
@@ -434,7 +435,12 @@ class TestExampleFile:
         assert config.content.required_titles == [RequiredTitle(title="Usage", level=2)]
         assert config.lint.ignore == ["MD024"]
         assert config.lint.severity == {"reference.anchor-missing": "error"}
-        assert config.markdownlint.config == {"MD013": {"line_length": 100}}
+        assert config.markdownlint.config == {
+            "MD013": {"line_length": 100},
+            "default": True,
+            "extends": [],
+        }
+        assert (config.markdownlint.custom_rules, config.markdownlint.module_paths) == ([], [])
         for area in ("lint", "markdownlint", "content", "render", "reference"):
             assert any(getattr(entry, area) is not None for entry in config.per_file.values())
 
@@ -511,7 +517,10 @@ class TestInvalidValues:
             ('[per-file."x.md"]\nignore = ["MD013"]\n', "unknown keys"),
             ('[per-file."x.md".lint]\nignore = "MD013"\n', "list of strings"),
             ('[per-file."x.md".lint]\nignor = ["MD013"]\n', "unknown keys"),
-            ('[per-file."x.md"]\nmarkdownlint = "MD040"\n', "table of rule settings"),
+            (
+                '[per-file."x.md"]\nmarkdownlint = "MD040"\n',
+                'per-file."x.md".markdownlint must be a table',
+            ),
             ('[per-file."x.md".markdownlint]\nMD013 = 1979-05-27\n', "representable in JSON"),
             (
                 '[per-file."x.md".markdownlint]\ncustomRules = ["./rule.mjs"]\n',
@@ -660,6 +669,40 @@ class TestMarkdownlintEmbed:
         extends = config.markdownlint.config["extends"]
         assert extends == [absolute, (tmp_path / "shared.json").resolve().as_posix()]
 
+    def test_extends_empty_list_is_the_written_default(self, tmp_path):
+        # An absent extends and extends = [] mean the same thing: nothing is
+        # extended. An empty entry names no file.
+        assert load(tmp_path, "[global.markdownlint]\n").markdownlint.config == {}
+        assert load(tmp_path, "[global.markdownlint]\nextends = []\n").markdownlint.config == {
+            "extends": []
+        }
+        with pytest.raises(ConfigError, match=r"global\.markdownlint\.extends\[0\]: names no file"):
+            load(tmp_path, '[global.markdownlint]\nextends = [""]\n')
+        with pytest.raises(ConfigError, match=r"global\.markdownlint\.extends: names no file"):
+            load(tmp_path, '[global.markdownlint]\nextends = ""\n')
+
+    @pytest.mark.parametrize(
+        ("toml_text", "fragment"),
+        [
+            (
+                "[global.markdownlint]\nextends = 3\n",
+                "must be a file reference or a list of file references",
+            ),
+            ("[global.markdownlint]\nextends = [3]\n", "must be a list of strings"),
+            ('[global.markdownlint]\nmodulePaths = [""]\n', "modulePaths[0]: names no directory"),
+            ('[global.markdownlint]\ncustomRules = [""]\n', "customRules[0]: names no module"),
+            ("[global.markdownlint]\ncustomRules = [3]\n", "must be a list of strings"),
+            (
+                '[per-file."x.md".markdownlint]\nmodulePaths = ["node_modules"]\n',
+                "modulePaths loads code for the whole run — declare it under [global.markdownlint]",
+            ),
+            ("[global.markdownlint]\nMD025 = 1979-05-27T12:00:00Z\n", "not representable in JSON"),
+        ],
+    )
+    def test_invalid_loading_keys_and_values(self, tmp_path, toml_text, fragment):
+        with pytest.raises(ConfigError, match=re.escape(fragment)):
+            load(tmp_path, toml_text)
+
     def test_per_file_markdownlint_round_trips_and_layers_onto_the_base(self, tmp_path):
         config = load(
             tmp_path,
@@ -736,14 +779,148 @@ class TestMarkdownlintEmbed:
             with pytest.raises(ConfigError, match="reserved"):
                 load(tmp_path, f"[global.markdownlint]\n{key} = true\n")
 
-    def test_any_other_key_passes_through_to_the_rules(self, tmp_path):
-        # Whether a key names a rule is judged once the rules load — a
-        # custom rule's name cannot be told from a misspelling before that
-        # (tests/test_integration.py covers the rejection).
-        config = load(tmp_path, "[global.markdownlint]\ntitlecase = { keep_whitespace = true }\n")
+    def test_a_key_naming_no_rule_is_rejected_at_load_unless_custom_rules_are_declared(
+        self, tmp_path
+    ):
+        # The rule set is in the configuration table, so a key naming no
+        # built-in rule, alias, or tag stops the run when the file is read.
+        # With customRules declared the key may name a custom rule, whose
+        # names are known only when the rules load (tests/test_integration.py
+        # covers the rejection there).
+        with pytest.raises(ConfigError, match=r"'titlecase' names no markdownlint rule"):
+            load(tmp_path, "[global.markdownlint]\ntitlecase = { keep_whitespace = true }\n")
+        with pytest.raises(
+            ConfigError, match="'noBanner' names no markdownlint rule, alias, or tag"
+        ):
+            load(tmp_path, "[global.markdownlint]\nnoBanner = true\n")
+        # An empty customRules loads nothing: no key may name a custom rule.
+        with pytest.raises(ConfigError, match=r"'MD999' names no markdownlint rule"):
+            load(tmp_path, "[global.markdownlint]\ncustomRules = []\nMD999 = true\n")
+        config = load(
+            tmp_path,
+            '[global.markdownlint]\ncustomRules = ["./titlecase.mjs"]\n'
+            "titlecase = { keep_whitespace = true }\n",
+        )
         assert config.markdownlint.config == {"titlecase": {"keep_whitespace": True}}
-        config = load(tmp_path, "[global.markdownlint]\nnoBanner = true\n")
-        assert config.markdownlint.config == {"noBanner": True}
+
+    def test_a_near_miss_names_what_was_meant(self, tmp_path):
+        # One insertion, deletion, or substitution away: the id, or the alias.
+        with pytest.raises(ConfigError, match=r"'MD13'.* — did you mean MD013\?"):
+            load(tmp_path, "[global.markdownlint]\nMD13 = true\n")
+        with pytest.raises(ConfigError, match=r"did you mean no-trailing-spaces\?"):
+            load(tmp_path, "[global.markdownlint]\nno-traling-spaces = true\n")
+
+    @pytest.mark.parametrize(
+        ("toml_text", "fragment"),
+        [
+            (
+                "[global.markdownlint]\nMD013 = { line_lenght = 100 }\n",
+                "unknown option 'line_lenght' (the rule takes: code_block_line_length, code_blocks, "
+                "heading_line_length, headings, line_length, stern, strict, tables)",
+            ),
+            (
+                "[global.markdownlint]\nMD013 = { tabless = true }\n",
+                "unknown option 'tabless' (the rule takes: code_block_line_length, code_blocks, "
+                "heading_line_length, headings, line_length, stern, strict, tables)"
+                " — did you mean tables?",
+            ),
+            (
+                '[global.markdownlint]\nMD013 = { line_length = "100" }\n',
+                "MD013.line_length must be an integer, not a string",
+            ),
+            (
+                '[global.markdownlint]\nMD003 = { style = "atxclosed" }\n',
+                "'atxclosed' is not one of consistent, atx, atx_closed, setext, setext_with_atx, "
+                "setext_with_atx_closed — did you mean atx_closed?",
+            ),
+            (
+                "[global.markdownlint]\nMD013 = { line_length = 0 }\n",
+                "MD013.line_length must be >= 1",
+            ),
+            (
+                "[global.markdownlint.MD013]\nline_length = 100\nstern = 1\n",
+                "MD013.stern must be a boolean, not an integer",
+            ),
+            (
+                "[global.markdownlint]\nMD040 = { allowed_languages = [3] }\n",
+                "MD040.allowed_languages[0] must be a string",
+            ),
+            (
+                '[global.markdownlint]\nMD043 = { headings = ["Heading"] }\n',
+                "MD043.headings[0]: 'Heading' does not match",
+            ),
+            (
+                "[global.markdownlint]\nMD047 = { foo = true }\n",
+                "unknown option 'foo' (the rule takes no options)",
+            ),
+            ("[global.markdownlint]\nMD013 = { enabled = 1 }\n", "MD013.enabled must be a boolean"),
+            (
+                '[per-file."x.md".markdownlint]\nMD013 = { line_lenght = 2 }\n',
+                "unknown option 'line_lenght'",
+            ),
+        ],
+    )
+    def test_an_option_a_rule_does_not_take_stops_the_run(self, tmp_path, toml_text, fragment):
+        # The library never checks a rule's options — a misspelled option
+        # silently reads as absent there; md-check reads them against the
+        # rule set the table exports.
+        with pytest.raises(ConfigError, match=re.escape(fragment)):
+            load(tmp_path, toml_text)
+
+    @pytest.mark.parametrize(
+        "toml_text",
+        [
+            "[global.markdownlint]\nMD013 = { line_length = 100 }\n",
+            "[global.markdownlint]\nline-length = { line_length = 100 }\n",
+            "[global.markdownlint.MD013]\nline_length = 100\n",
+        ],
+    )
+    def test_a_rules_options_are_read_by_id_or_alias(self, tmp_path, toml_text):
+        config = load(tmp_path, toml_text)
+        (value,) = config.markdownlint.config.values()
+        assert value == {"line_length": 100}
+
+    @pytest.mark.parametrize(
+        ("toml_text", "fragment"),
+        [
+            (
+                '[global.markdownlint]\nMD013 = "error"\n',
+                "'error' is markdownlint's severity spelling",
+            ),
+            (
+                '[global.markdownlint]\nMD013 = { severity = "warning" }\n',
+                "MD013.severity is markdownlint's severity key; a rule's level is "
+                "[global.lint.severity]'s to set",
+            ),
+            (
+                '[global.markdownlint]\ndefault = "warning"\n',
+                "'warning' is markdownlint's severity spelling",
+            ),
+            (
+                '[global.markdownlint]\nwhitespace = "error"\n',
+                "'error' is markdownlint's severity spelling",
+            ),
+            (
+                "[global.markdownlint]\nwhitespace = { br_spaces = 2 }\n",
+                "must be true or false: a tag turns its rules on or off",
+            ),
+        ],
+    )
+    def test_markdownlints_severity_vocabulary_is_rejected(self, tmp_path, toml_text, fragment):
+        # md-check maps every markdownlint finding to warn and re-levels
+        # through [global.lint.severity]; the library's own severity spellings
+        # would be accepted here and change nothing.
+        with pytest.raises(ConfigError, match=re.escape(fragment)):
+            load(tmp_path, toml_text)
+
+    def test_a_tag_is_read_case_insensitively_and_per_file(self, tmp_path):
+        config = load(
+            tmp_path,
+            "[global.markdownlint]\nwhitespace = false\n"
+            '[per-file."x.md".markdownlint]\nWhitespace = true\n',
+        )
+        assert config.markdownlint.config == {"whitespace": False}
+        assert config.per_file["x.md"].markdownlint.config == {"Whitespace": True}
 
     def test_toml_date_rejected(self, tmp_path):
         with pytest.raises(ConfigError, match="not representable in JSON"):

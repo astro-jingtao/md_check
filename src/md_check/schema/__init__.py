@@ -18,12 +18,15 @@ values are the ones the code applies.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import partial
 from importlib.resources import files
 import re
 import tomllib
 from typing import Any
+
+from md_check.util import with_article
 
 __all__ = [
     "ANY",
@@ -32,6 +35,7 @@ __all__ = [
     "MARKDOWNLINT_RULES",
     "MARKDOWNLINT_TAGS",
     "MARKDOWNLINT_VERSION",
+    "MARKDOWNLINT_VOCABULARY",
     "SECTIONS",
     "Key",
     "Option",
@@ -93,7 +97,8 @@ class Key:
     in the dataclass the section reads into as in the document; ``allowed``
     lists what the key accepts, each spelling with its meaning; ``notes``
     carries what is true of the key beyond its values; ``minimum`` bounds an
-    integer.
+    integer; ``global_only`` marks a key that cannot appear under
+    ``[per-file]``.
     """
 
     name: str
@@ -102,6 +107,7 @@ class Key:
     allowed: tuple[Value, ...]
     notes: tuple[str, ...] = ()
     minimum: int | None = None
+    global_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -111,13 +117,16 @@ class Section:
     ``path`` is the TOML path under ``[global]`` spelling (``render``,
     ``reference.url``); the ``[global.]`` prefix and a ``[per-file."<glob>".]``
     prefix both address it. A section with ``per_file`` false exists only at
-    the top level of the file.
+    the top level of the file. ``open`` names a key space beyond the section's
+    own keys — every further key of the file's table is read against it
+    (``markdownlint``: the rule set the exported part of the table holds).
     """
 
     path: str
     title: str
     keys: tuple[Key, ...]
     per_file: bool = True
+    open: str | None = None
 
 
 @dataclass(frozen=True)
@@ -155,6 +164,13 @@ class Rule:
     tags: tuple[str, ...] = ()
     options: tuple[Option, ...] = ()
 
+    def option(self, name: str) -> Option | None:
+        """The option the rule takes under ``name``; None when it takes none so named."""
+        for option in self.options:
+            if option.name == name:
+                return option
+        return None
+
 
 def _read_table(name: str) -> dict:
     """One data file of the table, parsed."""
@@ -187,7 +203,7 @@ def _load_values(rows: list[dict], where: str) -> tuple[Value, ...]:
 def _load_key(row: dict, shared: dict[str, tuple[Value, ...]], where: str) -> Key:
     fields = _fields(
         row,
-        ("name", "kind", "default", "allowed", "notes", "minimum"),
+        ("name", "kind", "default", "allowed", "notes", "minimum", "global_only"),
         f"{where}.{row.get('name')}",
     )
     allowed = fields.get("allowed", [])
@@ -206,17 +222,21 @@ def _load_key(row: dict, shared: dict[str, tuple[Value, ...]], where: str) -> Ke
         allowed=allowed,
         notes=tuple(fields.get("notes", ())),
         minimum=fields.get("minimum"),
+        global_only=fields.get("global_only", False),
     )
 
 
 def _load_section(row: dict, shared: dict[str, tuple[Value, ...]]) -> Section:
-    fields = _fields(row, ("path", "title", "per_file", "keys"), f"section {row.get('path')}")
+    fields = _fields(
+        row, ("path", "title", "per_file", "open", "keys"), f"section {row.get('path')}"
+    )
     where = f"section {fields['path']}.keys"
     return Section(
         path=fields["path"],
         title=fields["title"],
         keys=tuple(_load_key(key, shared, where) for key in fields["keys"]),
         per_file=fields.get("per_file", True),
+        open=fields.get("open"),
     )
 
 
@@ -296,6 +316,18 @@ def _load_markdownlint() -> tuple[str, dict[str, Rule], dict[str, str], dict[str
 
 MARKDOWNLINT_VERSION, MARKDOWNLINT_RULES, MARKDOWNLINT_NAMES, MARKDOWNLINT_TAGS = (
     _load_markdownlint()
+)
+
+#: Every key a markdownlint table accepts for a rule's setting, as the
+#: library spells it: the rule ids, their aliases, and the tags.
+MARKDOWNLINT_VOCABULARY: tuple[str, ...] = tuple(
+    sorted(
+        {
+            name
+            for rule in MARKDOWNLINT_RULES.values()
+            for name in (rule.id, *rule.aliases, *rule.tags)
+        }
+    )
 )
 
 
@@ -399,15 +431,84 @@ _KEYS_BLOCK = re.compile(
 )
 
 
-def render_block(section: str) -> str:
-    """A document's generated block for ``section``: its key entries between
-    the two marker comments."""
-    return f"{KEYS_BEGIN.format(section)}\n\n{render_keys(section)}\n{KEYS_END}"
+def render_markdownlint_options() -> str:
+    """The document tables of markdownlint's rule set: every rule with its
+    aliases and each option it takes — what the option takes, and its
+    default as the library's schema states it — then every tag with the
+    rules it keys."""
+    lines = ["| Rule | Option | Takes | Default |", "| --- | --- | --- | --- |"]
+    for rule in MARKDOWNLINT_RULES.values():
+        name = f"`{rule.id}`"
+        if rule.aliases:
+            name += f" ({', '.join(f'`{alias}`' for alias in rule.aliases)})"
+        if not rule.options:
+            lines.append(f"| {name} | — | — | — |")
+        lines.extend(
+            f"| {name if option is rule.options[0] else f'`{rule.id}`'} | `{option.name}` | {_takes(option)} | {_default_cell(option)} |"
+            for option in rule.options
+        )
+    tags: dict[str, list[str]] = {}
+    for rule in MARKDOWNLINT_RULES.values():
+        for tag in rule.tags:
+            tags.setdefault(tag, []).append(rule.id)
+    lines += ["", "| Tag | Rules it keys |", "| --- | --- |"]
+    lines.extend(f"| `{tag}` | {', '.join(ids)} |" for tag, ids in sorted(tags.items()))
+    return "\n".join(lines) + "\n"
+
+
+def _takes(option: Option) -> str:
+    """What an option takes, in words: its allowed strings, or its type or
+    types with the bounds and the element type it declares."""
+    if option.enum:
+        return ", ".join(f"`{value}`" for value in option.enum)
+    words = []
+    for kind in option.types:
+        if kind == "array":
+            words.append(f"an array of {_plural(option.items)}")
+        elif kind == "null":
+            words.append("absent")
+        else:
+            word = with_article(kind)
+            if kind == "integer" and option.minimum is not None:
+                word += f", at least {option.minimum}"
+            if kind == "integer" and option.maximum is not None:
+                word += f", at most {option.maximum}"
+            words.append(word)
+    return ", or ".join(words)
+
+
+def _plural(kind: str | None) -> str:
+    """The plural of an element type's name."""
+    return f"{kind}s"
+
+
+def _default_cell(option: Option) -> str:
+    """An option's default as a table cell: its TOML spelling, or a dash
+    when the rule reads none."""
+    if option.default is None:
+        return "—"
+    return "`" + toml_literal(option.default).replace("|", "\\|") + "`"
+
+
+#: The renderers of a document's generated blocks, by the name in the
+#: opening marker: each section's key entries, and the table of markdownlint's
+#: rule options.
+GENERATED_BLOCKS: dict[str, Callable[[], str]] = {
+    path: partial(render_keys, path) for path in SECTIONS
+}
+GENERATED_BLOCKS["markdownlint.options"] = render_markdownlint_options
+
+
+def render_block(name: str) -> str:
+    """A document's generated block ``name``: what its renderer returns,
+    between the two marker comments."""
+    rendered = GENERATED_BLOCKS[name]()
+    return f"{KEYS_BEGIN.format(name)}\n\n{rendered}\n{KEYS_END}"
 
 
 def sync_keys(text: str) -> str:
-    """``text`` with every generated key-entry block rewritten from the
-    table. A block names its section in the opening marker."""
+    """``text`` with every generated block rewritten from the table. A block
+    names itself in the opening marker."""
     return _KEYS_BLOCK.sub(lambda match: render_block(match.group(1)), text)
 
 

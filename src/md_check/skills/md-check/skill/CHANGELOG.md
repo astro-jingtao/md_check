@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-10
+
+- Changed — the configuration map's `[global.markdownlint]` row: the section's keys are checked when the configuration file is read (rule ids, aliases, and tags as keys; each option against what the rule takes), so a key naming no rule, alias, or tag stops the run with exit 2 and a did-you-mean hint even when markdownlint is off for the run; markdownlint's severity spellings (`MD013 = "error"`, a `severity` entry) are rejected — a rule's level is `[global.lint.severity]`'s to set.
+
 ## 2026-12-06
 
 - Added — a `[global.markdownlint]` key naming no rule, alias, or tag stops the run with exit 2 and a did-you-mean hint (`'MD13' names no rule, alias, or tag — did you mean MD013?`); the keys of the retired markdownlint-cli2 wrapper are reported the same way. The configuration map says so.
