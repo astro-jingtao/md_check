@@ -15,6 +15,7 @@ from md_check.config import (
     LintConfig,
     LintOverrides,
     MarkdownlintConfig,
+    MarkdownlintLayer,
     MarkdownlintOverrides,
     PerFileRules,
     ReferenceOverrides,
@@ -23,12 +24,14 @@ from md_check.config import (
     RequiredTitle,
     UrlOverrides,
     apply_lint_handling,
+    check_markdownlint_table,
     effective_content,
     effective_lint,
-    effective_markdownlint,
     effective_reference,
     effective_render,
     load_config,
+    markdownlint_layers,
+    markdownlint_tables,
 )
 from md_check.document import DollarMath
 from md_check.finding import Finding, Severity
@@ -713,24 +716,54 @@ class TestMarkdownlintEmbed:
         rules = config.per_file["docs/**"]
         assert rules.lint is not None
         assert rules.markdownlint == MarkdownlintOverrides(config={"MD013": {"line_length": 120}})
-        assert effective_markdownlint(config, "docs/a.md") == {
-            "MD013": {"line_length": 120},  # the per-file rule id replaces the global one
-            "MD040": False,
-        }
-        assert effective_markdownlint(config, "other.md") == {
-            "MD013": {"line_length": 80},
-            "MD040": False,
-        }
+        # Both tables reach a matching file, as written and in reading order:
+        # the per-file entry replaces the global one's options, and a reader
+        # that walks them in order sees the rule turned off by either.
+        assert [
+            (layer.name, layer.table) for layer in markdownlint_layers(config, "docs/a.md")
+        ] == [
+            ("[global.markdownlint]", {"MD013": {"line_length": 80}, "MD040": False}),
+            ('[per-file."docs/**".markdownlint]', {"MD013": {"line_length": 120}}),
+        ]
+        assert markdownlint_layers(config, "other.md") == [
+            MarkdownlintLayer(
+                "[global.markdownlint]", {"MD013": {"line_length": 80}, "MD040": False}
+            )
+        ]
 
-    def test_later_per_file_sections_replace_a_rule_id(self, tmp_path):
+    def test_each_matching_table_stays_a_layer_of_its_own(self, tmp_path):
         config = load(
             tmp_path,
             '[per-file."docs/*.md".markdownlint]\nMD013 = { line_length = 100 }\n'
             '[per-file."docs/manual/*.md".markdownlint]\nMD013 = false\n',
         )
-        assert effective_markdownlint(config, "docs/manual/a.md") == {"MD013": False}
-        assert effective_markdownlint(config, "docs/other.md") == {"MD013": {"line_length": 100}}
-        assert effective_markdownlint(config, "a.md") == {}
+        global_layer = MarkdownlintLayer("[global.markdownlint]", {})
+        assert markdownlint_layers(config, "docs/manual/a.md") == [
+            global_layer,
+            MarkdownlintLayer(
+                '[per-file."docs/*.md".markdownlint]', {"MD013": {"line_length": 100}}
+            ),
+            MarkdownlintLayer('[per-file."docs/manual/*.md".markdownlint]', {"MD013": False}),
+        ]
+        assert markdownlint_layers(config, "docs/other.md") == [
+            global_layer,
+            MarkdownlintLayer(
+                '[per-file."docs/*.md".markdownlint]', {"MD013": {"line_length": 100}}
+            ),
+        ]
+        assert markdownlint_layers(config, "a.md") == [global_layer]
+
+    def test_every_table_is_listed_once_under_its_name(self, tmp_path):
+        config = load(
+            tmp_path,
+            "[global.markdownlint]\nMD040 = false\n"
+            '[per-file."docs/*.md".markdownlint]\nMD013 = { line_length = 100 }\n'
+            '[per-file."*.md".lint]\nignore = ["MD013"]\n',
+        )
+        assert [(layer.name, layer.table) for layer in markdownlint_tables(config)] == [
+            ("[global.markdownlint]", {"MD040": False}),
+            ('[per-file."docs/*.md".markdownlint]', {"MD013": {"line_length": 100}}),
+        ]
 
     def test_reserved_overrides_key_rejected(self, tmp_path):
         with pytest.raises(ConfigError) as excinfo:
@@ -925,6 +958,75 @@ class TestMarkdownlintEmbed:
     def test_toml_date_rejected(self, tmp_path):
         with pytest.raises(ConfigError, match="not representable in JSON"):
             load(tmp_path, "[global.markdownlint]\nMD025 = 1979-05-27\n")
+
+
+class TestExtendsFileTable:
+    """The entries of a file a table extends are judged by the rules the
+    configuration file's own tables are."""
+
+    def check(self, tmp_path, table: dict, has_custom: bool = False) -> None:
+        check_markdownlint_table(tmp_path / "rules.json", table, has_custom)
+
+    def test_the_entries_the_configuration_file_takes_pass(self, tmp_path):
+        self.check(
+            tmp_path,
+            {
+                "default": False,
+                "MD040": True,
+                "single-title": False,
+                "whitespace": False,
+                "MD013": {"enabled": True, "line_length": 30},
+                "MD024": {"siblings_only": True},
+            },
+        )
+
+    @pytest.mark.parametrize(
+        ("table", "fragment"),
+        [
+            ({"MD01": True}, "'MD01' names no markdownlint rule, alias, or tag"),
+            ({"MD013": {"line_lenght": 30}}, "MD013: unknown option 'line_lenght'"),
+            (
+                {"MD013": {"line_length": "30"}},
+                "MD013.line_length must be an integer, not a string",
+            ),
+            ({"MD013": {"line_length": 0}}, "MD013.line_length must be >= 1"),
+            ({"MD004": {"style": "mixed"}}, "MD004.style: 'mixed' is not one of"),
+            ({"MD013": "error"}, "'error' is markdownlint's severity spelling"),
+            ({"MD013": {"severity": "warning"}}, "MD013.severity is markdownlint's severity key"),
+            ({"default": "warning"}, "'warning' is markdownlint's severity spelling"),
+            ({"whitespace": {"br_spaces": 2}}, "true or false: a tag turns its rules on or off"),
+            (
+                {"MD013": 3},
+                "MD013: must be true, false, or a table of the rule's options, not an integer",
+            ),
+            ({"MD013": {"enabled": "yes"}}, "MD013.enabled must be a boolean"),
+            ({"overrides": []}, "overrides is reserved by md-check"),
+        ],
+    )
+    def test_an_entry_it_rejects_is_rejected_under_the_file(self, tmp_path, table, fragment):
+        with pytest.raises(ConfigError) as excinfo:
+            self.check(tmp_path, table)
+        message = str(excinfo.value)
+        assert message.startswith(f"{tmp_path / 'rules.json'}: ")
+        assert fragment in message
+
+    def test_default_is_judged_however_it_is_spelled(self, tmp_path):
+        # The library knows the key in any case; so does the judgement.
+        self.check(tmp_path, {"Default": True})
+        with pytest.raises(ConfigError, match=re.escape("DEFAULT: 'error' is markdownlint's")):
+            self.check(tmp_path, {"DEFAULT": "error"})
+
+    def test_an_unknown_key_waits_for_the_loaded_rules(self, tmp_path):
+        # With custom rules loaded, a key naming no built-in rule may be a
+        # custom rule's: its shape is judged here, its name when rules load.
+        self.check(tmp_path, {"no-banana": {"anything": [1, 2]}}, has_custom=True)
+        for table, fragment in (
+            ({"no-banana": "error"}, "'error' is markdownlint's severity spelling"),
+            ({"no-banana": 3}, "must be true, false, or a table of the rule's options"),
+            ({"no-banana": {"severity": "error"}}, "no-banana.severity is markdownlint's severity"),
+        ):
+            with pytest.raises(ConfigError, match=re.escape(fragment)):
+                self.check(tmp_path, table, has_custom=True)
 
 
 class TestApplyLintHandling:

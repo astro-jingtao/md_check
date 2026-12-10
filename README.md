@@ -106,6 +106,8 @@ required_titles = [{ title = "Usage", level = 2 }]
 
 The complete reference — every section and key, the per-file model, and the markdownlint settings surface — is **[docs/config.md](docs/config.md)**; a fully commented **[docs/md-check.example.toml](docs/md-check.example.toml)** shows every allowed entry. Per-rule examples and every disabling switch: **[docs/rules.md](docs/rules.md)**.
 
+md-check reads markdownlint's configuration itself, table by table in reading order — `[global.markdownlint]`, then the matching `[per-file]` tables, plus the files they `extends` — and hands the library one resolved entry per rule; the library never receives a table of the user's. A rule runs only when something turned it on: a settings table without `enabled` (`MD009 = { br_spaces = 2 }`) carries options and leaves the rule's state as it is, and options given to a rule that is off are reported as a warning.
+
 The cache location defaults to the platformdirs user cache (`%LOCALAPPDATA%\md-check\md-check\Cache` on Windows, `~/.cache/md-check` on Linux, `~/Library/Caches/md-check` on macOS) and can be moved with the `MD_CHECK_CACHE` environment variable — CI can pre-populate it with `mdc runtime ensure`.
 
 ## Architecture

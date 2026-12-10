@@ -1,10 +1,15 @@
 // markdownlint library shim: JSON in (argv[2]), JSON out (<input>.out).
 // Drives the markdownlint npm package as a library — no config files, no
 // file discovery: documents arrive as strings keyed by caller-chosen names
-// and results come back under the same names.
+// and results come back under the same names. The library receives none of
+// the user's configuration: md-check has read every table of the run and
+// hands over one resolved entry per rule (see the note next to that step).
 // input:  { "packageDir": "<npm prefix>", "anchor": "<config file's dir>",
-//           "settings": {"config": <rule table>, "customRules"?, "modulePaths"?,
-//                         "only"?: [<uppercase rule name>, ...]},
+//           "settings": {"layers": [ { "name": "<where the table comes from>",
+//                                      "table": {<entries>}}, ... ],
+//                         "customRules"?, "modulePaths"?,
+//                         "only"?: [<uppercase rule name>, ...],
+//                         "off"?: [<uppercase rule name>, ...]},
 //           "strings": {<name>: <text>},
 //           "suppress": {<name>: <markdownlint_suppression payload>} (fix runs only),
 //           "fix": bool }
@@ -15,10 +20,16 @@
 //                        each fixed document received, distinct and sorted,
 //           "ruleNames": [<rule name>, ...] — every rule's first name as
 //                        written, sorted,
-//           "unknownKeys": [<key>, ...] — config keys naming no rule, alias,
-//                           or tag (the library ignores such a key); when
-//                           one exists nothing is linted and only ruleNames
-//                           and unknownKeys are written }
+//           "unknownKeys": [ { "where": "<layer name>", "key": "<key>" } ]
+//                        — entries naming no rule, alias, or tag (the
+//                        library ignores such a key); when one exists
+//                        nothing is linted and only ruleNames and
+//                        unknownKeys are written,
+//           "optionsWhileOff": [ { "rule", "given", "cause", "because" } ]
+//                        — for each rule an entry gave options while it was
+//                        off: the rule, the layer that gave them ("given"),
+//                        the layer and the entry that turned it off
+//                        ("cause", "because") }
 //
 // The option shapes mirror what markdownlint-cli2 built on top of this same
 // library (pinned versions): customRules entries are module references
@@ -26,16 +37,14 @@
 // importModule did, and rule exceptions become findings
 // (handleRuleFailures). Front matter needs no option: the library's
 // built-in default strips the ---/+++/{ block shapes md-check detects.
-// extends references inside "settings.config" (the group's effective rule
-// table, [global.markdownlint] overlaid by the [per-file] tables and the
-// fix translations) are resolved with the library's extendConfig against
-// the anchor directory and parse as JSONC (a comment- and trailing-comma-
-// tolerant JSON superset).
-// "settings.only" (fix runs only) is the selection narrowed to markdownlint
-// rule names: every other rule, built-in or custom, is turned off after the
-// table is resolved — see the note next to that step.
+// The tables arrive as they were written, layer by layer in reading order
+// (the files a table extends, then the table; [global.markdownlint], then
+// the matching [per-file] tables) and were all checked when they were read.
+// What only the loaded rules can show is checked here: an entry naming no
+// rule, alias, or tag. "settings.only" and "settings.off" (fix runs only)
+// narrow the result — the selection to markdownlint rule names, and the
+// rules the ignore vetoes and the format constraints turn off.
 import { createRequire } from "node:module";
-import fs from "node:fs";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -49,14 +58,9 @@ const require = createRequire(import.meta.url);
 const { applyFixes, resolveModule } = await import(
   pathToFileURL(path.join(libraryDir, "lib", "exports.mjs"))
 );
-const { lint, extendConfig } = await import(
-  pathToFileURL(path.join(libraryDir, "lib", "exports-promise.mjs"))
-);
+const { lint } = await import(pathToFileURL(path.join(libraryDir, "lib", "exports-promise.mjs")));
 const { default: builtinRules } = await import(
   pathToFileURL(path.join(libraryDir, "lib", "rules.mjs"))
-);
-const { parse: jsoncParse, printParseErrorCode } = require(
-  path.join(packageDir, "node_modules", "jsonc-parser")
 );
 const { expandTildePath } = require(path.join(libraryDir, "helpers", "helpers.cjs"));
 
@@ -95,41 +99,29 @@ const customRules = Array.isArray(settings.customRules)
   ? (await Promise.all(settings.customRules.map(importModule))).flat()
   : undefined;
 
-// Rule configuration: the group's effective rule table as it arrived, then
-// extends references resolved against the anchor (JSONC only).
-const config = settings.config || {};
-const jsonc = (text) => {
-  const errors = [];
-  const result = jsoncParse(text, errors, { allowTrailingComma: true });
-  if (errors.length > 0) {
-    const aggregate = errors
-      .map((error) => `${printParseErrorCode(error.error)} (offset ${error.offset}, length ${error.length})`)
-      .join(", ");
-    throw new Error(`Unable to parse JSONC content, ${aggregate}`);
-  }
-  return result;
-};
-const resolvedConfig = config.extends
-  ? await extendConfig(config, path.join(anchor, ".md-check.toml"), [jsonc], fs)
-  : config;
-
 // The rules in play: the library's own plus the loaded custom ones, by the
 // name it knows each as (names[0], upper case). Every name and tag of a rule
-// is a valid config key — the library maps an alias or a tag to its rules —
+// is a valid entry key — the library maps an alias or a tag to its rules —
 // and a key that is neither is ignored by it, silently; md-check reports
 // it instead, before anything is linted.
 const ruleList = [...builtinRules, ...(customRules || [])];
 const ruleNames = ruleList.map((rule) => rule.names[0]).sort();
-const validKeys = new Set(["DEFAULT", "EXTENDS"]);
+const upper = (text) => text.toUpperCase();
+const aliases = new Map();
 for (const rule of ruleList) {
-  for (const name of rule.names) {
-    validKeys.add(name.toUpperCase());
-  }
-  for (const tag of rule.tags) {
-    validKeys.add(tag.toUpperCase());
+  for (const name of [...rule.names, ...rule.tags]) {
+    aliases.set(upper(name), [...(aliases.get(upper(name)) || []), rule.names[0]]);
   }
 }
-const unknownKeys = Object.keys(resolvedConfig).filter((key) => !validKeys.has(key.toUpperCase()));
+const layers = settings.layers;
+const unknownKeys = [];
+for (const { name, table } of layers) {
+  for (const key of Object.keys(table)) {
+    if (upper(key) !== "DEFAULT" && !aliases.has(upper(key))) {
+      unknownKeys.push({ where: name, key });
+    }
+  }
+}
 const out = { ruleNames };
 if (unknownKeys.length > 0) {
   out.unknownKeys = unknownKeys;
@@ -137,23 +129,79 @@ if (unknownKeys.length > 0) {
   process.exit(0);
 }
 
-// A narrow selection: every rule outside "settings.only" is turned off with
-// an explicit false entry placed last. It has to be an entry per rule, not
-// "default: false" plus enables — the library reads a settings object
-// without "enabled" as an enabled rule whatever "default" says, so a rule's
-// options ({ "MD009": { "br_spaces": 2 } }) would switch it back on — and
-// it has to come last because the library applies entries in object order,
-// so an alias or tag entry earlier in the table may have enabled the rule.
-let lintConfig = resolvedConfig;
-if (Array.isArray(settings.only)) {
-  const only = new Set(settings.only.map((name) => String(name).toUpperCase()));
-  lintConfig = { ...resolvedConfig };
-  for (const ruleName of ruleNames) {
-    if (!only.has(ruleName)) {
-      delete lintConfig[ruleName];
-      lintConfig[ruleName] = false;
+// md-check's reading of the layers, in order. A rule is on until something
+// turns it off — its own false, a tag's false, enabled = false, a default =
+// false of a layer, for the rules no entry has switched yet — and stays off
+// until something turns it back on explicitly (true, enabled = true); an
+// entry that only carries options leaves the state as it is, where the
+// library would read it as turning the rule on. Every entry naming a rule
+// replaces its options, as the library replaces them. The library then gets
+// one explicit entry per rule and nothing else: it applies entries in
+// object order, so no alias or tag entry can override what was computed
+// here, and the entry carries the state narrowed on a fix run — to
+// "settings.only" under a narrow select, and by "settings.off".
+const state = new Map(
+  ruleNames.map((ruleName) => [
+    ruleName,
+    { on: true, switched: false, options: {}, offSince: null, given: null }
+  ])
+);
+const switchRule = (current, on, where, because) => {
+  current.on = on;
+  current.switched = true;
+  current.given = null;
+  current.offSince = on ? null : { where, because };
+};
+for (const { name, table } of layers) {
+  const fallback = Object.entries(table).find(([key]) => upper(key) === "DEFAULT");
+  if (fallback) {
+    for (const current of state.values()) {
+      if (current.switched) {
+        continue;
+      }
+      current.on = !!fallback[1];
+      current.offSince = current.on ? null : { where: name, because: "default = false" };
+      if (current.on) {
+        current.given = null;
+      }
     }
   }
+  for (const [key, value] of Object.entries(table)) {
+    if (upper(key) === "DEFAULT") {
+      continue;
+    }
+    for (const ruleName of aliases.get(upper(key))) {
+      const current = state.get(ruleName);
+      if (!(value instanceof Object)) {
+        current.options = {};
+        switchRule(current, !!value, name, `${key} = ${!!value}`);
+      } else {
+        current.options = Object.fromEntries(Object.entries(value).filter(([option]) => option !== "enabled"));
+        if (value.enabled !== undefined) {
+          switchRule(current, !!value.enabled, name, `${key} = { enabled = ${!!value.enabled} }`);
+        } else if (!current.on) {
+          current.given = name;
+        }
+      }
+    }
+  }
+}
+out.optionsWhileOff = [...state]
+  .filter(([, current]) => current.given !== null)
+  .map(([rule, current]) => ({
+    rule,
+    given: current.given,
+    cause: current.offSince.where,
+    because: current.offSince.because
+  }));
+const only = Array.isArray(settings.only) ? new Set(settings.only.map(upper)) : null;
+const off = new Set((settings.off || []).map(upper));
+const lintConfig = {};
+for (const [ruleName, current] of state) {
+  lintConfig[ruleName] =
+    current.on && !off.has(ruleName) && (!only || only.has(ruleName))
+      ? { enabled: true, ...current.options }
+      : false;
 }
 
 // md-check- directive evaluation, mirroring md_check.finding.rule_matches

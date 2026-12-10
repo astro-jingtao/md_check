@@ -556,8 +556,8 @@ name = "default"
 kind = "markdownlint-default"
 default = true
 notes = [
-    "The switch for every rule the table does not name; a rule the table names is governed by its own setting alone.",
-    "A rule this switch turns off stays off when it is given options: `default = false` with `MD009 = { br_spaces = 2 }` leaves MD009 off — turning it back on takes `MD009 = true` or `enabled = true` next to the options.",
+    "The state every rule starts from; a rule an entry switches — its own `true` or `false`, `enabled`, a tag's — is governed by that entry, wherever each stands. A `[per-file]` table's `default` replaces the global one for the matching files.",
+    "A rule this switch turns off stays off when it is given options: `default = false` with `MD009 = { br_spaces = 2 }` leaves MD009 off and is reported — turning it back on takes `MD009 = true` or `enabled = true` next to the options.",
 ]
 
 [[sections.keys.allowed]]
@@ -573,8 +573,8 @@ name = "extends"
 kind = "markdownlint-extends"
 default = []
 notes = [
-    "The extended file's settings come under this table's: a key this table sets replaces the extended file's setting for that key, and a key only the extended file sets applies as written. The library merges one level — an `extends` inside the extended file is not followed.",
-    "The extended file is JSON or JSONC; its keys are checked where it is read, when markdownlint runs. Relative paths resolve against the directory of the .md-check.toml.",
+    "The files' entries are read before this table's own, in the order written; a file may `extends` files of its own, which are read the same way. A file reached again along its own extends chain stops the run.",
+    "Each file is JSON or JSONC, is read by md-check, and has every entry judged as this table's are, before anything is linted; a file that cannot be read stops the run naming it. A relative path resolves against the directory of the file naming it.",
 ]
 
 [[sections.keys.allowed]]
@@ -588,7 +588,7 @@ placeholder = true
 
 [[sections.keys.allowed]]
 spelling = "[\"<file>\", …]"
-meaning = "several configuration files, merged in order"
+meaning = "several configuration files, read in order"
 placeholder = true
 
 [[sections.keys]]

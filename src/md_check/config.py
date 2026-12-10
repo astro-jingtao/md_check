@@ -38,7 +38,7 @@ import math
 from pathlib import Path
 import re
 import tomllib
-from typing import Any, TypeVar
+from typing import Any
 
 from md_check import schema
 from md_check.document import DollarMath, encoding_name
@@ -393,8 +393,8 @@ class MarkdownlintConfig:
     level is ``[global.lint.severity]``'s to set. A key naming no built-in
     rule, alias, or tag stops the run when the file is read, unless
     ``customRules`` loads modules: a custom rule's names are known only once
-    the rules load, so its settings are judged there. ``config`` holds what
-    reaches the library — the rule settings, ``default``, and ``extends``.
+    the rules load, so its settings are judged there. ``config`` holds the
+    table as written — the rule settings, ``default``, and ``extends``.
     The two loading keys configure no rule: ``custom_rules`` (custom rule
     modules) and ``module_paths`` (directories module references resolve
     from); their relative paths resolve against the directory of the
@@ -460,16 +460,12 @@ class LintOverrides:
 class MarkdownlintOverrides:
     """Per-file markdownlint rule settings — ``[per-file."<glob>".markdownlint]``.
 
-    The table holds the rule configuration these files replace: the keys
-    ``[global.markdownlint]`` configures rules with, minus the two that
-    load code for the whole run.
+    The table holds the same keys ``[global.markdownlint]`` does, minus the
+    two that load code for the whole run. It is read after the global table,
+    not flattened onto it (:func:`markdownlint_layers`).
     """
 
     config: dict = field(default_factory=dict)
-
-    def merged(self, later: MarkdownlintOverrides) -> MarkdownlintOverrides:
-        """Overlay another section's table onto this one."""
-        return MarkdownlintOverrides(config={**self.config, **later.config})
 
 
 @dataclass
@@ -479,8 +475,8 @@ class PerFileRules:
     Each area a section carries is parsed with the same table of keys and
     validators as its ``[global.<area>]`` counterpart. Sections apply
     cumulatively: every section whose glob matches a file contributes, and
-    a later section's set field replaces an earlier one's (``ignore``
-    patterns and ``markdownlint`` rule settings accumulate).
+    a later section's set field replaces an earlier one's — ``ignore``
+    patterns accumulate.
     """
 
     render: RenderOverrides | None = None
@@ -488,18 +484,6 @@ class PerFileRules:
     content: ContentOverrides | None = None
     lint: LintOverrides | None = None
     markdownlint: MarkdownlintOverrides | None = None
-
-    def merged(self, later: PerFileRules) -> PerFileRules:
-        """Overlay another section's tables onto this one."""
-        return PerFileRules(
-            render=_merge_optional(self.render, later.render, RenderOverrides.merged),
-            reference=_merge_optional(self.reference, later.reference, ReferenceOverrides.merged),
-            content=_merge_optional(self.content, later.content, ContentOverrides.merged),
-            lint=_merge_optional(self.lint, later.lint, LintOverrides.merged),
-            markdownlint=_merge_optional(
-                self.markdownlint, later.markdownlint, MarkdownlintOverrides.merged
-            ),
-        )
 
 
 @dataclass
@@ -564,8 +548,11 @@ def discover_and_load(explicit: Path | None) -> Config:
     return Config()
 
 
-def matching_sections(file: str, per_file: dict[str, PerFileRules]) -> list[PerFileRules]:
-    """Every per-file section whose glob selects this file, in config order.
+def matching_sections(
+    file: str, per_file: dict[str, PerFileRules]
+) -> list[tuple[str, PerFileRules]]:
+    """Every per-file section whose glob selects this file, in config order,
+    as ``(glob, section)``.
 
     A glob matches when it fnmatches any spelling of the path: as reported
     (POSIX-normalized), absolute, or relative to the working directory.
@@ -577,7 +564,7 @@ def matching_sections(file: str, per_file: dict[str, PerFileRules]) -> list[PerF
         return []
     candidates = _glob_candidates(file)
     return [
-        entry
+        (pattern, entry)
         for pattern, entry in per_file.items()
         if any(fnmatch(candidate, pattern) for candidate in candidates)
     ]
@@ -602,7 +589,7 @@ def effective_lint(config: Config, file: str) -> EffectiveLint:
     select = config.lint.select
     ignore = list(config.lint.ignore)
     severity = dict(config.lint.severity)
-    for entry in matching_sections(file, config.per_file):
+    for _, entry in matching_sections(file, config.per_file):
         if entry.lint is None:
             continue
         if entry.lint.select is not None:
@@ -612,16 +599,49 @@ def effective_lint(config: Config, file: str) -> EffectiveLint:
     return EffectiveLint(select, ignore, severity)
 
 
-def effective_markdownlint(config: Config, file: str) -> dict:
-    """The markdownlint rule configuration one file runs under:
-    ``[global.markdownlint]``, every matching per-file ``markdownlint``
-    table layered on top in config order (a later table's rule id replaces
-    an earlier one's)."""
-    table = dict(config.markdownlint.config)
-    for entry in matching_sections(file, config.per_file):
+@dataclass(frozen=True)
+class MarkdownlintLayer:
+    """One markdownlint table a file's rule configuration is read from:
+    the table as written, and the name its entries are reported under."""
+
+    name: str
+    table: dict
+
+
+#: The name ``[global.markdownlint]``'s entries are reported under.
+GLOBAL_MARKDOWNLINT = "[global.markdownlint]"
+
+
+def markdownlint_tables(config: Config) -> list[MarkdownlintLayer]:
+    """Every markdownlint table of the configuration: ``[global.markdownlint]``
+    and each per-file ``markdownlint`` table, each under the name its
+    entries are reported as."""
+    layers = [MarkdownlintLayer(GLOBAL_MARKDOWNLINT, config.markdownlint.config)]
+    for glob, entry in config.per_file.items():
         if entry.markdownlint is not None:
-            table.update(entry.markdownlint.config)
-    return table
+            layers.append(
+                MarkdownlintLayer(f'[per-file."{glob}".markdownlint]', entry.markdownlint.config)
+            )
+    return layers
+
+
+def markdownlint_layers(config: Config, file: str) -> list[MarkdownlintLayer]:
+    """The markdownlint tables one file's rule configuration is read from,
+    in reading order: ``[global.markdownlint]``, then every matching per-file
+    ``markdownlint`` table in config order.
+
+    The tables are handed over as they are written, never flattened into
+    one: a rule's state and options are read from the entries naming it in
+    this order (:mod:`md_check.providers.style_markdownlint`), and a later
+    entry's existence says nothing about an earlier one's — an options
+    table that finds its rule off stays unused.
+    """
+    tables = {layer.name: layer for layer in markdownlint_tables(config)}
+    layers = [tables[GLOBAL_MARKDOWNLINT]]
+    for glob, entry in matching_sections(file, config.per_file):
+        if entry.markdownlint is not None:
+            layers.append(tables[f'[per-file."{glob}".markdownlint]'])
+    return layers
 
 
 def effective_render(config: Config, file: str) -> RenderConfig:
@@ -635,7 +655,7 @@ def effective_render(config: Config, file: str) -> RenderConfig:
         math_inline_double_dollar=config.render.math_inline_double_dollar,
     )
     merged = RenderOverrides()
-    for entry in matching_sections(file, config.per_file):
+    for _, entry in matching_sections(file, config.per_file):
         if entry.render is not None:
             merged = merged.merged(entry.render)
     if merged.math_engine is not None:
@@ -659,7 +679,7 @@ def effective_reference(config: Config, file: str) -> ReferenceConfig:
     result.url.timeout_ms = config.reference.url.timeout_ms
     result.url.methods = list(config.reference.url.methods)
     merged = ReferenceOverrides()
-    for entry in matching_sections(file, config.per_file):
+    for _, entry in matching_sections(file, config.per_file):
         if entry.reference is not None:
             merged = merged.merged(entry.reference)
     if merged.url_check is not None:
@@ -674,7 +694,7 @@ def effective_reference(config: Config, file: str) -> ReferenceConfig:
 def effective_content(config: Config, file: str) -> ContentConfig:
     """The content rules one file runs under."""
     merged = ContentOverrides()
-    for entry in matching_sections(file, config.per_file):
+    for _, entry in matching_sections(file, config.per_file):
         if entry.content is not None:
             merged = merged.merged(entry.content)
     base = config.content
@@ -1182,9 +1202,14 @@ def _parse_markdownlint_default(
     """``default``: true or false. markdownlint's severity spellings for it
     are rejected here as everywhere — a rule's level is not this table's."""
     value = table[key.name]
-    if not isinstance(value, bool):
-        raise ConfigError(f"{path}: {where}.{key.name}: {_not_a_state(value, 'true or false')}")
+    _check_markdownlint_default(path, value, f"{where}.{key.name}")
     return value
+
+
+def _check_markdownlint_default(path: Path, value: object, at: str) -> None:
+    """``default`` takes a boolean, wherever a table spells it."""
+    if not isinstance(value, bool):
+        raise ConfigError(f"{path}: {at}: {_not_a_state(value, 'true or false')}")
 
 
 def _parse_markdownlint_extends(
@@ -1247,6 +1272,28 @@ def _module_ref(path: Path, ref: str, at: str, base: Path) -> str:
     return _resolve_module_ref(ref, base)
 
 
+def check_markdownlint_table(path: Path, table: dict, has_custom: bool) -> None:
+    """Judge a markdownlint rule table that did not come out of the
+    configuration file — the entries of a file a table ``extends`` — by the
+    rules ``[global.markdownlint]`` is read with: ``default`` is true or
+    false, a tag takes a state and nothing else, a rule's options are the
+    ones it takes, and markdownlint's severity spelling is rejected. A key
+    naming no built-in rule, alias, or tag is judged when the rules load, as
+    in the configuration file, when ``customRules`` loads any. Each message
+    names ``path`` and the entry.
+
+    Raises
+    ------
+    ConfigError
+        An entry is not one the rule set takes.
+    """
+    for name, value in table.items():
+        if name.upper() == "DEFAULT":
+            _check_markdownlint_default(path, value, name)
+        else:
+            _read_markdownlint_key(path, {name: value}, name, "", has_custom)
+
+
 def _read_markdownlint_key(
     path: Path, table: dict, name: str, location: str, has_custom: bool
 ) -> object:
@@ -1255,12 +1302,13 @@ def _read_markdownlint_key(
     tag. A key naming no built-in rule, alias, or tag stops the run here
     unless ``customRules`` loads modules — a custom rule is not loaded yet,
     so its setting's shape is checked and its names are judged when the
-    rules load."""
+    rules load. ``location`` is the TOML table the key sits in, as the
+    messages name it; empty for a table that is a file of its own."""
     reason = _MARKDOWNLINT_RESERVED_REASONS.get(name)
     if reason is not None:
-        raise ConfigError(f"{path}: {location}.{name} is reserved by md-check: {reason}")
+        raise ConfigError(f"{path}: {_entry_at(location, name)} is reserved by md-check: {reason}")
     value = table[name]
-    at = f"{location}.{name}"
+    at = _entry_at(location, name)
     if (rule := schema.rule_named(name)) is not None:
         return _rule_setting(path, rule, value, at)
     if schema.tag_named(name) is not None:
@@ -1277,6 +1325,12 @@ def _read_markdownlint_key(
         msg = f"{path}: {at}: {name!r} names no markdownlint rule, alias, or tag{hint}"
         raise ConfigError(msg)
     return _custom_rule_setting(path, value, at)
+
+
+def _entry_at(location: str, name: str) -> str:
+    """Where a markdownlint table's entry sits in the messages: inside the
+    table at ``location``, or the entry alone when the table is a file."""
+    return f"{location}.{name}" if location else name
 
 
 def _rule_setting(path: Path, rule: Rule, value: object, at: str) -> object:
@@ -1547,20 +1601,6 @@ def _per_file_section(path: Path, glob: str, entry: object, has_custom: bool) ->
 def _last_set(earlier: object, later: object) -> object:
     """The later value when set, else the earlier one."""
     return later if later is not None else earlier
-
-
-_T = TypeVar("_T")
-
-
-def _merge_optional(
-    earlier: _T | None, later: _T | None, merge: Callable[[_T, _T], _T]
-) -> _T | None:
-    """Merge two optional override tables; None when both are None."""
-    if earlier is None:
-        return later
-    if later is None:
-        return earlier
-    return merge(earlier, later)
 
 
 def _table(path: Path, parent: dict, name: str, section: str = "") -> dict:

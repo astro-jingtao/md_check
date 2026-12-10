@@ -115,7 +115,8 @@ modulePaths = []                # directories module references resolve from (gl
 # ---- per-file examples -------------------------------------------------
 # Any area except `files`, same keys as its [global.<area>] counterpart.
 # Every matching section contributes; a later section's key replaces an
-# earlier one's (ignore patterns accumulate, markdownlint tables merge).
+# earlier one's (ignore patterns accumulate; each markdownlint table is read
+# after the earlier ones, entry by entry).
 
 # Relax several rules for documents that cannot be fixed:
 [per-file."docs/legacy/*.md".lint]

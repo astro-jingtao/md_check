@@ -1,14 +1,21 @@
-"""markdownlint provider unit tests: effective-table grouping (no engine)."""
+"""markdownlint provider unit tests: layer grouping (no engine)."""
 
 from __future__ import annotations
 
-from md_check.config import Config, LintOverrides, MarkdownlintOverrides, PerFileRules
+from md_check.config import (
+    Config,
+    LintOverrides,
+    MarkdownlintLayer,
+    MarkdownlintOverrides,
+    PerFileRules,
+)
 from md_check.document import Document
 from md_check.providers.style_markdownlint import (
     DISCOVERED_CONFIG_NAMES,
     _engine_groups,
     _fixable,
     _markdownlint_targets,
+    _resolve_layers,
     discovered_configs,
     warn_discovered,
 )
@@ -23,10 +30,18 @@ def per_file_markdownlint(tables: dict[str, dict]) -> dict[str, PerFileRules]:
     }
 
 
+GLOBAL = ("[global.markdownlint]", {})
+
+
+def layers(group) -> list[tuple[str, dict]]:
+    """A group's tables as (name, table) pairs."""
+    return [(layer.name, layer.table) for layer in group.layers]
+
+
 class TestEngineGroups:
-    def test_union_merges_sections_and_groups_by_table(self, tmp_path):
-        # a.md matches both sections: its table is the union (later wins per
-        # rule id); files sharing one effective table share one group.
+    def test_every_matching_table_stays_a_layer_and_files_group_by_their_layers(self, tmp_path):
+        # a.md matches both sections: both tables are its layers, in config
+        # order and as written; files sharing one layer list share one group.
         for name in ("a.md", "sub/b.md", "out/x.md", "z.note"):
             path = tmp_path / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -40,19 +55,35 @@ class TestEngineGroups:
             }
         )
         groups = _engine_groups(batch, make_context(tmp_path, config=config), fix=False)
-        assert [(g.docs, g.table) for g in groups] == [
+        assert [(g.docs, layers(g)) for g in groups] == [
             (
                 [batch[0]],
-                {"MD040": False, "MD013": {"line_length": 120}, "MD025": False},
+                [
+                    GLOBAL,
+                    (
+                        '[per-file."*a.md".markdownlint]',
+                        {"MD040": False, "MD013": {"line_length": 80}},
+                    ),
+                    (
+                        '[per-file."*.md".markdownlint]',
+                        {"MD025": False, "MD013": {"line_length": 120}},
+                    ),
+                ],
             ),
             (
                 [batch[1], batch[2]],
-                {"MD025": False, "MD013": {"line_length": 120}},
+                [
+                    GLOBAL,
+                    (
+                        '[per-file."*.md".markdownlint]',
+                        {"MD025": False, "MD013": {"line_length": 120}},
+                    ),
+                ],
             ),
-            ([batch[3]], {}),
+            ([batch[3]], [GLOBAL]),
         ]
 
-    def test_fix_selection_joins_the_table(self, tmp_path):
+    def test_fix_selection_becomes_the_off_list(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
         config.per_file = {
@@ -62,46 +93,66 @@ class TestEngineGroups:
             )
         }
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
-        assert group.table == {
-            "MD040": False,
-            "MD013": False,
-            "MD010": False,
-            "MD014": False,
-            "MD044": False,
-        }
+        # The ignore veto and the format disables ride the group's `off`
+        # list; the user's tables are not rewritten.
+        assert group.off == ["MD010", "MD013", "MD014", "MD044"]
+        assert layers(group) == [
+            GLOBAL,
+            ('[per-file."*a.md".markdownlint]', {"MD040": False}),
+        ]
 
     def test_would_format_removes_default_off_disables(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
         config.format.would_format = ["MD010"]
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
-        assert group.table == {"MD014": False, "MD044": False}
+        assert group.off == ["MD014", "MD044"]
 
-    def test_check_mode_adds_no_disables(self, tmp_path):
+    def test_check_mode_adds_no_translations(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
         config.per_file = {"*a.md": PerFileRules(lint=LintOverrides(ignore=["MD013"]))}
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=False)
-        assert group.table == {}
+        assert group.only is None
+        assert group.off == []
+        assert layers(group) == [GLOBAL]
         assert _engine_groups([], make_context(tmp_path, Config()), fix=False) == []
+
+    def test_an_empty_extends_adds_no_layer_and_leaves_the_table(self, tmp_path):
+        # `extends = []` is the written default: nothing is read, and the key
+        # itself is not an entry the rule configuration carries.
+        config = Config()
+        config.markdownlint.config = {"extends": [], "MD013": {"line_length": 44}}
+        config.per_file = per_file_markdownlint({"*.md": {"extends": []}})
+        assert _resolve_layers(config, {}) == {
+            "[global.markdownlint]": [
+                MarkdownlintLayer("[global.markdownlint]", {"MD013": {"line_length": 44}})
+            ],
+            '[per-file."*.md".markdownlint]': [
+                MarkdownlintLayer('[per-file."*.md".markdownlint]', {})
+            ],
+        }
 
     def test_global_table_reaches_the_group_in_check_mode(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
         config.markdownlint.config = {"MD013": {"line_length": 100}, "MD040": False}
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=False)
-        assert group.table == {"MD013": {"line_length": 100}, "MD040": False}
+        assert layers(group) == [
+            ("[global.markdownlint]", {"MD013": {"line_length": 100}, "MD040": False})
+        ]
 
-    def test_narrow_select_becomes_the_only_list_and_the_table_stays(self, tmp_path):
+    def test_narrow_select_becomes_the_only_list_and_the_tables_stay(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
         config.lint.select = ["markdownlint.MD047"]
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
-        # The user's table is not rewritten (no "default": False, no
+        # The user's tables are not rewritten (no "default": False, no
         # enables): the selection rides the group's `only` list, and only
-        # the ignore vetoes and the format disables join the table.
+        # the ignore vetoes and the format disables join `off`.
         assert group.only == ["MD047"]
-        assert group.table == {"MD010": False, "MD014": False, "MD044": False}
+        assert group.off == ["MD010", "MD014", "MD044"]
+        assert layers(group) == [GLOBAL]
 
     def test_narrow_select_keeps_the_user_rule_settings(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
@@ -115,12 +166,12 @@ class TestEngineGroups:
         }
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
         assert group.only == ["MD013"]
-        assert group.table == {  # the per-file table wins over the global one
-            "MD013": {"line_length": 33},
-            "MD010": False,
-            "MD014": False,
-            "MD044": False,
-        }
+        # Both tables travel: the per-file entry replaces the global options.
+        assert layers(group) == [
+            ("[global.markdownlint]", {"MD013": {"line_length": 44}}),
+            ('[per-file."*a.md".markdownlint]', {"MD013": {"line_length": 33}}),
+        ]
+        assert group.off == ["MD010", "MD014", "MD044"]
 
     def test_narrow_select_ignore_veto_drops_the_id_from_only(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
@@ -129,12 +180,7 @@ class TestEngineGroups:
         config.lint.ignore = ["MD013"]
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
         assert group.only == ["MD047"]
-        assert group.table == {
-            "MD013": False,  # the ignore veto lands on the table
-            "MD010": False,
-            "MD014": False,
-            "MD044": False,
-        }
+        assert group.off == ["MD010", "MD013", "MD014", "MD044"]
 
     def test_the_whole_layer_leaves_only_unset(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")

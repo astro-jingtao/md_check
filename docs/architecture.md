@@ -41,7 +41,7 @@ flowchart LR
 | `report.py` | Text and JSON reports |
 | `providers/` | One module per rule family — `render.py`, `math_katex.py`, `mermaid_parse.py`, `reference.py`, `url_check.py`, `style_markdownlint.py`, `content.py`; `base.py` holds the provider protocol and the shared check context |
 | `runtime/` | The npm-tool runtime: `npmpkg.py` pins the package versions and installs them with `npm --prefix` into the user cache, `paths.py` resolves the cache directory |
-| `shims/` | The Node scripts that drive the npm packages as libraries (`katex_check.mjs`, `markdownlint_lint.mjs`, `mermaid_check.mjs`): JSON in, JSON out |
+| `shims/` | The Node scripts that drive the npm packages as libraries (`katex_check.mjs`, `markdownlint_lint.mjs`, `markdownlint_extends.mjs`, `mermaid_check.mjs`): JSON in, JSON out |
 | `skills/` | The shipped Claude Agent Skill and its deployment guide |
 
 ## The two flows
@@ -51,3 +51,5 @@ flowchart LR
 `mdc format` runs md-check's own formatters first — each one re-parsing the document the previous one rewrote — then markdownlint's fixers in memory, then alternates the two over the documents each pass changed until a pass changes nothing (a fix can uncover own-formatter work and the reverse; `[format] max_rounds` bounds the alternation), and writes each changed document back once, in the encoding, byte-order mark, and line endings it was read with — or in the encoding and line ending `[global.content] encoding` / `line_ending` declare, when the project has a storage convention. A document that changes only its storage counts as changed. `--check` and `--diff` run the same phases and drop the result.
 
 External engines are ensured **before** any checking starts: a tool that cannot be made available aborts the run with exit code 2. Tool processes that crash or time out are environment failures, not findings — and never a reason to fall back to a built-in check.
+
+markdownlint's rule configuration is resolved before the library sees it. `style_markdownlint.py` reads the files a table `extends` (`markdownlint_extends.mjs`, JSONC), judges their entries the way the configuration file's own tables are judged, and hands `markdownlint_lint.mjs` a file's tables layer by layer: the extended files, `[global.markdownlint]`, then the matching `[per-file]` tables. The shim walks the layers in order, gives each rule one state and one set of options — a settings table without `enabled` carries options and never turns a rule on — and lints under a table of its own making. The library receives no configuration of the user's.

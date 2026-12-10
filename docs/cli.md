@@ -35,6 +35,8 @@ Rewrites documents in place: md-check's own formatters first (frontmatter repair
 
 Leftover `.markdownlint*` files are read by neither flow: the embedded settings govern every document. Each distinct leftover earns one warning (`warning: discovered <file> … md-check does not read it; move its settings into [global.markdownlint] or [per-file."<glob>".markdownlint] sections`) so a migration gets a pointer instead of silence.
 
+The markdownlint tables of a run — `[global.markdownlint]`, the matching `[per-file]` tables, and the files they `extends` — are read by md-check before markdownlint runs, on both flows. A rule settings table given to a rule that is off earns one warning per rule and table (`warning: [global.markdownlint]: MD013 is given options but stays off — [global.markdownlint] turns it off (default = false); add enabled = true to its table, or drop the options`): the rule does not run with those options, on either flow. An `extends` file that cannot be read or holds an entry the rule set does not take stops the run with exit 2, naming the file.
+
 | Flag | Meaning |
 | --- | --- |
 | `paths` | files or directories to format (default: the current directory) |

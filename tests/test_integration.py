@@ -370,8 +370,8 @@ class TestUnknownMarkdownlintKeys:
         )
         assert code == 2
         assert "per-file.\"*doc.md\".markdownlint.MD01: 'MD01' names no markdownlint rule" in err
-        # An extends file is read when markdownlint runs: its keys are
-        # judged there.
+        # An extends file is read by md-check before anything is linted: its
+        # entries are judged there, under the file's own name.
         (tmp_path / "rules.json").write_text('{"MD01": true}\n', encoding="utf-8")
         code, _, err = self.run(
             '[global.markdownlint]\nextends = "rules.json"\n',
@@ -381,7 +381,7 @@ class TestUnknownMarkdownlintKeys:
             capsys,
         )
         assert code == 2
-        assert "markdownlint rule configuration: 'MD01' names no rule, alias, or tag" in err
+        assert "rules.json: MD01: 'MD01' names no markdownlint rule, alias, or tag" in err
 
     def test_rule_names_aliases_and_tags_are_known_keys(
         self, monkeypatch, runtime_cache, tmp_path, capsys
@@ -439,6 +439,541 @@ class TestUnknownMarkdownlintKeys:
         )
         assert code == 2
         assert "'no-bananas' names no rule, alias, or tag — did you mean no-banana?" in err
+
+
+class TestRuleState:
+    """A settings table carries options and never turns a rule on. The
+    library reads it as an enabled rule whatever ``default`` says; md-check
+    keeps the rule off until something enables it explicitly, and reports
+    options given to a rule that is off. The tables are read as layers, in
+    order — the files a table extends, the table, then each ``[per-file]``
+    table that selects the file — and each rule's state is what the last
+    entry naming it says."""
+
+    LONG = "# T\n\n" + "word " * 12 + "end\n"  # over MD013's limit at line_length = 30
+
+    def check(self, config_text, doc_text, monkeypatch, runtime_cache, tmp_path, capsys, *extra):
+        config = tmp_path / "config.toml"
+        config.write_text(config_text, encoding="utf-8")
+        doc = tmp_path / "doc.md"
+        doc.write_text(doc_text, encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["--no-color", "--config", str(config), *extra, str(doc)])
+        captured = capsys.readouterr()
+        return code, captured.out, captured.err
+
+    def test_a_rule_default_turns_off_stays_off_when_given_options(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        code, out, err = self.check(
+            "[global.markdownlint]\ndefault = false\nMD013 = { line_length = 30 }\n",
+            self.LONG,
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 0
+        assert "MD013" not in out  # the library alone would have flagged the line
+        assert (
+            "warning: [global.markdownlint]: MD013 is given options but stays off — "
+            "[global.markdownlint] turns it off (default = false); add enabled = true to its "
+            "table, or drop the options\n"
+        ) in err
+
+    def test_enabled_next_to_the_options_runs_the_rule_with_them(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        code, out, err = self.check(
+            "[global.markdownlint]\ndefault = false\nMD013 = { enabled = true, line_length = 30 }\n",
+            self.LONG,
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert "markdownlint.MD013" in out
+        assert "is given options" not in err
+        # Control: the same document under the library's own limit is clean,
+        # so the finding above ran under the option, not despite it.
+        code, out, _ = self.check(
+            "[global.markdownlint]\ndefault = false\nMD013 = { enabled = true }\n",
+            self.LONG,
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert "MD013" not in out
+        assert code == 0
+
+    def test_a_tag_turning_rules_off_is_not_undone_by_a_settings_object(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        code, out, err = self.check(
+            "[global.markdownlint]\nwhitespace = false\nMD009 = { br_spaces = 2 }\n",
+            "# T\n\nkept   \n",
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 0
+        assert "MD009" not in out
+        assert "[global.markdownlint] turns it off (whitespace = false)" in err
+
+    def test_a_per_file_table_gives_options_to_a_rule_the_global_table_turns_off(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        config = (
+            "[global.markdownlint]\nMD013 = false\n"
+            '[per-file."*doc.md".markdownlint]\nMD013 = { line_length = 30 }\n'
+        )
+        code, out, err = self.check(config, self.LONG, monkeypatch, runtime_cache, tmp_path, capsys)
+        assert "MD013" not in out
+        assert 'warning: [per-file."*doc.md".markdownlint]: MD013 is given options' in err
+        config = config.replace(
+            "MD013 = { line_length = 30 }", "MD013 = { enabled = true, line_length = 30 }"
+        )
+        code, out, err = self.check(config, self.LONG, monkeypatch, runtime_cache, tmp_path, capsys)
+        assert code == 0
+        assert "markdownlint.MD013" in out
+        assert "is given options" not in err
+
+    def test_options_the_global_table_gives_a_per_file_table_turns_off_are_no_ones_mistake(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # The per-file table turns the rule off for its files; options given
+        # where the rule was on are simply not used there.
+        for config, doc in (
+            (
+                "[global.markdownlint]\nMD013 = { line_length = 30 }\n"
+                '[per-file."*doc.md".markdownlint]\nMD013 = false\n',
+                self.LONG,
+            ),
+            (
+                "[global.markdownlint]\nMD009 = { br_spaces = 2 }\n"
+                '[per-file."*doc.md".markdownlint]\nwhitespace = false\n',
+                "kept   \n",
+            ),
+        ):
+            code, out, err = self.check(config, doc, monkeypatch, runtime_cache, tmp_path, capsys)
+            assert code == 0
+            assert "markdownlint.MD013" not in out
+            assert "markdownlint.MD009" not in out
+            assert "is given options" not in err
+
+    def test_a_later_entry_naming_the_rule_replaces_its_options(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # The per-file table gives the rule its options for its files, as a
+        # later entry does for the library; a file it does not select keeps
+        # the global ones.
+        config = (
+            "[global.markdownlint]\nMD013 = { line_length = 30 }\n"
+            '[per-file."*doc.md".markdownlint]\nMD013 = { line_length = 120 }\n'
+        )
+        config_file = tmp_path / "config.toml"
+        config_file.write_text(config, encoding="utf-8")
+        (tmp_path / "doc.md").write_text(self.LONG, encoding="utf-8")
+        (tmp_path / "other.md").write_text(self.LONG, encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(
+            [
+                "--no-color",
+                "--config",
+                str(config_file),
+                str(tmp_path / "doc.md"),
+                str(tmp_path / "other.md"),
+            ]
+        )
+        out = capsys.readouterr().out
+        assert code == 0
+        assert "doc.md" not in out
+        assert "other.md" in out
+        assert "markdownlint.MD013" in out
+
+    def test_a_per_file_table_default_is_the_state_its_rules_start_from(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # A per-file `default` replaces the global one for the file's rules —
+        # and is that table turning a rule off, which reports nothing.
+        doc = self.LONG + "\n* a\n- b\n"  # an inconsistent list: MD004 fires when it is on
+        where = '[per-file."*doc.md".markdownlint]'
+        code, out, err = self.check(
+            "[global.markdownlint]\nMD013 = { line_length = 30 }\n"
+            '[per-file."*doc.md".markdownlint]\ndefault = false\nMD004 = { style = "dash" }\n',
+            doc,
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 0
+        assert "MD013" not in out
+        assert "MD004" not in out
+        assert (
+            f"warning: {where}: MD004 is given options but stays off — {where} turns it off "
+            "(default = false); add enabled = true to its table, or drop the options\n"
+        ) in err
+        assert "MD013 is given options" not in err
+        # An explicit entry beats a default wherever each stands.
+        for config in (
+            "[global.markdownlint]\nMD004 = true\n"
+            '[per-file."*doc.md".markdownlint]\ndefault = false\n',
+            "[global.markdownlint]\ndefault = false\n"
+            '[per-file."*doc.md".markdownlint]\ndefault = true\n',
+        ):
+            code, out, err = self.check(config, doc, monkeypatch, runtime_cache, tmp_path, capsys)
+            assert code == 0
+            assert "markdownlint.MD004" in out
+
+    def test_a_later_default_moves_the_cause_or_turns_the_rule_on(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        base = "[global.markdownlint]\ndefault = false\nMD013 = { line_length = 30 }\n"
+        where = '[per-file."*doc.md".markdownlint]'
+        args = (monkeypatch, runtime_cache, tmp_path, capsys)
+        # Still off under the per-file table's own default: the options stay
+        # unused and are still reported, the later default now the cause.
+        code, out, err = self.check(
+            base + '[per-file."*doc.md".markdownlint]\ndefault = false\n', self.LONG, *args
+        )
+        assert code == 0
+        assert "MD013" not in out
+        assert (
+            f"warning: [global.markdownlint]: MD013 is given options but stays off — {where} turns "
+            "it off (default = false); add enabled = true to its table, or drop the options\n"
+        ) in err
+        # Turned on by it: the options apply and nothing is reported.
+        code, out, err = self.check(
+            base + '[per-file."*doc.md".markdownlint]\ndefault = true\n', self.LONG, *args
+        )
+        assert code == 0
+        assert "markdownlint.MD013: Line length (Expected: 30; Actual: 63)" in out
+        assert "is given options" not in err
+
+    def test_the_warning_rides_the_json_report_and_is_reported_once(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        config = "[global.markdownlint]\ndefault = false\nMD013 = { line_length = 30 }\n"
+        config_file = tmp_path / "config.toml"
+        config_file.write_text(config, encoding="utf-8")
+        (tmp_path / "a.md").write_text(self.LONG, encoding="utf-8")
+        (tmp_path / "b.md").write_text(self.LONG, encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(
+            [
+                "--no-color",
+                "--config",
+                str(config_file),
+                str(tmp_path / "a.md"),
+                str(tmp_path / "b.md"),
+                "--json",
+            ]
+        )
+        captured = capsys.readouterr()
+        assert code == 0
+        expected = (
+            "warning: [global.markdownlint]: MD013 is given options but stays off — "
+            "[global.markdownlint] turns it off (default = false); add enabled = true to its "
+            "table, or drop the options"
+        )
+        assert [
+            w for w in json.loads(captured.out)["warnings"] if "MD013 is given options" in w
+        ] == [expected]
+        assert captured.err.count(expected) == 1
+        # The rule set's tables are read when the rule set runs.
+        code, _, err = self.check(
+            config, self.LONG, monkeypatch, runtime_cache, tmp_path, capsys, "--no-markdownlint"
+        )
+        assert code == 0
+        assert "is given options" not in err
+
+    def test_the_fixer_follows_the_same_state(self, monkeypatch, runtime_cache, tmp_path, capsys):
+        for setting, kept in (
+            ("MD009 = { br_spaces = 2 }", "some text   \n"),
+            ("MD009 = { enabled = true, br_spaces = 2 }", "some text\n"),
+        ):
+            (tmp_path / "config.toml").write_text(
+                f"[global.markdownlint]\ndefault = false\n{setting}\n", encoding="utf-8"
+            )
+            doc = tmp_path / "doc.md"
+            doc.write_text("# Title\n\nsome text   \n", encoding="utf-8")
+            monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+            assert main(["format", "--config", str(tmp_path / "config.toml"), str(doc)]) == 0
+            err = capsys.readouterr().err
+            assert doc.read_text(encoding="utf-8") == f"# Title\n\n{kept}"
+            assert ("MD009 is given options but stays off" in err) == (kept.endswith("   \n"))
+
+
+class TestExtendsFiles:
+    """The files a markdownlint table extends are md-check's to read — a
+    file or a list of files, each extending files of its own — and their
+    entries are judged one by one, like the configuration file's own
+    tables. The library never sees them: it lints under what md-check
+    resolved."""
+
+    LONG = TestRuleState.LONG  # over MD013's limit at line_length = 30
+    NAKED_FENCE = "\n```\nnaked\n```\n"
+
+    def run(self, config_text, doc_text, monkeypatch, runtime_cache, tmp_path, capsys):
+        config = tmp_path / "config.toml"
+        config.write_text(config_text, encoding="utf-8")
+        doc = tmp_path / "doc.md"
+        doc.write_text(doc_text, encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["--no-color", "--config", str(config), str(doc)])
+        captured = capsys.readouterr()
+        return code, captured.out, captured.err
+
+    def write(self, tmp_path, name: str, text: str) -> Path:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_a_list_of_files_is_read_in_the_order_written(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        self.write(tmp_path, "base.json", '{"MD040": false, "MD013": {"line_length": 30}}\n')
+        self.write(tmp_path, "more.json", '{"MD013": {"line_length": 120}}\n')
+        doc = self.LONG + self.NAKED_FENCE
+        args = (monkeypatch, runtime_cache, tmp_path, capsys)
+        # The later file's entry replaces the earlier one's options.
+        code, out, _ = self.run(
+            '[global.markdownlint]\nextends = ["base.json", "more.json"]\n', doc, *args
+        )
+        assert code == 0
+        assert "MD040" not in out
+        assert "MD013" not in out
+        # Reversed, the narrower limit is the one in force.
+        _, out, _ = self.run(
+            '[global.markdownlint]\nextends = ["more.json", "base.json"]\n', doc, *args
+        )
+        assert "markdownlint.MD013: Line length (Expected: 30; Actual: 63)" in out
+        assert "MD040" not in out
+
+    def test_a_file_extends_files_of_its_own(self, monkeypatch, runtime_cache, tmp_path, capsys):
+        self.write(tmp_path, "sub/leaf.json", '{"MD040": false, "MD013": {"line_length": 30}}\n')
+        self.write(tmp_path, "top.json", '{"extends": "./sub/leaf.json", "MD013": false}\n')
+        code, out, err = self.run(
+            '[global.markdownlint]\nextends = "top.json"\n',
+            self.LONG + self.NAKED_FENCE,
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 0
+        assert "MD013" not in out  # the extending file's false wins over the options
+        assert "MD040" not in out
+        assert "is given options" not in err
+
+    def test_comments_and_trailing_commas_are_accepted(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        self.write(
+            tmp_path, "rules.json", '{\n  // fenced code needs a language\n  "MD040": false,\n}\n'
+        )
+        code, out, _ = self.run(
+            '[global.markdownlint]\nextends = "rules.json"\n',
+            self.NAKED_FENCE,
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 0
+        assert "MD040" not in out
+
+    @pytest.mark.parametrize(
+        ("text", "fragment"),
+        [
+            (
+                '{"MD01": true}\n',
+                "rules.json: MD01: 'MD01' names no markdownlint rule, alias, or tag",
+            ),
+            (
+                '{"MD013": {"line_lenght": 30}}\n',
+                "rules.json: MD013: unknown option 'line_lenght' (the rule takes:",
+            ),
+            ('{"MD013": {"line_length": "30"}}\n', "rules.json: MD013.line_length must be an"),
+            (
+                '{"MD013": "error"}\n',
+                "rules.json: MD013: 'error' is markdownlint's severity spelling",
+            ),
+            (
+                '{"MD013": {"severity": "warning"}}\n',
+                "rules.json: MD013.severity is markdownlint's severity key",
+            ),
+            ('{"default": "warning"}\n', "rules.json: default: 'warning' is markdownlint's"),
+            (
+                '{"whitespace": {"br_spaces": 2}}\n',
+                "rules.json: whitespace: must be true or false: a tag turns its rules on or off",
+            ),
+            ('{"overrides": []}\n', "rules.json: overrides is reserved by md-check"),
+        ],
+    )
+    def test_an_entry_the_rule_set_does_not_take_stops_the_run(
+        self, monkeypatch, runtime_cache, tmp_path, capsys, text, fragment
+    ):
+        # The library would ignore the entry — an unknown option reads as
+        # absent, and the rule lints on under its default — or act on the
+        # severity spelling md-check reserves for [global.lint.severity].
+        self.write(tmp_path, "rules.json", text)
+        code, out, err = self.run(
+            '[global.markdownlint]\nextends = "rules.json"\n',
+            self.NAKED_FENCE,
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 2
+        assert out == ""
+        assert fragment in err
+
+    @pytest.mark.parametrize(
+        ("name", "text", "fragment"),
+        [
+            ("nope.json", None, "nope.json: cannot be read (ENOENT)"),
+            ("broken.json", '{ "MD040": false \n', "broken.json: is not valid JSONC:"),
+            ("list.json", "[1, 2]\n", "list.json: does not hold a JSON object"),
+            ("empty.json", "", "empty.json: is not valid JSONC: ValueExpected"),
+            ("ref.json", '{"extends": 3}\n', "ref.json: extends 3: not a file"),
+            ("blank.json", '{"extends": " "}\n', 'blank.json: extends " ": not a file'),
+        ],
+    )
+    def test_a_file_that_cannot_be_read_stops_the_run_naming_it(
+        self, monkeypatch, runtime_cache, tmp_path, capsys, name, text, fragment
+    ):
+        if text is not None:
+            self.write(tmp_path, name, text)
+        code, out, err = self.run(
+            f'[global.markdownlint]\nextends = "{name}"\n',
+            self.NAKED_FENCE,
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 2
+        assert out == ""
+        assert "mdc: config error: markdownlint extends file: " in err
+        assert fragment in err
+
+    def test_an_extends_chain_that_loops_back_stops_the_run(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        self.write(tmp_path, "a.json", '{"extends": "b.json", "MD040": false}\n')
+        self.write(tmp_path, "b.json", '{"extends": "a.json"}\n')
+        code, out, err = self.run(
+            '[global.markdownlint]\nextends = "a.json"\n',
+            self.NAKED_FENCE,
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 2
+        assert out == ""
+        assert "a.json: is reached again along its own extends chain (" in err
+        assert err.endswith("b.json extends it)\n")
+
+    def test_a_per_file_table_extends_a_file_for_its_files(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        self.write(tmp_path, "wide.json", '{"MD013": {"line_length": 120}}\n')
+        config = tmp_path / "config.toml"
+        config.write_text(
+            "[global.markdownlint]\nMD013 = { line_length = 30 }\n"
+            '[per-file."*doc.md".markdownlint]\nextends = "wide.json"\n',
+            encoding="utf-8",
+        )
+        (tmp_path / "doc.md").write_text(self.LONG, encoding="utf-8")
+        (tmp_path / "other.md").write_text(self.LONG, encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(
+            [
+                "--no-color",
+                "--config",
+                str(config),
+                str(tmp_path / "doc.md"),
+                str(tmp_path / "other.md"),
+            ]
+        )
+        out = capsys.readouterr().out
+        assert code == 0
+        assert "doc.md" not in out
+        assert "other.md" in out
+
+    def test_the_extending_table_is_read_after_the_files_it_extends(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        self.write(tmp_path, "off.json", '{"MD013": false}\n')
+        args = (monkeypatch, runtime_cache, tmp_path, capsys)
+        # An entry that finds its rule off stays unused, whoever turned the
+        # rule off — an extends file is a layer like the others.
+        code, out, err = self.run(
+            '[global.markdownlint]\nextends = "off.json"\nMD013 = { line_length = 30 }\n',
+            self.LONG,
+            *args,
+        )
+        assert code == 0
+        assert "MD013" not in out
+        assert "warning: [global.markdownlint]: MD013 is given options but stays off" in err
+        assert "turns it off (MD013 = false)" in err
+        # In the other order the table turns off a rule that was given its
+        # options while it was on: nothing to report.
+        self.write(tmp_path, "on.json", '{"MD013": {"line_length": 30}}\n')
+        code, out, err = self.run(
+            '[global.markdownlint]\nextends = "on.json"\nMD013 = false\n', self.LONG, *args
+        )
+        assert "MD013" not in out
+        assert "is given options" not in err
+
+    def test_options_given_inside_an_extends_file_to_a_rule_that_is_off(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        rules = self.write(
+            tmp_path, "rules.json", '{"default": false, "MD013": {"line_length": 30}}\n'
+        )
+        code, out, err = self.run(
+            '[global.markdownlint]\nextends = "rules.json"\n',
+            self.LONG,
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 0
+        assert "MD013" not in out
+        name = str(rules.resolve())
+        assert (
+            f"warning: {name}: MD013 is given options but stays off — {name} turns it off "
+            "(default = false); add enabled = true to its table, or drop the options\n"
+        ) in err
+
+    def test_a_custom_rules_setting_is_judged_when_the_rules_load(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        self.write(tmp_path, "no-banana.mjs", CUSTOM_RULE)
+        config = (
+            '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\nextends = "rules.json"\n'
+        )
+        args = (monkeypatch, runtime_cache, tmp_path, capsys)
+        self.write(tmp_path, "rules.json", '{"no-bananas": true}\n')
+        code, out, err = self.run(config, "# T\n\na banana\n", *args)
+        assert code == 2
+        assert "markdownlint rule configuration: " in err
+        assert (
+            "rules.json: 'no-bananas' names no rule, alias, or tag — did you mean no-banana?" in err
+        )
+        self.write(tmp_path, "rules.json", '{"no-banana": true}\n')
+        code, out, err = self.run(config, "# T\n\na banana\n", *args)
+        assert code == 0
+        assert "markdownlint.no-banana" in out
 
 
 class TestMathEngine:
