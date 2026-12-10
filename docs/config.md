@@ -218,10 +218,11 @@ The storage keys govern one stage of the flow each. `read_encodings` says how md
     - `<word>` — one literal word, banned everywhere, default finding text
     - `{ words = […] }` — a group of literal words, sharing the scope and the message below
     - `{ re = […] }` — a group of Python `re` sources — TOML literal strings recommended: `['TODO-\d+']`; validated at config load
-    - `{ languages = […] }` — a group of language entries — `EN`, `!EN`, `(EN+ZH)`, `!(EN+ZH)`: the characters a language's writing uses, banned, or with a leading `!` everything outside the presets named; presets: EN, ZH
+    - `{ languages = […] }` — a group of language entries — `EN`, `!EN`, `(EN+ZH)`, `!(EN+ZH)`: the characters a language's writing uses, banned, or with a leading `!` everything outside the presets named; presets: EN, LA, ZH
   - A group table carries at least one of `words`, `re`, and `languages`; its other keys are `title` — bans the group only inside the sections under headings with that exact text, nested sections included — and `message` — replaces the default finding text for the group's matches.
   - Words match case-sensitively and unanchored (`TODO` also matches `TODOS`); a pattern opts out inline with `(?i)`. A language entry matches a run of adjacent characters — one finding per run — and never bans a space or a tab; a character that prints as blank is named by its code point (`<U+00A0>`).
   - Scanned: prose lines and the visible HTML block lines. Excluded: fenced and indented code, code spans, math (display and inline), a closed frontmatter block, and opaque HTML blocks (script/style/textarea bodies, comments, declarations, processing instructions, CDATA). The rule is `content.forbidden-word`.
+  - Presets: `EN` is the printable ASCII keyboard and nothing else; `LA` is the Latin script's accented letters, with the combining marks that spell one as a base letter plus an accent; `ZH` is Han, the CJK punctuation, the full-width forms Chinese writing uses, and what a Chinese input method produces. `!(EN+LA+ZH)` admits English that quotes a foreign name, and Chinese.
 - **`alt_min_length`**
   - default: `0`
   - allowed values

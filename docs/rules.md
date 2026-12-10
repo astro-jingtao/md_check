@@ -409,16 +409,17 @@ A language entry bans the characters a language's writing uses, so that what no 
 
 | Preset | Covers |
 | --- | --- |
-| `EN` | the printable ASCII keyboard and the Latin letters with their diacritics (`é` in `café` is English writing) |
+| `EN` | the printable ASCII keyboard, and nothing else — an accented letter has no key on it |
+| `LA` | the Latin script's accented letters (`é` in `café`), with the combining marks that spell one as a base letter plus an accent |
 | `ZH` | Han (the unified ideographs, extensions A–D and G, the compatibility forms); CJK symbols and punctuation (`、。「」『』【】《》`); the half-width and full-width forms; and the punctuation a Chinese input method produces — `·`, `——`, `……`, `“” ‘’` |
 
-What has no key on a keyboard counts as a mark, whatever its name: curly quotes, the em dash, and the ellipsis fail under `EN` alone and pass under `(EN+ZH)`; `→`, `≤`, `±`, `×`, a Greek letter, a no-break space (`U+00A0`), and a zero-width space (`U+200B`) fail under every preset. A space and a tab are never banned — they separate words in every language — and a character that prints as blank is named by its code point in the finding, so there is something to look for.
+What has no key on a keyboard counts as a mark, whatever its name: curly quotes, the em dash, and the ellipsis fail under `EN` alone and pass under `(EN+ZH)`; an accented letter fails there too and passes under `(EN+LA)`; `→`, `≤`, `±`, `×`, a Greek letter, a no-break space (`U+00A0`), and a zero-width space (`U+200B`) fail under every preset. A space and a tab are never banned — they separate words in every language — and a character that prints as blank is named by its code point in the finding, so there is something to look for.
 
 ```toml
 [global.content]
 forbidden_words = [
-  { languages = ["!(EN+ZH)"] },                               # only English and Chinese, everywhere
-  { languages = ["EN"], title = "Glossary" },                  # English words inside that section
+  { languages = ["!(EN+LA+ZH)"] },                            # only English (foreign names included) and Chinese, everywhere
+  { languages = ["EN"], title = "Glossary" },                  # the ASCII keyboard inside that section
 ]
 ```
 

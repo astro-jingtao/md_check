@@ -9,13 +9,16 @@ hand-typed Greek letter is flagged where the same letter inside math
 character class and matches a run of adjacent characters.
 
 A preset covers what a keyboard for that language types. ``EN`` is the
-printable ASCII keyboard plus the Latin script's accented letters (``é``
-in ``café`` is English writing); curly quotes, long dashes, the ellipsis,
-and the symbol-palette signs — arrow, less-or-equal, plus-minus, the
-multiplication sign — have no key on it and count as marks, produced by a
-symbol picker or an agent rather than a keyboard. ``ZH`` adds the
-punctuation a Chinese input method produces — curly quotes, the em dash,
-and the ellipsis among it, so under ``!(EN+ZH)`` they pass.
+printable ASCII keyboard, and nothing else: an accented letter has no key
+on it. ``LA`` is the Latin script's accented letters — ``é`` in ``café``,
+with the combining marks that spell one as a base letter plus an accent —
+so ``!(EN+LA)`` is English writing that quotes a foreign name. Curly
+quotes, long dashes, the ellipsis, and the symbol-palette signs — arrow,
+less-or-equal, plus-minus, the multiplication sign — have no key on any of
+them and count as marks, produced by a symbol picker or an agent rather
+than a keyboard. ``ZH`` adds the punctuation a Chinese input method
+produces — curly quotes, the em dash, and the ellipsis among it, so under
+``!(EN+ZH)`` they pass.
 """
 
 from __future__ import annotations
@@ -25,11 +28,11 @@ from dataclasses import dataclass
 #: The presets, each the source of a regular-expression character class:
 #: the characters the language's writing uses.
 PRESETS: dict[str, str] = {
-    "EN": (
-        r"\t\x20-\x7e"  # the printable ASCII keyboard
+    "EN": r"\t\x20-\x7e",  # the printable ASCII keyboard
+    "LA": (
         r"\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff"  # Latin-1 letters (the multiplication and division signs excluded)
         r"\u0100-\u024f\u1e00-\u1eff"  # Latin Extended-A, -B, Additional
-        r"\u0300-\u036f"  # combining diacritical marks
+        r"\u0300-\u036f"  # the combining marks that accent a base letter
     ),
     "ZH": (
         r"\u00b7\u2014\u2018-\u201d\u2026"  # 间隔号, 破折号, quotes, 省略号

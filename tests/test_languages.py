@@ -26,6 +26,7 @@ ELLIPSIS = chr(0x2026)
 MIDDLE_DOT = chr(0xB7)  # 间隔号
 IDEOGRAPHIC_SPACE = chr(0x3000)
 E_ACUTE = chr(0xE9)
+E_COMBINING = "e" + chr(0x301)  # the same letter as a base letter and an acute accent
 NAIVE = "na" + chr(0xEF) + "ve"
 NBSP = chr(0xA0)
 NBSP_SHOWN = "<U+00A0>"  # how a finding names the blank character
@@ -60,12 +61,22 @@ class TestPresets:
         for name, source in PRESETS.items():
             assert source.isascii(), name
 
-    def test_en_is_the_ascii_keyboard_and_the_latin_letters(self):
+    def test_en_is_the_ascii_keyboard_and_nothing_else(self):
         pattern = re.compile(parse_entry("!(EN)").source)
         text = f"plain ASCII {E_ACUTE} {NAIVE} {TIMES}{ARROW}{CURLY_LEFT}"
         assert [match.group(0) for match in pattern.finditer(text)] == [
-            f"{TIMES}{ARROW}{CURLY_LEFT}"
+            E_ACUTE,
+            NAIVE[2],
+            f"{TIMES}{ARROW}{CURLY_LEFT}",
         ]
+
+    def test_la_is_the_latin_letters_with_their_accents(self):
+        # Precomposed (é) and decomposed (e plus a combining acute) alike:
+        # a dead key spells an accented letter either way.
+        pattern = re.compile(parse_entry("!(EN+LA)").source)
+        decomposed = "caf" + E_COMBINING
+        text = f"caf{E_ACUTE} {NAIVE} {decomposed} {TITLE} {ARROW}"
+        assert [match.group(0) for match in pattern.finditer(text)] == [TITLE, ARROW]
 
     def test_zh_adds_what_a_chinese_ime_types(self):
         pattern = re.compile(parse_entry("!(ZH)").source)
@@ -94,7 +105,7 @@ class TestEntrySyntax:
         [
             ("!(EN", "one preset is written bare"),
             ("EN)", "one preset is written bare"),
-            ("!RU", "unknown language preset RU (presets: EN, ZH)"),
+            ("!RU", "unknown language preset RU (presets: EN, LA, ZH)"),
             ("!+ZH", "name at least one language preset"),
             ("", "name at least one language preset"),
         ],
@@ -196,8 +207,18 @@ class TestFindings:
         ]
 
     def test_english_and_chinese_pass(self, tmp_path):
-        text = f"caf{E_ACUTE} {NAIVE} {TITLE}{MIDDLE_DOT}{BODY} {EM_DASH}{EM_DASH}{ELLIPSIS}{ELLIPSIS} 结束\n"
-        assert self.findings(tmp_path, text, only("EN", "ZH")) == []
+        text = f"caf{E_ACUTE} {NAIVE} {E_COMBINING} {TITLE}{MIDDLE_DOT}{BODY} {EM_DASH}{EM_DASH}{ELLIPSIS}{ELLIPSIS} 结束\n"
+        assert self.findings(tmp_path, text, only("EN", "LA", "ZH")) == []
+
+    def test_an_accented_letter_is_flagged_unless_la_is_named(self, tmp_path):
+        # EN is the ASCII keyboard alone: an accented letter has no key on it.
+        text = f"caf{E_ACUTE} {NAIVE} {E_COMBINING}\n"
+        outside = "outside the allowed languages (EN, ZH)"
+        assert self.findings(tmp_path, text, only("EN", "ZH")) == [
+            (1, 4, f"forbidden text '{E_ACUTE}' — {outside}"),
+            (1, 8, f"forbidden text '{NAIVE[2]}' — {outside}"),
+            (1, 13, f"forbidden text '{E_COMBINING[1]}' — {outside}"),
+        ]
 
     def test_scopes_code_blocks_and_frontmatter_are_inherited(self, tmp_path):
         text = (

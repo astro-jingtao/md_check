@@ -432,7 +432,7 @@ class TestExampleFile:
             ForbiddenWordGroup(words=(), patterns=("WIP-\\d+",)),
             ForbiddenWordGroup(words=("FIXME", "HACK"), title="Release notes"),
             ForbiddenWordGroup(words=("XXX",), message="placeholder XXX must be resolved"),
-            ForbiddenWordGroup(languages=(LanguageEntry(("EN", "ZH"), True),)),
+            ForbiddenWordGroup(languages=(LanguageEntry(("EN", "LA", "ZH"), True),)),
             ForbiddenWordGroup(languages=(LanguageEntry(("EN",), False),), title="Glossary"),
         ]
         assert config.content.frontmatter.required == ["title"]
