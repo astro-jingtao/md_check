@@ -16,9 +16,12 @@ so ``!(EN+LA)`` is English writing that quotes a foreign name. Curly
 quotes, long dashes, the ellipsis, and the symbol-palette signs — arrow,
 less-or-equal, plus-minus, the multiplication sign — have no key on any of
 them and count as marks, produced by a symbol picker or an agent rather
-than a keyboard. ``ZH`` adds the punctuation a Chinese input method
-produces — curly quotes, the em dash, and the ellipsis among it, so under
-``!(EN+ZH)`` they pass.
+than a keyboard. ``ZH`` is Han, every extension, and the punctuation of
+Chinese writing — what a Chinese input method produces: curly quotes, the
+em dash, the ellipsis, the full-width forms — so under ``!(EN+ZH)`` they
+pass. The half-width kana and Hangul that share the full-width block, and
+the marks of Japanese writing inside the CJK symbols block, are not
+Chinese and stay out.
 """
 
 from __future__ import annotations
@@ -35,12 +38,12 @@ PRESETS: dict[str, str] = {
         r"\u0300-\u036f"  # the combining marks that accent a base letter
     ),
     "ZH": (
-        r"\u00b7\u2014\u2018-\u201d\u2026"  # 间隔号, 破折号, quotes, 省略号
-        r"\u3000-\u303f"  # CJK symbols and punctuation: 、。「」『』【】《》
+        r"\u00b7\u2014\u2015\u2018\u2019\u201c\u201d\u2026"  # 间隔号, 破折号 (either dash), quotes, 省略号
+        r"\u3000-\u3003\u3007-\u3011\u3013-\u3017\u301d\u301e\u3021-\u3029"  # CJK punctuation Chinese writing uses, the ideographic zero, the Suzhou numerals
         r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"  # Han: extension A, unified, compatibility
-        r"\uff00-\uffef"  # half-width and full-width forms (letters, digits, punctuation)
-        r"\U00020000-\U0002a6df\U0002a700-\U0002ebef"  # Han extensions B, C, D
-        r"\U0002f800-\U0002fa1f\U00030000-\U0003134f"  # Han compatibility supplement, extension G
+        r"\uff01-\uff5e\uffe0\uffe1\uffe3\uffe5"  # full-width ASCII forms and signs; the half-width kana and Hangul after them stay out
+        r"\U00020000-\U0002a6df\U0002a700-\U0002ebef\U0002ebf0-\U0002ee5f"  # Han extensions B, C to F, I
+        r"\U0002f800-\U0002fa1f\U00030000-\U000323af"  # Han compatibility supplement, extensions G, H
     ),
 }
 

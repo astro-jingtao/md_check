@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The `ZH` language preset is strictly what Chinese writing uses. It spanned the whole half-width and full-width block and the whole CJK symbols block, so half-width katakana (`ｱｲｳ`), half-width Hangul, and the marks of Japanese writing (`々〆〒`) passed under `!(EN+ZH)`; they are flagged now. What stays is Han and the punctuation of Chinese writing — checked two ways by a test: every character outside Han is one a Chinese encoding (GBK or Big5) carries, and every Han block is covered end to end. The Han extensions H and I were missing and are in; the Suzhou numerals, `〇`, `〃`, and `〓` are kept.
+
+- The `EN` language preset is the printable ASCII keyboard alone, and the Latin script's accented letters are a preset of their own, `LA`.
 - The `EN` language preset is the printable ASCII keyboard alone, and the Latin script's accented letters are a preset of their own, `LA`. `EN` carried them (`é` in `café` counted as English writing), so `!(EN+ZH)` admitted every accented Latin letter; now an accented letter has no key on `EN` and is flagged under `!(EN+ZH)` — `!(EN+LA+ZH)` is the entry that admits English quoting a foreign name, and Chinese. `LA` covers the Latin-1 letters, Latin Extended-A, -B, and Additional, and the combining marks that spell an accented letter as a base letter plus an accent, so a decomposed `é` passes like a precomposed one.
 
 - A rule pattern and a severity key must name a rule that exists, and the configuration table is where the rules are listed: md-check's own rule ids are data in `src/md_check/schema/keys.toml` next to the keys and the layers, markdownlint's rules are the exported part.

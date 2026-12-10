@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import cache
 from pathlib import Path
 import re
 
@@ -83,6 +84,77 @@ class TestPresets:
         text = f"{TITLE}{MIDDLE_DOT}{BODY}{EM_DASH}{ELLIPSIS}{IDEOGRAPHIC_SPACE}结束"
         assert pattern.search(text) is None
         assert [match.group(0) for match in pattern.finditer(f"{TITLE} abc {BODY}")] == ["abc"]
+
+
+def encodable(character: str, codec: str) -> bool:
+    try:
+        character.encode(codec)
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+@cache
+def zh_code_points() -> set[int]:
+    """Every code point the ``ZH`` preset covers below its last Han block."""
+    pattern = re.compile(f"[{PRESETS['ZH']}]")
+    return {cp for cp in range(0x33000) if pattern.match(chr(cp))}
+
+
+class TestZhIsChineseOnly:
+    """``ZH`` is what Chinese writing uses, and nothing else. The half-width
+    kana and Hangul share the full-width block with the full-width forms, and
+    the CJK symbols block holds marks of Japanese writing: none of them is
+    Chinese. What stays is checked two ways — every character outside Han is
+    one a Chinese encoding (GBK, Big5) carries, and every Han block is
+    covered end to end."""
+
+    def test_every_character_outside_han_is_carried_by_a_chinese_encoding(self):
+        outside_han = [cp for cp in zh_code_points() if cp < 0x3400]
+        assert len(outside_han) > 30
+        for cp in outside_han:
+            character = chr(cp)
+            assert encodable(character, "gbk") or encodable(character, "big5"), hex(cp)
+
+    def test_no_kana_bopomofo_or_hangul_is_chinese(self):
+        inside = zh_code_points()
+        for span in ((0x3041, 0x30FF), (0x3105, 0x312F), (0x31F0, 0x31FF), (0xFF61, 0xFFDF)):
+            assert not any(cp in inside for cp in range(span[0], span[1] + 1)), span
+
+    def test_the_marks_of_japanese_writing_stay_out(self):
+        # 〄々〆〒, the katakana middle dot, the full-width white brackets,
+        # the half-width ideographic comma — and what no keyboard types.
+        inside = zh_code_points()
+        for cp in (0x3004, 0x3005, 0x3006, 0x3012, 0x30FB, 0xFF5F, 0xFF60, 0xFF64, 0x2013, 0x2016):
+            assert cp not in inside, hex(cp)
+
+    def test_every_han_block_is_covered_end_to_end(self):
+        inside = zh_code_points()
+        for cp in (
+            0x3400,
+            0x4DBF,
+            0x4E00,
+            0x9FFF,
+            0xF900,
+            0xFAFF,
+            0x20000,
+            0x2A6DF,
+            0x2A700,
+            0x2EBEF,
+            0x2EBF0,
+            0x2EE5F,
+            0x2F800,
+            0x2FA1F,
+            0x30000,
+            0x3134F,
+            0x31350,
+            0x323AF,
+        ):
+            assert cp in inside, hex(cp)
+        # What neighbors Han is not Han: squared kana, the Yijing hexagrams,
+        # the Yi syllables, the radicals, the strokes.
+        for cp in (0x33FF, 0x4DC0, 0x4DFF, 0xA000, 0x2E80, 0x2F00, 0x31C0, 0x323B0):
+            assert cp not in inside, hex(cp)
 
 
 class TestEntrySyntax:
@@ -209,6 +281,18 @@ class TestFindings:
     def test_english_and_chinese_pass(self, tmp_path):
         text = f"caf{E_ACUTE} {NAIVE} {E_COMBINING} {TITLE}{MIDDLE_DOT}{BODY} {EM_DASH}{EM_DASH}{ELLIPSIS}{ELLIPSIS} 结束\n"
         assert self.findings(tmp_path, text, only("EN", "LA", "ZH")) == []
+
+    def test_half_width_kana_and_the_marks_of_japanese_writing_are_flagged(self, tmp_path):
+        # They sit in the blocks Chinese writing draws from — the full-width
+        # and the CJK symbols block — but no Chinese input method types them.
+        text = "ｱｲｳ ｶﾅ ､ 々〆〒 ﾊﾝｸﾞﾙ\n"
+        assert self.findings(tmp_path, text, only("EN", "ZH")) == [
+            (1, 1, f"forbidden text 'ｱｲｳ' — {OUTSIDE}"),
+            (1, 5, f"forbidden text 'ｶﾅ' — {OUTSIDE}"),
+            (1, 8, f"forbidden text '､' — {OUTSIDE}"),
+            (1, 10, f"forbidden text '々〆〒' — {OUTSIDE}"),
+            (1, 14, f"forbidden text 'ﾊﾝｸﾞﾙ' — {OUTSIDE}"),
+        ]
 
     def test_an_accented_letter_is_flagged_unless_la_is_named(self, tmp_path):
         # EN is the ASCII keyboard alone: an accented letter has no key on it.
