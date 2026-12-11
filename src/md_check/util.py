@@ -73,12 +73,14 @@ def did_you_mean(name: str, candidates: Iterable[str]) -> str:
 
 @contextmanager
 def scratch_dir() -> Iterator[Path]:
-    """A per-run scratch directory under ``<temp>/md-check/``, removed after.
+    """A per-run scratch directory under ``<temp>/mdc/``, removed after.
 
-    Tool shims write their JSON hand-off files here; the parent directory
-    keeps them off the temp root.
+    Tool shims write their JSON hand-off files here. The root is named for
+    the command, not the package: a cleanup of the project's own temp
+    directory (``md-check``) then cannot remove the hand-off files of a
+    running ``mdc``.
     """
-    root = Path(tempfile.gettempdir()) / "md-check"
+    root = Path(tempfile.gettempdir()) / "mdc"
     root.mkdir(parents=True, exist_ok=True)
     path = Path(tempfile.mkdtemp(prefix="run-", dir=root))
     try:

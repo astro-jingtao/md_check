@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `mdc` writes its per-run hand-off files for the external tools under `<temp>/mdc/run-*/` (they were under `<temp>/md-check/`). The root is named for the command now, so a cleanup of the project's own temp directory `md-check` — an agent's scratch directory by the same name — no longer removes the files of a running `mdc` and stops it with exit code 2.
+
 - **BREAKING** — the JSON reports name the run's runtime messages `messages`: `mdc check --json` carries them as a `messages` array next to `findings` and `summary`, `mdc format --json` next to `changed`. The array was `warnings`, one spelling with `summary.warnings` — the count of warn-level findings — so a caller reading `summary.warnings == 0` could take it for "no warnings". `summary` is unchanged.
 
 - The rule tables of [docs/rules.md](docs/rules.md) — the render, reference, and content layers — are generated from the configuration table, as the key entries of `docs/config.md` are. Every own rule's key in `keys.yaml` carries two more fields: `check`, how its check stands by default, and `format`, what `mdc format` fixes — `—` when nothing does. `python -m md_check.schema` rewrites both documents, and a test fails when either is stale. The two descriptions that carried their own format story (`cjk_latin_spacing`, `paragraph_multiline`) say what the rule flags alone; the key entries of `docs/config.md` state the fix next to the state.
