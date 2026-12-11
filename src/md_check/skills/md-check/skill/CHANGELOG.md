@@ -2,6 +2,8 @@
 
 ## 2026-12-11
 
+- Added — `[global.lint.severity]` keys are rule patterns: `"MD013" = "error"` (bare, and per file too), `"content" = "error"` (a layer), `all = "warn"` (every rule) — each expanded to the rule ids the findings carry when the file is read, a later key winning for a rule two of them name. A key naming no rule still stops the run. A layer is named with or without its trailing dot in a rule pattern (`"content."` too — the reader rejected that spelling). The configuration map's `[global.lint]` row says so.
+
 - Added — a rule pattern takes the bare name of one of md-check's own rules: `ignore = ["anchor-missing"]` is `ignore = ["reference.anchor-missing"]`, `not_format = ["paragraph-multiline"]` is `["content.paragraph-multiline"]`. A bare name two rules share is refused naming both — the rule id is the spelling that cannot be read two ways. The configuration map's `[global.lint]` row says so.
 
 - **BREAKING** — a `[per-file]` table writes on `[global]` by the value's shape, whatever the key: a scalar replaces, a table is written field by field, a plain list replaces the earlier list as a whole, and every list key takes the extend form `{ add = […] }`. A per-file `ignore` list no longer adds to the global one — `ignore = { add = ["MD013"] }` does — and `select` composed to `all` next to other patterns stops the run naming the tables that write it. A markdownlint rule's setting merges option by option, a boolean writes the state alone, an array option takes the extend form, and a per-file `extends` replaces the global table's files (`{ add = […] }` keeps them). The configuration map's per-file row and a new fact say so.

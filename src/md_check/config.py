@@ -919,6 +919,13 @@ def _parse_rule_patterns(
     return patterns
 
 
+def _layer_of_pattern(pattern: str) -> str | None:
+    """The layer a rule pattern names as a whole: its name, with or without
+    the trailing dot; None for any other spelling."""
+    name = pattern.removesuffix(".")
+    return name if name in LAYER_NAMES else None
+
+
 def _check_pattern(path: Path, pattern: str, where: str, has_custom: bool) -> None:
     """Reject a rule pattern that addresses no rule: an unknown layer, an id
     no rule of its layer carries, or a bare word that is neither ``all``, a
@@ -926,6 +933,8 @@ def _check_pattern(path: Path, pattern: str, where: str, has_custom: bool) -> No
     name is one rule's: a name two of md-check's rules share is rejected
     naming both. An id under markdownlint that names no built-in rule stands
     when custom rules are loaded — it may be theirs."""
+    if pattern == "all" or _layer_of_pattern(pattern) is not None:
+        return
     if "." in pattern:
         layer, name = pattern.split(".", 1)
         if layer not in LAYER_NAMES:
@@ -939,23 +948,23 @@ def _check_pattern(path: Path, pattern: str, where: str, has_custom: bool) -> No
             names = [rule_id.split(".", 1)[1] for rule_id in schema.OWN_RULES_BY_LAYER[layer]]
             msg = f"{path}: {where}: {pattern!r} names no {layer} rule{did_you_mean(name, names)}"
             raise ConfigError(msg)
-    elif pattern != "all" and pattern not in LAYER_NAMES:
-        if MD_RULE_ID_RE.fullmatch(pattern):
-            _check_markdownlint_rule(path, pattern, pattern, where, has_custom=False)
-            return
-        own = schema.OWN_RULES_BY_NAME.get(pattern, [])
-        if len(own) > 1:
-            msg = (
-                f"{path}: {where}: {pattern!r} names {' and '.join(own)} — a bare name must "
-                "name one rule; write the rule id"
-            )
-            raise ConfigError(msg)
-        if not own and not has_custom:
-            raise ConfigError(
-                f"{path}: {where}: {pattern!r} is not a rule pattern (a rule id <layer>.<name>, "
-                "a rule's bare name such as forbidden-word or MD013, a layer — "
-                f"{', '.join(LAYER_NAMES)} — or all)"
-            )
+        return
+    if MD_RULE_ID_RE.fullmatch(pattern):
+        _check_markdownlint_rule(path, pattern, pattern, where, has_custom=False)
+        return
+    own = schema.OWN_RULES_BY_NAME.get(pattern, [])
+    if len(own) > 1:
+        msg = (
+            f"{path}: {where}: {pattern!r} names {' and '.join(own)} — a bare name must "
+            "name one rule; write the rule id"
+        )
+        raise ConfigError(msg)
+    if not own and not has_custom:
+        raise ConfigError(
+            f"{path}: {where}: {pattern!r} is not a rule pattern (a rule id <layer>.<name>, "
+            "a rule's bare name such as forbidden-word or MD013, a layer — "
+            f"{', '.join(LAYER_NAMES)} — or all)"
+        )
 
 
 def _check_markdownlint_rule(
@@ -991,31 +1000,55 @@ def _check_markdownlint_rule(
 def _parse_severity(
     path: Path, table: dict, section: Section, key: Key, where: str, *, has_custom: bool = False
 ) -> dict[str, str]:
+    """The ``severity`` table: each key a rule pattern, read as the rule ids
+    it names (:func:`_rules_named_by`) and each a level."""
     value = table[key.name]
     if not isinstance(value, dict):
         raise ConfigError(f"{path}: {where}.{key.name} must be a table")
     result: dict[str, str] = {}
-    for rule, level in value.items():
-        # A severity key is a full rule id: the lookup is by the id a
-        # finding carries, so a bare name would re-level nothing.
-        if "." not in rule:
-            raise ConfigError(
-                f"{path}: {where}.{key.name}.{rule}: {rule!r} is not a rule id "
-                f"(<layer>.<name>; layers: {', '.join(LAYER_NAMES)})"
-            )
-        _check_pattern(path, rule, f"{where}.{key.name}", has_custom)
-        if not isinstance(level, str) or level not in SEVERITY_VALUES:
-            hint = (
-                "; disabling a rule is [global.lint] ignore, not a severity"
-                if level == "off"
-                else ""
-            )
-            raise ConfigError(
-                f"{path}: {where}.{key.name}.{rule}: {level!r} is not one of "
-                f"{sorted(SEVERITY_VALUES)}{hint}"
-            )
-        result[rule] = level
+    at = f"{where}.{key.name}"
+    for pattern, level in value.items():
+        # A severity key is a rule pattern. It is expanded here to the rule
+        # ids a finding carries — the lookup is by that id — so a layer or
+        # `all` re-levels each of its rules; keys are read in the order
+        # written, a later one winning for a rule both name.
+        for rule_id in _rules_named_by(path, pattern, at, has_custom):
+            result[rule_id] = _severity_level(path, level, f"{at}.{pattern}")
     return result
+
+
+def _rules_named_by(path: Path, pattern: str, where: str, has_custom: bool) -> list[str]:
+    """The rule ids a rule pattern names, each as a finding carries it —
+    what a severity key is expanded to. A custom rule's name, which only the
+    loaded rules can judge, stays as the id its findings will carry."""
+    _check_pattern(path, pattern, where, has_custom)
+    if pattern == "all":
+        return [rule_id for layer in LAYER_NAMES for rule_id in _rules_of_layer(layer)]
+    if (layer := _layer_of_pattern(pattern)) is not None:
+        return _rules_of_layer(layer)
+    if "." in pattern:
+        return [pattern]
+    if MD_RULE_ID_RE.fullmatch(pattern):
+        return [f"{schema.MARKDOWNLINT_LAYER}.{pattern}"]
+    own = schema.OWN_RULES_BY_NAME.get(pattern)
+    if own is not None:
+        return own
+    return [f"{schema.MARKDOWNLINT_LAYER}.{pattern}"]
+
+
+def _rules_of_layer(layer: str) -> list[str]:
+    """Every rule id of one layer, as a finding carries it."""
+    if layer == schema.MARKDOWNLINT_LAYER:
+        return [f"{layer}.{rule_id}" for rule_id in schema.MARKDOWNLINT_RULES]
+    return list(schema.OWN_RULES_BY_LAYER[layer])
+
+
+def _severity_level(path: Path, level: object, at: str) -> str:
+    """One severity value: ``error``, ``warn``, or ``info``."""
+    if isinstance(level, str) and level in SEVERITY_VALUES:
+        return level
+    hint = "; disabling a rule is [global.lint] ignore, not a severity" if level == "off" else ""
+    raise ConfigError(f"{path}: {at}: {level!r} is not one of {sorted(SEVERITY_VALUES)}{hint}")
 
 
 def _parse_methods(path: Path, table: dict, section: Section, key: Key, where: str) -> list[str]:

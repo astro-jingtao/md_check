@@ -563,6 +563,65 @@ class TestLintSelection:
         config = load(tmp_path, '[global.lint.severity]\n"markdownlint.MD013" = "info"\n')
         assert config.lint == {"severity": {"markdownlint.MD013": "info"}}
 
+    def test_a_severity_key_is_a_rule_pattern_expanded_to_rule_ids(self, tmp_path):
+        # `all`, a layer, a bare own name, and a bare markdownlint name are
+        # read as the rule ids a finding carries; the keys are read in the
+        # order written, a later one winning for a rule two of them name.
+        config = load(
+            tmp_path,
+            '[global.lint.severity]\nall = "warn"\n"markdownlint.MD013" = "error"\n'
+            'content = "info"\n"anchor-missing" = "error"\n',
+        )
+        levels = config.lint["severity"]
+        assert len(levels) == len(schema.OWN_RULES) + len(schema.MARKDOWNLINT_RULES)
+        assert levels["markdownlint.MD013"] == "error"
+        assert levels["markdownlint.MD047"] == "warn"
+        assert levels["content.forbidden-word"] == "info"
+        assert levels["reference.anchor-missing"] == "error"
+        assert levels["reference.link-missing"] == "warn"
+        findings = [
+            make(rule, Severity.WARN) for rule in ("markdownlint.MD013", "markdownlint.MD047")
+        ]
+        assert [(f.rule, f.severity) for f in apply_lint_handling(findings, config)] == [
+            ("markdownlint.MD013", Severity.ERROR),
+            ("markdownlint.MD047", Severity.WARN),
+        ]
+
+    def test_a_per_file_severity_key_is_a_rule_pattern_too(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[global.lint.severity]\n"markdownlint.MD040" = "error"\n'
+            '[per-file."x.md".lint.severity]\n"MD040" = "info"\n',
+        )
+        findings = [make("markdownlint.MD040", file=name) for name in ("x.md", "other.md")]
+        assert [(f.file, f.severity) for f in apply_lint_handling(findings, config)] == [
+            ("other.md", Severity.ERROR),
+            ("x.md", Severity.INFO),
+        ]
+
+    def test_a_layer_is_named_with_or_without_its_trailing_dot(self, tmp_path):
+        for pattern, rule in (
+            ("content.", "content.forbidden-word"),
+            ("markdownlint.", "markdownlint.MD047"),
+        ):
+            config = load(tmp_path, f'[global.lint]\nignore = ["{pattern}"]\n')
+            assert apply_lint_handling([make(rule)], config) == []
+        config = load(tmp_path, '[global.lint.severity]\n"content." = "error"\n')
+        assert config.lint["severity"]["content.forbidden-word"] == "error"
+
+    def test_a_custom_rule_is_releveled_by_its_own_id(self, tmp_path):
+        # A custom rule's names are known once the rules load; a key that may
+        # be theirs is kept as the id its findings will carry.
+        config = load(
+            tmp_path,
+            '[global.markdownlint]\ncustomRules = ["./rules.mjs"]\n'
+            '[global.lint.severity]\n"no-banana" = "error"\n"markdownlint.banana" = "info"\n',
+        )
+        assert config.lint["severity"] == {
+            "markdownlint.no-banana": "error",
+            "markdownlint.banana": "info",
+        }
+
     def test_a_per_file_list_replaces_and_the_extend_form_adds(self, tmp_path):
         # A per-file list written plain replaces the global one for the
         # matching files; { add = […] } extends it — the rule of every list
@@ -778,9 +837,11 @@ class TestInvalidValues:
             ('[global.lint]\nselect = ["lint.MD013"]\n', "unknown layer 'lint'"),
             ('[format]\nnot_format = ["lint"]\n', "'lint' is not a rule pattern"),
             ('[per-file."x.md".lint]\nignore = ["lint"]\n', "'lint' is not a rule pattern"),
-            ('[global.lint.severity]\n"MD013" = "error"\n', "is not a rule id"),
             ('[global.lint.severity]\n"lint.MD013" = "error"\n', "unknown layer 'lint'"),
-            ('[per-file."x.md".lint.severity]\n"MD013" = "error"\n', "is not a rule id"),
+            (
+                '[global.lint.severity]\n"markdownlint.whitespace" = "error"\n',
+                "names rules by an alias or a tag",
+            ),
             ('[per-file."x.md"]\nignore = ["MD013"]\n', "unknown keys"),
             ('[per-file."x.md".lint]\nignore = "MD013"\n', "list of strings"),
             ('[per-file."x.md".lint]\nignor = ["MD013"]\n', "unknown keys"),
