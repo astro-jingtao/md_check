@@ -2,6 +2,8 @@
 
 ## 2026-12-12
 
+- Changed — the `ZH` language preset carries the typographic forms of Traditional Chinese writing — exactly the CJK compatibility forms and small form variants a Chinese encoding carries (`︰`, `﹐`, the vertical brackets, the small variants), so they pass under `!(EN+ZH)`; the numbering symbols (`①`, `㈠`, `Ⅰ`) stay out: a Markdown list is `1.`. The configuration map's `[global.content]` row says so.
+
 - **BREAKING** — the JSON reports name the run's runtime messages `messages`: `mdc check --json` carries them as the `messages` array next to `findings` and `summary`, `mdc format --json` next to `changed`. The array was `warnings`, one spelling with `summary.warnings` — the count of warn-level findings — so a caller reading `summary.warnings == 0` could take it for "no warnings". `summary` is unchanged. Workflow steps 1 and 4 say so.
 
 ## 2026-12-11

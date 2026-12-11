@@ -35,6 +35,13 @@ ZWSP = chr(0x200B)  # zero-width space
 ZWSP_SHOWN = "<U+200B>"
 TITLE = "标题"
 BODY = "正文"
+VERTICAL_LEADER = chr(0xFE30)  # presentation form for a vertical two-dot leader
+SMALL_COMMA = chr(0xFE50)  # ﹐ small comma
+SMALL_FULL_STOP = chr(0xFE52)  # ﹒ small full stop
+VERTICAL_LEFT_PAREN = chr(0xFE35)  # ︵
+VERTICAL_RIGHT_PAREN = chr(0xFE36)  # ︶
+CIRCLED_ONE = chr(0x2460)  # ①
+PAREN_IDEOGRAPH_ONE = chr(0x3220)  # ㈠
 OUTSIDE = "outside the allowed languages (EN, ZH)"
 
 
@@ -84,6 +91,21 @@ class TestPresets:
         text = f"{TITLE}{MIDDLE_DOT}{BODY}{EM_DASH}{ELLIPSIS}{IDEOGRAPHIC_SPACE}结束"
         assert pattern.search(text) is None
         assert [match.group(0) for match in pattern.finditer(f"{TITLE} abc {BODY}")] == ["abc"]
+
+    def test_zh_takes_the_typographic_forms_of_traditional_chinese(self):
+        # The vertical two-dot leader, the small comma, and the vertical
+        # brackets pass; a circled digit and a
+        # parenthesized ideograph do not — a Markdown document writes a
+        # list as `1.`.
+        pattern = re.compile(parse_entry("!(EN+ZH)").source)
+        text = f"{VERTICAL_LEADER}繁體{SMALL_COMMA}{VERTICAL_LEFT_PAREN}文{VERTICAL_RIGHT_PAREN}{SMALL_FULL_STOP}"
+        assert pattern.search(text) is None
+        assert [
+            m.group(0) for m in pattern.finditer(f"{CIRCLED_ONE} one {PAREN_IDEOGRAPH_ONE} two")
+        ] == [
+            CIRCLED_ONE,
+            PAREN_IDEOGRAPH_ONE,
+        ]
 
 
 def encodable(character: str, codec: str) -> bool:
@@ -154,6 +176,29 @@ class TestZhIsChineseOnly:
         # What neighbors Han is not Han: squared kana, the Yijing hexagrams,
         # the Yi syllables, the radicals, the strokes.
         for cp in (0x33FF, 0x4DC0, 0x4DFF, 0xA000, 0x2E80, 0x2F00, 0x31C0, 0x323B0):
+            assert cp not in inside, hex(cp)
+
+    def test_the_traditional_forms_are_exactly_what_a_chinese_encoding_carries(self):
+        # The CJK compatibility forms and the small form variants are in
+        # exactly as far as GBK or Big5 carries them: the vertical punctuation
+        # and brackets, the annotation lines, the small variants. The vertical
+        # forms of U+FE10 to U+FE19 no Chinese encoding carries stay out.
+        inside = zh_code_points()
+        carried = [
+            cp
+            for cp in range(0xFE30, 0xFE6C)
+            if encodable(chr(cp), "gbk") or encodable(chr(cp), "big5")
+        ]
+        assert len(carried) == 52
+        assert [cp for cp in range(0xFE30, 0xFE6C) if cp in inside] == carried
+        assert not any(cp in inside for cp in range(0xFE10, 0xFE1A))
+
+    def test_the_numbering_symbols_stay_out(self):
+        # A circled digit, a parenthesized ideograph, a Roman numeral, a
+        # squared unit: the Chinese encodings carry them, but a numbered list is
+        # Markdown's `1.` and a unit is typed in letters.
+        inside = zh_code_points()
+        for cp in (0x2460, 0x2474, 0x3220, 0x2160, 0x2170, 0x3393, 0x33A1):
             assert cp not in inside, hex(cp)
 
 

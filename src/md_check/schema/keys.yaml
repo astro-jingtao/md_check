@@ -414,9 +414,12 @@ sections:
             Presets: `EN` is the printable ASCII keyboard and nothing else;
             `LA` is the Latin script's accented letters, with the combining
             marks that spell one as a base letter plus an accent; `ZH` is Han,
-            the CJK punctuation, the full-width forms Chinese writing uses, and
-            what a Chinese input method produces. `!(EN+LA+ZH)` admits English
-            that quotes a foreign name, and Chinese.
+            the CJK punctuation, the full-width forms Chinese writing uses, the
+            typographic forms of Traditional Chinese that a Chinese encoding
+            carries (`︰`, `﹐`, the vertical brackets), and what a
+            Chinese input method produces; the numbering symbols are not in it.
+            `!(EN+LA+ZH)` admits English that quotes a foreign name, and
+            Chinese.
         options:
           - name: ban
             kind: forbidden-words

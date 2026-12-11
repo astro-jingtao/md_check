@@ -19,9 +19,11 @@ them and count as marks, produced by a symbol picker or an agent rather
 than a keyboard. ``ZH`` is Han, every extension, and the punctuation of
 Chinese writing — what a Chinese input method produces: curly quotes, the
 em dash, the ellipsis, the full-width forms — so under ``!(EN+ZH)`` they
-pass. The half-width kana and Hangul that share the full-width block, and
-the marks of Japanese writing inside the CJK symbols block, are not
-Chinese and stay out.
+pass. So do the typographic forms of Traditional Chinese writing, the ones
+a Chinese encoding carries: the vertical punctuation and brackets, the
+small form variants. The half-width kana and Hangul that share the
+full-width block, the marks of Japanese writing inside the CJK symbols
+block, and the numbering symbols are not Chinese writing and stay out.
 """
 
 from __future__ import annotations
@@ -42,6 +44,8 @@ PRESETS: dict[str, str] = {
         r"\u3000-\u3003\u3007-\u3011\u3013-\u3017\u301d\u301e\u3021-\u3029"  # CJK punctuation Chinese writing uses, the ideographic zero, the Suzhou numerals
         r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"  # Han: extension A, unified, compatibility
         r"\uff01-\uff5e\uffe0\uffe1\uffe3\uffe5"  # full-width ASCII forms and signs; the half-width kana and Hangul after them stay out
+        r"\ufe30\ufe31\ufe33-\ufe44\ufe49-\ufe4f"  # the CJK compatibility forms a Chinese encoding carries: vertical punctuation, brackets, annotation lines
+        r"\ufe50-\ufe52\ufe54-\ufe57\ufe59-\ufe66\ufe68-\ufe6b"  # the small form variants a Chinese encoding carries, Traditional Chinese typography
         r"\U00020000-\U0002a6df\U0002a700-\U0002ebef\U0002ebf0-\U0002ee5f"  # Han extensions B, C to F, I
         r"\U0002f800-\U0002fa1f\U00030000-\U000323af"  # Han compatibility supplement, extensions G, H
     ),
