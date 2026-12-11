@@ -211,10 +211,10 @@ class TestExportedPart:
 
 
 def provider_rule_ids() -> set[str]:
-    """Every ``RULE_*`` constant the provider modules carry."""
+    """Every ``RULE_*`` constant the provider modules carry, subpackages included."""
     ids: set[str] = set()
-    for module_info in pkgutil.iter_modules(providers.__path__):
-        module = importlib.import_module(f"md_check.providers.{module_info.name}")
+    for module_info in pkgutil.walk_packages(providers.__path__, "md_check.providers."):
+        module = importlib.import_module(module_info.name)
         ids.update(
             value
             for name, value in vars(module).items()

@@ -1,6 +1,6 @@
 """Runtime tests with a fake cache and mocked node/npm — no network.
 
-The no-degradation contract is a first-class test object: an enabled engine
+The no-degradation contract is a first-class test object: an external tool
 whose packages are missing and cannot be downloaded raises
 RuntimeUnavailableError; nothing silently falls back.
 """

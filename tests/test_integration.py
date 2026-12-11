@@ -1,12 +1,12 @@
 """Integration tests: real node, real npm packages, golden fixtures.
 
-These run with the rest of the suite — the engine paths (KaTeX, Mermaid,
+These run with the rest of the suite — the external tools (KaTeX, Mermaid,
 markdownlint) are covered on every `pytest`, not behind a switch. The npm
 packages live in a runtime cache: `MD_CHECK_ITEST_CACHE` names its root
 when set, else a git-ignored directory inside the repository. A first run
 installs the ~60 MB of packages there (network); a missing cache with no
 network fails the run loudly rather than skipping — a silently skipped
-engine test is the coverage hole this layout exists to prevent. The
+tool test is the coverage hole this layout exists to prevent. The
 node-free fast loop is `pytest --ignore=tests/test_integration.py`.
 
 That project-local default is deliberate: the runtime's ``is_ready``
@@ -31,8 +31,8 @@ import pytest
 from md_check.cli import main
 from md_check.config import Config, RuntimeConfig
 from md_check.document import Document
-from md_check.providers import style_markdownlint
 from md_check.providers.base import CheckContext
+from md_check.providers.external import markdownlint
 from md_check.runtime import ensure_all, is_ready, package_dir, run_node
 from md_check.schema import MARKDOWNLINT_RULES, MARKDOWNLINT_TAGS
 from md_check.schema.__main__ import (
@@ -75,7 +75,7 @@ def run(monkeypatch, runtime_cache, tmp_path, capsys):
     return _run
 
 
-class TestLintEngine:
+class TestMarkdownlintRule:
     def test_markdownlint_finding_mapped(self, run):
         code, out = run("```\nnaked\n```\n")
         assert "markdownlint.MD040" in out
@@ -1094,7 +1094,7 @@ class TestExtendsFiles:
         assert "markdownlint.no-banana" in out
 
 
-class TestMathEngine:
+class TestMathInvalid:
     def test_broken_formula_reported(self, run):
         code, out = run("bad $\\frac{$ here\n")
         assert "render.math-invalid" in out
@@ -1109,7 +1109,7 @@ class TestMathEngine:
         # Default dollar_math.inline_double_dollar = "display": the whole
         # $$…$$ span is one formula handed to KaTeX. Under the legacy single
         # decode the dollars paired singly and no broken span reached
-        # the engine.
+        # the tool.
         code, out = run("broken $$\\frac{$$ here\n")
         assert "render.math-invalid" in out
         assert code == 1
@@ -1139,7 +1139,7 @@ class TestMathEngine:
         assert code == 0  # not compiled, not shape-checked — plain text
 
 
-class TestMermaidEngine:
+class TestMermaidInvalid:
     def test_broken_diagram_reported(self, run):
         code, out = run("```mermaid\nflowchart TD\n  A[Hi --> B\n```\n")
         assert "render.mermaid-invalid" in out
@@ -1159,7 +1159,7 @@ class TestFullPipeline:
         assert "reference.link-missing" in out
         assert code == 1
 
-    def test_engine_off_via_config(self, run, tmp_path, monkeypatch):
+    def test_rule_off_via_config(self, run, tmp_path, monkeypatch):
         config = tmp_path / "off.toml"
         config.write_text(
             "[global.render]\nmath_invalid = false\nmermaid_invalid = false\n"
@@ -1170,7 +1170,7 @@ class TestFullPipeline:
         doc.write_text("bad $\\frac{$\n", encoding="utf-8")
         monkeypatch.setenv("MD_CHECK_CACHE", str(cache_root()))
         code = main(["--no-color", "--config", str(config), str(doc)])
-        assert code == 0  # nothing checks math with the engine off
+        assert code == 0  # nothing checks math with the rule off
 
 
 @pytest.fixture
@@ -1188,7 +1188,7 @@ def run_format(monkeypatch, runtime_cache, tmp_path, capsys):
     return _run
 
 
-class TestFormatEngine:
+class TestMarkdownlintFixer:
     def test_fixes_trailing_spaces_in_place(self, run_format, tmp_path):
         code, _, err = run_format("# Title\n\nsome text   \n")
         assert code == 0
@@ -1207,9 +1207,7 @@ class TestFormatEngine:
         assert code == 1
         assert [path.name for path in sorted(tmp_path.iterdir())] == ["doc.md"]
 
-    def test_engine_fix_preserves_crlf_line_endings(
-        self, monkeypatch, runtime_cache, tmp_path, capsys
-    ):
+    def test_fixes_preserve_crlf_line_endings(self, monkeypatch, runtime_cache, tmp_path, capsys):
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"# Title\r\n\r\nsome text   \r\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
@@ -1218,7 +1216,7 @@ class TestFormatEngine:
         assert code == 0
         assert doc.read_bytes() == b"# Title\r\n\r\nsome text\r\n"
 
-    def test_engine_fix_preserves_utf8_bom(self, monkeypatch, runtime_cache, tmp_path, capsys):
+    def test_fixes_preserve_utf8_bom(self, monkeypatch, runtime_cache, tmp_path, capsys):
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"\xef\xbb\xbf# Title\n\nsome text   \n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
@@ -1236,7 +1234,7 @@ class TestFormatEngine:
             ("utf-32-be", b"\x00\x00\xfe\xff", "\r\n"),
         ],
     )
-    def test_engine_fix_keeps_mark_codec_and_line_endings(
+    def test_fixes_keep_mark_codec_and_line_endings(
         self, monkeypatch, runtime_cache, tmp_path, capsys, codec, bom, newline
     ):
         # markdownlint's fixer works on the decoded text; the write-back
@@ -1272,8 +1270,8 @@ class TestFormatEngine:
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8").endswith("   \n")
 
-    def test_engine_config_disabled_rule_is_not_fixed(self, run_format, tmp_path):
-        config = tmp_path / "engine-off.toml"
+    def test_a_rule_the_table_disables_is_not_fixed(self, run_format, tmp_path):
+        config = tmp_path / "rule-off.toml"
         config.write_text("[global.markdownlint]\nMD009 = false\n", encoding="utf-8")
         code, _, _ = run_format(
             "# Title\n\nsome text   \n", extra_args=["--check", "--config", str(config)]
@@ -1304,7 +1302,7 @@ class TestFormatEngine:
             cache_root=runtime_cache,
             runtimes={"markdownlint": package_dir(runtime_cache, "markdownlint")},
         )
-        fixed = style_markdownlint.fix_documents([document], context)
+        fixed = markdownlint.fix_documents([document], context)
         key = document.absolute_path
         assert fixed.texts == {key: "# Title\n\nsome text\n"}
         assert fixed.rules == {key: ("markdownlint.MD009", "markdownlint.MD047")}
@@ -1459,7 +1457,7 @@ class TestDiscoveredConfigPolicy:
         assert would == ["would reformat: root.md", f"would reformat: {self.SUB_DOC}"]
         assert "warning: discovered" in err
 
-    def test_format_without_the_engine_still_formats_discovered_files(self, project, tmp_path):
+    def test_format_without_markdownlint_still_formats_discovered_files(self, project, tmp_path):
         code, _, err = project(
             '[format]\nnot_format = ["markdownlint"]\n',
             {"sub/.markdownlint.json": "{}"},
@@ -1634,13 +1632,13 @@ class TestDiscoveredConfigPolicy:
         clean.write_text("# T\n\ntext\n", encoding="utf-8")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         passes: list[list[str]] = []
-        real = style_markdownlint.fix_documents
+        real = markdownlint.fix_documents
 
         def counting(docs, context):
             passes.append(sorted(doc.path.name for doc in docs))
             return real(docs, context)
 
-        monkeypatch.setattr(style_markdownlint, "fix_documents", counting)
+        monkeypatch.setattr(markdownlint, "fix_documents", counting)
         assert main(["format", "--config", str(config), str(converging), str(clean)]) == 0
         capsys.readouterr()
         assert passes == [["clean.md", "converging.md"], ["converging.md"]]
@@ -1678,7 +1676,7 @@ class TestDiscoveredConfigPolicy:
         assert code == 0
         assert "\t" not in (tmp_path / "doc.md").read_text(encoding="utf-8")
 
-    def test_would_format_cannot_revive_an_ignored_engine_rule(self, run_format, tmp_path):
+    def test_would_format_cannot_revive_an_ignored_markdownlint_rule(self, run_format, tmp_path):
         config = tmp_path / "would-ignored.toml"
         config.write_text(
             '[global.lint]\nignore = ["MD009"]\n[format]\nwould_format = ["MD009"]\n',
@@ -1688,14 +1686,14 @@ class TestDiscoveredConfigPolicy:
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text   \n"
 
-    def test_not_format_vetoes_engine_rule(self, run_format, tmp_path):
+    def test_not_format_vetoes_a_markdownlint_rule(self, run_format, tmp_path):
         config = tmp_path / "notfmt.toml"
         config.write_text('[format]\nnot_format = ["MD009"]\n', encoding="utf-8")
         code, _, _ = run_format("# Title\n\nsome text   \n", extra_args=["--config", str(config)])
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text   \n"
 
-    def test_not_format_layer_skips_engine_fixing(self, run_format, tmp_path):
+    def test_not_format_layer_skips_markdownlint_fixing(self, run_format, tmp_path):
         config = tmp_path / "layer.toml"
         config.write_text('[format]\nnot_format = ["markdownlint"]\n', encoding="utf-8")
         code, _, _ = run_format("# Title\n\nsome text   \n", extra_args=["--config", str(config)])
@@ -1724,7 +1722,7 @@ class TestDirectiveUnification:
         _, out = run(text)
         assert "MD047" in out
 
-    def test_md_check_directive_gates_the_engine_fixer(self, run_format, tmp_path):
+    def test_md_check_directive_gates_the_markdownlint_fixer(self, run_format, tmp_path):
         code, _, _ = run_format(
             "# T\n\n<!-- md-check-disable-next-line MD009 -->\nkept   \ngone   \n"
         )

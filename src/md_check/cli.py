@@ -29,16 +29,8 @@ from md_check.directives import apply as apply_directives
 from md_check.document import Document, discover
 from md_check.finding import LAYER_NAMES, Finding, Severity, selection_admits_layer
 from md_check.format import run_format
-from md_check.providers import (
-    base,
-    content,
-    math_katex,
-    mermaid_parse,
-    reference,
-    render,
-    style_markdownlint,
-    url_check,
-)
+from md_check.providers import base, content, reference, render, url_check
+from md_check.providers.external import katex, markdownlint, mermaid
 from md_check.report import emit, render_json, render_text
 from md_check.runtime import (
     RuntimeUnavailableError,
@@ -229,7 +221,7 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
         runtimes=runtimes,
     )
     findings: list[Finding] = []
-    for provider in _providers(config, layers):
+    for provider in _providers(layers):
         findings.extend(provider.check_documents(documents, context))
 
     findings = apply_directives(findings, documents)
@@ -285,13 +277,12 @@ def _markdownlint_wanted(config: Config, layers: set[str]) -> bool:
 def _ensure_runtimes(
     config: Config, layers: set[str], root: Path, notify: Callable[[str], None]
 ) -> dict[str, Path]:
-    """Ensure the npm packages any enabled engine needs, before any work.
+    """Ensure the npm packages the enabled rules need, before any work.
 
-    An engine that cannot be made available stops the run here — exit 2 via
+    A tool that cannot be made available stops the run here — exit 2 via
     RuntimeUnavailableError — rather than degrading to a built-in check.
-    Per-file sections can turn an engine on for their files alone, so an
-    engine is wanted when the global settings or any per-file section asks
-    for it.
+    A per-file section can turn a rule on for its files alone, so a tool is
+    wanted when the global settings or any per-file section asks for it.
     """
     wanted: list[str] = []
     if _markdownlint_wanted(config, layers):
@@ -328,23 +319,24 @@ def _rule_on_somewhere(config: Config, area: str, key: str) -> bool:
     )
 
 
-def _providers(config: Config, layers: set[str]) -> list[base.Provider]:
+def _providers(layers: set[str]) -> list[base.Provider]:
     """Assemble the provider list for the enabled layers.
 
-    Engine providers apply their per-file settings themselves (a document
-    whose matching section turns an engine off is skipped inside the
-    provider); the runtime dict only carries engines that were ensured.
+    Providers backed by an external tool apply their per-file settings
+    themselves (a document whose matching section turns their rule off is
+    skipped inside the provider); the runtime dict only carries the tools
+    that were ensured.
     """
     ordered: list[base.Provider] = []
     if "render" in layers:
         ordered.append(render)
-        ordered.append(math_katex)
-        ordered.append(mermaid_parse)
+        ordered.append(katex)
+        ordered.append(mermaid)
     if "reference" in layers:
         ordered.append(reference)
         ordered.append(url_check)
     if "markdownlint" in layers:
-        ordered.append(style_markdownlint)
+        ordered.append(markdownlint)
     if "content" in layers:
         ordered.append(content)
     return ordered
@@ -357,7 +349,7 @@ def _format_command(args: argparse.Namespace, notify: Callable[[str], None]) -> 
         config.runtime.auto_download = False
     root = cache_dir(os.environ.get("MD_CHECK_CACHE"))
     runtimes: dict[str, Path] = {}
-    if not style_markdownlint.markdownlint_fix_vetoed(config.format) and _markdownlint_wanted(
+    if not markdownlint.markdownlint_fix_vetoed(config.format) and _markdownlint_wanted(
         config, {"markdownlint"}
     ):
         runtimes["markdownlint"] = ensure("markdownlint", root, config.runtime, notify)

@@ -4,7 +4,7 @@
 
 Markdown QA for authors, reviewers, and agents. md-check examines whether a finished Markdown delivery has defects: can the target renderer accept it (**render**), do references point at real targets (**reference**), does the writing follow Markdown conventions (**markdownlint**), and are project content rules satisfied (**content**) — not whether the prose reads well.
 
-Not another Markdown linter. The Markdown-conventions rules are [markdownlint](https://github.com/DavidAnson/markdownlint)'s — the library, driven directly, a rule set next to md-check's own — math is compiled by [KaTeX](https://katex.org/) (the renderer GitHub uses), and Mermaid diagrams are parsed by real [Mermaid](https://mermaid.js.org/). Built-in checks exist only where external tools genuinely do not cover the ground — and when an external engine is enabled but unavailable, md-check fails loudly with exit code 2 instead of silently degrading to a built-in substitute.
+Not another Markdown linter. The Markdown-conventions rules are [markdownlint](https://github.com/DavidAnson/markdownlint)'s — the library, driven directly, a rule set next to md-check's own — math is compiled by [KaTeX](https://katex.org/) (the renderer GitHub uses), and Mermaid diagrams are parsed by real [Mermaid](https://mermaid.js.org/). Built-in checks exist only where external tools genuinely do not cover the ground — and when a rule that needs an external tool is on and the tool cannot be made available, md-check fails loudly with exit code 2 instead of silently degrading to a built-in substitute.
 
 ## Install
 
@@ -34,7 +34,7 @@ mdc runtime clean                      # drop cached packages
 mdc runtime update                     # reinstall pinned versions
 ```
 
-Exit codes: `0` no errors (warnings allowed), `1` error findings — or, for `format --check`/`--diff`, files that would change — and `2` usage, configuration, or environment failure (including an enabled engine whose packages cannot be made available).
+Exit codes: `0` no errors (warnings allowed), `1` error findings — or, for `format --check`/`--diff`, files that would change — and `2` usage, configuration, or environment failure (including a rule whose external tool cannot be made available).
 
 Every flag and exit code of all three commands: **[docs/cli.md](docs/cli.md)**.
 
@@ -116,20 +116,20 @@ The cache location defaults to the platformdirs user cache (`%LOCALAPPDATA%\md-c
 
 ## Architecture
 
-`cli.py` is the only layer that reads the environment: it parses the configuration once, `document.py` reads and scans every document once, one provider per rule family reads that scan, and `report.py` renders the findings. External engines are ensured **before** any checking starts: a tool that cannot be made available aborts the run with exit code 2. Tool processes that crash or time out are environment failures, not findings — and never a reason to fall back to a built-in check. The module map and the check and format data flow are in **[docs/architecture.md](docs/architecture.md)**.
+`cli.py` is the only layer that reads the environment: it parses the configuration once, `document.py` reads and scans every document once, one provider per rule family reads that scan (`providers/external/` holds the one provider per external tool), and `report.py` renders the findings. External tools are ensured **before** any checking starts: a tool that cannot be made available aborts the run with exit code 2. Tool processes that crash or time out are environment failures, not findings — and never a reason to fall back to a built-in check. The module map and the check and format data flow are in **[docs/architecture.md](docs/architecture.md)**.
 
 ## Development
 
 ```console
 pip install -e ".[dev]"
-pytest                       # whole suite, real engines included
+pytest                       # whole suite, the real external tools included
 ruff check . && ruff format --check .
 python -m md_check.schema    # regenerate docs/config.md's key entries and docs/md-check.defaults.toml
 ```
 
 The key entries of [docs/config.md](docs/config.md) — each key's default, allowed values, and notes — are generated from the configuration table the reader validates against (`src/md_check/schema/`), so the documented defaults are the ones the code applies; a test fails when the document is stale. So is [docs/md-check.defaults.toml](docs/md-check.defaults.toml): the whole configuration with every default written out, each markdownlint rule on with its default options — loading it is loading no configuration at all, and tests fail when it is stale or when that stops being true, over `mdc check` and `mdc format` alike. The table is data, not code, in two YAML files: `keys.yaml` declares md-check's own keys — each key gathered under its name, with its default, its allowed values, and its notes — and `markdownlint.yaml` holds markdownlint's rule set — its rules, their aliases and tags, and every option each takes — exported from the library's own configuration schema at the pinned version (`python -m md_check.schema --export-markdownlint` after a pin bump; a test fails when the file is stale).
 
-`pytest` runs the real engines (KaTeX, Mermaid, markdownlint) on every run: the npm packages install into `.md-check-itest-cache` on first use (git-ignored; move it with `MD_CHECK_ITEST_CACHE`), and a missing cache with no network fails the run rather than skipping it. `pytest --ignore=tests/test_integration.py` is the node-free fast loop.
+`pytest` runs the real external tools (KaTeX, Mermaid, markdownlint) on every run: the npm packages install into `.md-check-itest-cache` on first use (git-ignored; move it with `MD_CHECK_ITEST_CACHE`), and a missing cache with no network fails the run rather than skipping it. `pytest --ignore=tests/test_integration.py` is the node-free fast loop.
 
 ## Status
 

@@ -1,4 +1,4 @@
-"""markdownlint provider unit tests: layer grouping (no engine)."""
+"""markdownlint provider unit tests: layer grouping (no npm runtime)."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from md_check.config import (
     PerFileRules,
 )
 from md_check.document import Document
-from md_check.providers.style_markdownlint import (
+from md_check.providers.external.markdownlint import (
     DISCOVERED_CONFIG_NAMES,
-    _engine_groups,
+    _config_groups,
     _file_layers,
     _fixable,
     _markdownlint_targets,
@@ -38,7 +38,7 @@ def layers(group) -> list[tuple[str, dict]]:
     return [(layer.name, layer.table) for layer in group.layers]
 
 
-class TestEngineGroups:
+class TestConfigGroups:
     def test_every_matching_table_stays_a_layer_and_files_group_by_their_layers(self, tmp_path):
         # a.md matches both sections: both tables are its layers, in config
         # order and as written; files sharing one layer list share one group.
@@ -54,7 +54,7 @@ class TestEngineGroups:
                 "*.md": {"MD025": False, "MD013": {"line_length": 120}},
             }
         )
-        groups = _engine_groups(batch, make_context(tmp_path, config=config), fix=False)
+        groups = _config_groups(batch, make_context(tmp_path, config=config), fix=False)
         assert [(g.docs, layers(g)) for g in groups] == [
             (
                 [batch[0]],
@@ -92,7 +92,7 @@ class TestEngineGroups:
                 markdownlint=MarkdownlintOverrides(config={"MD040": False}),
             )
         }
-        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
+        (group,) = _config_groups([doc], make_context(tmp_path, config=config), fix=True)
         # The ignore veto and the format disables ride the group's `off`
         # list; the user's tables are not rewritten.
         assert group.off == ["MD010", "MD013", "MD014", "MD044"]
@@ -105,18 +105,18 @@ class TestEngineGroups:
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
         config.format.would_format = ["MD010"]
-        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
+        (group,) = _config_groups([doc], make_context(tmp_path, config=config), fix=True)
         assert group.off == ["MD014", "MD044"]
 
     def test_check_mode_adds_no_translations(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
         config.per_file = {"*a.md": PerFileRules(lint={"ignore": ["MD013"]})}
-        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=False)
+        (group,) = _config_groups([doc], make_context(tmp_path, config=config), fix=False)
         assert group.only is None
         assert group.off == []
         assert layers(group) == [GLOBAL]
-        assert _engine_groups([], make_context(tmp_path, Config()), fix=False) == []
+        assert _config_groups([], make_context(tmp_path, Config()), fix=False) == []
 
     def test_an_empty_extends_adds_no_layer_and_leaves_the_table(self, tmp_path):
         # `extends = []` is the written default: nothing is read, and the key
@@ -137,7 +137,7 @@ class TestEngineGroups:
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
         config.markdownlint.config = {"MD013": {"line_length": 100}, "MD040": False}
-        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=False)
+        (group,) = _config_groups([doc], make_context(tmp_path, config=config), fix=False)
         assert layers(group) == [
             ("[global.markdownlint]", {"MD013": {"line_length": 100}, "MD040": False})
         ]
@@ -146,7 +146,7 @@ class TestEngineGroups:
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
         config.lint = {"select": ["markdownlint.MD047"]}
-        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
+        (group,) = _config_groups([doc], make_context(tmp_path, config=config), fix=True)
         # The user's tables are not rewritten (no "default": False, no
         # enables): the selection rides the group's `only` list, and only
         # the ignore vetoes and the format disables join `off`.
@@ -164,7 +164,7 @@ class TestEngineGroups:
                 markdownlint=MarkdownlintOverrides(config={"MD013": {"line_length": 33}})
             )
         }
-        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
+        (group,) = _config_groups([doc], make_context(tmp_path, config=config), fix=True)
         assert group.only == ["MD013"]
         # Both tables travel: the per-file entry replaces the global options.
         assert layers(group) == [
@@ -178,17 +178,17 @@ class TestEngineGroups:
         config = Config()
         config.lint = {"select": ["MD013", "MD047"]}
         config.lint["ignore"] = ["MD013"]
-        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
+        (group,) = _config_groups([doc], make_context(tmp_path, config=config), fix=True)
         assert group.only == ["MD047"]
         assert group.off == ["MD010", "MD013", "MD014", "MD044"]
 
     def test_the_whole_layer_leaves_only_unset(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
-        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
+        (group,) = _config_groups([doc], make_context(tmp_path, config=config), fix=True)
         assert group.only is None
         config.lint = {"select": ["markdownlint"]}
-        (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
+        (group,) = _config_groups([doc], make_context(tmp_path, config=config), fix=True)
         assert group.only is None
 
     def test_groups_differ_by_only_list(self, tmp_path):
@@ -197,7 +197,7 @@ class TestEngineGroups:
         config = Config()
         config.lint = {"select": ["markdownlint"]}
         config.per_file = {"*a.md": PerFileRules(lint={"select": ["MD047"]})}
-        groups = _engine_groups([a, b], make_context(tmp_path, config=config), fix=True)
+        groups = _config_groups([a, b], make_context(tmp_path, config=config), fix=True)
         assert [(g.only, g.docs) for g in groups] == [
             (["MD047"], [a]),
             (None, [b]),

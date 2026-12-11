@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The providers backed by an npm package live in `providers/external/` — `katex.py`, `mermaid.py`, `markdownlint.py` (they were `math_katex.py`, `mermaid_parse.py`, `style_markdownlint.py` under `providers/`); `providers/` keeps the rule families md-check implements itself. "Engine" names nothing in this project any more, in the code, the docs, or the shipped skill: the word is ambiguous — md-check as a whole is one — so the npm packages md-check drives are "the external tools", and each is named where it is meant.
+
 - Fixed — a rule pattern naming a layer with its trailing dot (`ignore = ["content."]`) was documented and matched, and rejected by the reader as a rule id; the reader takes it now, in `severity` keys too.
 
 - `[global.lint.severity]` keys are rule patterns, as `select` and `ignore` are: `"markdownlint.MD013" = "error"` (as before), and now the bare `"MD013"`, a layer (`"content" = "error"`), the bare name of one own rule (`"anchor-missing"`), and `all` — per file too. A key is expanded to the rule ids the findings carry when the file is read — the re-leveling looks a finding up by its id — with the keys read in the order written, so a later key wins for a rule two of them name; a custom rule is named by its own id.

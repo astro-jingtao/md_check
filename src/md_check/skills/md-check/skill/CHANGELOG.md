@@ -2,6 +2,8 @@
 
 ## 2026-12-11
 
+- Changed — wording only: the npm packages md-check drives are "the external tools" throughout the skill (R2, workflow steps 5–6, the configuration map's `[runtime]` row, the description); the word "engine" is not used, since md-check as a whole is one. No behavior changed.
+
 - Added — `[global.lint.severity]` keys are rule patterns: `"MD013" = "error"` (bare, and per file too), `"content" = "error"` (a layer), `all = "warn"` (every rule) — each expanded to the rule ids the findings carry when the file is read, a later key winning for a rule two of them name. A key naming no rule still stops the run. A layer is named with or without its trailing dot in a rule pattern (`"content."` too — the reader rejected that spelling). The configuration map's `[global.lint]` row says so.
 
 - Added — a rule pattern takes the bare name of one of md-check's own rules: `ignore = ["anchor-missing"]` is `ignore = ["reference.anchor-missing"]`, `not_format = ["paragraph-multiline"]` is `["content.paragraph-multiline"]`. A bare name two rules share is refused naming both — the rule id is the spelling that cannot be read two ways. The configuration map's `[global.lint]` row says so.

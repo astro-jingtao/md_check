@@ -22,7 +22,7 @@ Checks Markdown documents and reports findings (see [rules.md](rules.md)). Direc
 | `--no-runtime-download` | never install npm packages; a missing package stops the run (offline/CI; same as `[runtime] auto_download = false`) |
 | `--version`, `--help` | version banner / usage |
 
-Exit codes: `0` no errors (warnings allowed), `1` error findings, `2` usage, configuration, or environment failure — including an enabled engine whose packages cannot be made available.
+Exit codes: `0` no errors (warnings allowed), `1` error findings, `2` usage, configuration, or environment failure — including a rule whose external tool cannot be made available.
 
 ## `mdc format` — format
 

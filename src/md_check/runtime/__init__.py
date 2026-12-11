@@ -1,4 +1,4 @@
-"""Runtime facade: ensure npm tool packages for the enabled engines."""
+"""Runtime facade: ensure the npm packages of the external tools."""
 
 from md_check.runtime.npmpkg import (
     TOOLS,

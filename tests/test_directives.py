@@ -2,7 +2,7 @@
 
 The state machine, parser, and fixer-side filter payload run against real
 Documents; the end-to-end tests drive ``mdc check``/``mdc format`` with
-every engine off, so nothing here needs the npm runtime.
+every external tool off, so nothing here needs the npm runtime.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from md_check.finding import Finding, Severity
 from md_check.providers import content
 from tests.conftest import make_context, write_doc
 
-ENGINES_OFF = """
+TOOLS_OFF = """
 [global.render]
 math_invalid = false
 mermaid_invalid = false
@@ -511,7 +511,7 @@ class TestLintSuppression:
             "file": [],
         }
 
-    def test_bare_disable_is_a_whole_engine_segment(self, tmp_path):
+    def test_bare_disable_is_a_whole_layer_segment(self, tmp_path):
         payload = self.payload(tmp_path, "<!-- md-check-disable -->\ntext\n")
         assert payload["segments"] == [[0, 2, True, [], []]]
 
@@ -565,11 +565,11 @@ class TestLintSuppression:
 
 
 def run_check(tmp_path, capsys, text: str) -> tuple[int, str]:
-    """Run `mdc check` over one document with every engine off; return code and output."""
+    """Run `mdc check` over one document with every external tool off; return code and output."""
     doc = tmp_path / "doc.md"
     doc.write_text(text, encoding="utf-8")
     config = tmp_path / "test.toml"
-    config.write_text(ENGINES_OFF, encoding="utf-8")
+    config.write_text(TOOLS_OFF, encoding="utf-8")
     code = main(["check", "--config", str(config), str(doc)])
     captured = capsys.readouterr()
     return code, captured.out
@@ -604,7 +604,7 @@ class TestCheckEndToEnd:
         doc.write_text("# T\n<!-- md-check-disable-file -->\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF.replace(
+            TOOLS_OFF.replace(
                 'forbidden_word = { ban = ["WIP"] }',
                 'forbidden_word = { ban = ["WIP"] }\ndirective_misplaced = false',
             ),
@@ -621,7 +621,7 @@ class TestFormatGating:
         doc = tmp_path / "doc.md"
         doc.write_text(text, encoding="utf-8")
         config = tmp_path / "test.toml"
-        config.write_text(ENGINES_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8")
         code = main(["format", "--config", str(config), str(doc)])
         assert code == 0
         capsys.readouterr()
@@ -665,7 +665,7 @@ class TestFormatGating:
         doc.write_text(text, encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF + '[global.content.frontmatter_dialect]\nformat = "yaml"\n',
+            TOOLS_OFF + '[global.content.frontmatter_dialect]\nformat = "yaml"\n',
             encoding="utf-8",
         )
         code = main(["format", "--config", str(config), str(doc)])

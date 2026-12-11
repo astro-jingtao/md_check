@@ -104,7 +104,7 @@ def selection_admits_layer(select: list[str], ignore: list[str], layer: str) -> 
     bare layer-less rule names (``MD013``, which no layer prefix spells)
     keep a layer possible; only a select list whose every pattern belongs to
     another layer, or an ignore pattern equal to the whole layer, rules it
-    out. Callers use it to skip spawning an engine whose findings would all
+    out. Callers use it to skip starting markdownlint where its findings would all
     be filtered away.
     """
     if any(pattern == layer or pattern == f"{layer}." for pattern in ignore):

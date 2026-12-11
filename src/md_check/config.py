@@ -560,7 +560,7 @@ def markdownlint_layers(config: Config, file: str) -> list[MarkdownlintLayer]:
 
     The tables are handed over as they are written, never flattened into
     one: a rule's state and options are read from the entries naming it in
-    this order (:mod:`md_check.providers.style_markdownlint`), and a later
+    this order (:mod:`md_check.providers.external.markdownlint`), and a later
     entry's existence says nothing about an earlier one's — an options
     table that finds its rule off stays unused.
     """

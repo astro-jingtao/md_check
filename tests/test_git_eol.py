@@ -16,7 +16,7 @@ from md_check.cli import main
 from md_check.git_eol import GitLineEnding, working_tree_line_endings
 from md_check.runtime import RuntimeUnavailableError
 
-ENGINES_OFF = """
+TOOLS_OFF = """
 [global.render]
 math_invalid = false
 mermaid_invalid = false
@@ -194,7 +194,7 @@ class TestConventionFromGit:
         (root / "crlf.md").write_bytes(b"# T\r\n")
         (root / "mixed.md").write_bytes(b"# T\nbody\r\n")
         config = root / ".md-check.toml"
-        config.write_text(ENGINES_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8")
         code, out, _ = self.run(config, "check", "--no-color", str(root))
         assert code == 0
         assert (
@@ -220,7 +220,7 @@ class TestConventionFromGit:
         root = make_repo(tmp_path, {"core.autocrlf": "input"}, files=["lf.md"])
         (root / "lf.md").write_bytes(b"# T\r\n")
         config = root / ".md-check.toml"
-        config.write_text(ENGINES_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8")
         assert self.run(config, "check", "--no-color", str(root)) == (0, "\n0 errors\n", "")
         assert self.run(config, "format", "--check", str(root))[0] == 0
         assert (root / "lf.md").read_bytes() == b"# T\r\n"
@@ -232,7 +232,7 @@ class TestConventionFromGit:
         root = make_repo(tmp_path, {"core.autocrlf": "true"}, files=["lf.md"])
         (root / "lf.md").write_bytes(b"# T\n")
         config = root / ".md-check.toml"
-        config.write_text(ENGINES_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8")
         monkeypatch.chdir(root)  # the patch names the document relative to cwd
         _code, diff, _ = self.run(config, "format", "--diff", "lf.md")
         assert "lf.md: utf-8, lf line endings -> utf-8, crlf line endings" in diff
@@ -247,7 +247,7 @@ class TestConventionFromGit:
     def test_a_missing_git_stops_the_run_with_exit_2(self, tmp_path, monkeypatch):
         root = make_repo(tmp_path, {"core.autocrlf": "true"}, files=["lf.md"])
         config = root / ".md-check.toml"
-        config.write_text(ENGINES_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8")
 
         def missing(*args, **kwargs):
             raise FileNotFoundError("git")

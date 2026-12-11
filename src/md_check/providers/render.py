@@ -18,8 +18,9 @@ Each of the four is one rule, switched by its own key under
 ``[global.render]`` — ``fence_unclosed``, ``math_adjacency``,
 ``math_delimiters``, ``latex_delimiters`` — globally or per file.
 
-There is deliberately no built-in substitute for any external engine: when
-an engine is enabled but unavailable, md-check fails loudly instead.
+There is deliberately no built-in substitute for an external tool: when a
+rule that needs one is on and the tool cannot be made available, md-check
+fails loudly instead.
 """
 
 from __future__ import annotations

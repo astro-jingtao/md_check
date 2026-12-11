@@ -36,7 +36,7 @@ markdownlint findings map to severity ``warn`` by default — they are not a
 delivery defect until the project says so via ``[global.lint.severity]``.
 
 A rule's state is read conservatively by the shim that walks the layers
-(:func:`_engine_groups`) — a settings table without ``enabled`` carries
+(:func:`_config_groups`) — a settings table without ``enabled`` carries
 options and never turns a rule on — so a rule that is off and is given
 options never uses them; each such entry is reported as a warning
 (:func:`_warn_options_while_off`).
@@ -209,7 +209,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     warn_discovered(docs, context.config, context.notify)
     findings: list[Finding] = []
     warned: set[str] = set()
-    for group in _engine_groups(docs, context, fix=False):
+    for group in _config_groups(docs, context, fix=False):
         for start in range(0, len(group.docs), BATCH_SIZE):
             batch = group.docs[start : start + BATCH_SIZE]
             out = _invoke(group, batch, context, fix=False)
@@ -257,7 +257,7 @@ def fix_documents(docs: list[Document], context: CheckContext) -> FixPass:
         return FixPass()
     fixed = FixPass()
     warned: set[str] = set()
-    for group in _engine_groups(docs, context, fix=True):
+    for group in _config_groups(docs, context, fix=True):
         for start in range(0, len(group.docs), BATCH_SIZE):
             batch = group.docs[start : start + BATCH_SIZE]
             out = _invoke(group, batch, context, fix=True)
@@ -308,13 +308,13 @@ def _fixable(docs: list[Document], config: Config) -> list[Document]:
     def fixable(doc: Document) -> bool:
         rules = effective_lint(config, str(doc.path))
         return selection_admits_layer(rules.select, rules.ignore, "markdownlint") and (
-            _select_admits_all(rules.select) or bool(_selected_engine_ids(rules))
+            _select_admits_all(rules.select) or bool(_selected_rule_ids(rules))
         )
 
     return [doc for doc in docs if fixable(doc)]
 
 
-def _selected_engine_ids(rules: EffectiveLint) -> set[str]:
+def _selected_rule_ids(rules: EffectiveLint) -> set[str]:
     """The exact markdownlint ids a selection admits (bare or layer-prefixed).
 
     Only exact ids translate to markdownlint rule names: layer prefixes and
@@ -375,7 +375,7 @@ class FixPass:
 
 
 def _invoke(
-    group: _EngineGroup, batch: list[Document], context: CheckContext, *, fix: bool
+    group: _ConfigGroup, batch: list[Document], context: CheckContext, *, fix: bool
 ) -> dict:
     """Run one shim invocation over one batch of a group and return its
     parsed output.
@@ -463,7 +463,7 @@ def _reject_unknown_entries(out: dict) -> None:
 
 
 @dataclass
-class _EngineGroup:
+class _ConfigGroup:
     """One set of documents sharing one markdownlint rule configuration."""
 
     docs: list[Document]
@@ -478,7 +478,7 @@ class _EngineGroup:
     off: list[str] = field(default_factory=list)
 
 
-def _engine_groups(docs: list[Document], context: CheckContext, fix: bool) -> list[_EngineGroup]:
+def _config_groups(docs: list[Document], context: CheckContext, fix: bool) -> list[_ConfigGroup]:
     """Split the documents into groups sharing one rule configuration.
 
     A file's configuration is its layers
@@ -486,7 +486,7 @@ def _engine_groups(docs: list[Document], context: CheckContext, fix: bool) -> li
     table extends and the table itself, then the same for every ``[per-file]``
     table whose glob selects the file, in config order. With ``fix``, a
     select narrower than markdownlint's layer becomes the group's ``only``
-    list (:func:`_selected_engine_ids`) and the ignore vetoes and the
+    list (:func:`_selected_rule_ids`) and the ignore vetoes and the
     format constraints its ``off`` list, so the fixer runs under the
     selection the check flow applies. The layers ride the payload's
     ``settings.layers``, never markdownlint's ``overrides`` config key:
@@ -495,7 +495,7 @@ def _engine_groups(docs: list[Document], context: CheckContext, fix: bool) -> li
     md-check's own match and no relative spelling exists across drives.
     """
     resolved = _resolve_layers(context.config, context.runtimes)
-    grouped: dict[str, _EngineGroup] = {}
+    grouped: dict[str, _ConfigGroup] = {}
     for doc in docs:
         layers = _file_layers(context.config, str(doc.path), resolved)
         only: list[str] | None = None
@@ -503,10 +503,10 @@ def _engine_groups(docs: list[Document], context: CheckContext, fix: bool) -> li
         if fix:
             rules = effective_lint(context.config, str(doc.path))
             if not _select_admits_all(rules.select):
-                only = sorted(_selected_engine_ids(rules))
+                only = sorted(_selected_rule_ids(rules))
             off = sorted(_disabled_ids(rules.ignore) | _format_disables(context.config.format))
         key = json.dumps([[(layer.name, layer.table) for layer in layers], only, off])
-        group = grouped.setdefault(key, _EngineGroup(docs=[], layers=layers, only=only, off=off))
+        group = grouped.setdefault(key, _ConfigGroup(docs=[], layers=layers, only=only, off=off))
         group.docs.append(doc)
     return list(grouped.values())
 

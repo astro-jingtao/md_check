@@ -29,7 +29,7 @@ class CheckContext:
         md-check cache directory (URL result cache lives here).
     runtimes : dict[str, Path]
         tool id to npm package install dir, filled by the orchestrator for
-        every engine it ensured (markdownlint, katex, mermaid).
+        every external tool it ensured (markdownlint, katex, mermaid).
     """
 
     config: Config

@@ -14,7 +14,7 @@ from md_check.config import Config, PerFileRules
 from md_check.document import DollarMath
 from md_check.finding import Severity
 from md_check.providers import render
-from md_check.providers.math_katex import _latex_spans
+from md_check.providers.external.katex import _latex_spans
 from tests.conftest import make_context, write_doc
 
 

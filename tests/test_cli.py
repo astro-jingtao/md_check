@@ -1,4 +1,4 @@
-"""CLI end-to-end tests over temp documents, with engines off (no network).
+"""CLI end-to-end tests over temp documents, with the external tools off (no network).
 
 The no-degradation contract is asserted here at the process level: the
 markdownlint rule set enabled with no package cache and downloads disabled
@@ -11,7 +11,7 @@ import json
 
 from md_check.cli import main
 
-ENGINES_OFF = """
+TOOLS_OFF = """
 [global.render]
 math_invalid = false
 mermaid_invalid = false
@@ -23,9 +23,9 @@ ignore = ["markdownlint"]
 url_unreachable = false
 """
 
-#: Same engines off, with [global.lint] as the last open table — tests that
+#: Same tools off, with [global.lint] as the last open table — tests that
 #: add lint keys append them there without redefining a TOML table.
-LINT_OFF_ENGINES = """
+TOOLS_OFF_LINT_LAST = """
 [global.render]
 math_invalid = false
 mermaid_invalid = false
@@ -43,7 +43,7 @@ def run(tmp_path, capsys, doc_text: str, extra_args: list[str] | None = None) ->
     doc = tmp_path / "doc.md"
     doc.write_text(doc_text, encoding="utf-8")
     config = tmp_path / "test.toml"
-    config.write_text(ENGINES_OFF, encoding="utf-8")
+    config.write_text(TOOLS_OFF, encoding="utf-8")
     code = main([*(extra_args or []), "--config", str(config), str(doc)])
     captured = capsys.readouterr()
     return code, captured.out
@@ -71,7 +71,7 @@ class TestFileEncodings:
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"\xff\xfe" + "# 标题\n\n[missing](gone.md)\n".encode("utf-16-le"))
         config = tmp_path / "test.toml"
-        config.write_text(ENGINES_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8")
         code = main(["--json", "--config", str(config), str(doc)])
         findings = json.loads(capsys.readouterr().out)["findings"]
         assert code == 1
@@ -84,7 +84,7 @@ class TestFileEncodings:
         doc = tmp_path / "doc.md"
         doc.write_bytes(data)
         config = tmp_path / "test.toml"
-        config.write_text(ENGINES_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8")
         code = main(["--config", str(config), str(doc)])
         captured = capsys.readouterr()
         return code, captured.out, captured.err
@@ -107,7 +107,7 @@ class TestFileEncodings:
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"# T\n\n[missing](gone.md)\n" + "中文".encode("gbk") + b"\n")
         config = tmp_path / "test.toml"
-        config.write_text(ENGINES_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8")
         code = main(["--json", "--config", str(config), str(doc)])
         captured = capsys.readouterr()
         payload = json.loads(captured.out)
@@ -135,7 +135,7 @@ class TestFileEncodings:
         doc.write_bytes("# 标题\n\n[missing](gone.md)\n".encode("gbk"))
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF + '[global.content]\nread_encodings = ["utf-8", "gbk"]\n', encoding="utf-8"
+            TOOLS_OFF + '[global.content]\nread_encodings = ["utf-8", "gbk"]\n', encoding="utf-8"
         )
         code = main(["--json", "--config", str(config), str(doc)])
         captured = capsys.readouterr()
@@ -152,13 +152,13 @@ class TestFileEncodings:
         doc = tmp_path / "doc.md"
         doc.write_text("[x](target.md#标题)\n", encoding="utf-8")
         config = tmp_path / "test.toml"
-        config.write_text(ENGINES_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8")
         code = main(["--json", "--config", str(config), str(doc)])
         payload = json.loads(capsys.readouterr().out)
         assert code == 0
         assert [f["rule"] for f in payload["findings"]] == ["reference.anchor-missing"]
         config.write_text(
-            ENGINES_OFF + '[global.content]\nread_encodings = ["utf-8", "gbk"]\n', encoding="utf-8"
+            TOOLS_OFF + '[global.content]\nread_encodings = ["utf-8", "gbk"]\n', encoding="utf-8"
         )
         code = main(["--json", "--config", str(config), str(doc)])
         payload = json.loads(capsys.readouterr().out)
@@ -166,7 +166,7 @@ class TestFileEncodings:
 
 
 CONVENTIONS = (
-    ENGINES_OFF
+    TOOLS_OFF
     + '[global.content]\nencoding_mismatch = { expected = "utf-8" }\nline_ending_mismatch = { expected = "lf" }\n'
 )
 
@@ -219,7 +219,7 @@ class TestLayers:
         doc = tmp_path / "doc.md"
         doc.write_text("# T\n", encoding="utf-8")
         config = tmp_path / "test.toml"
-        config.write_text(ENGINES_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8")
         code = main(["--layers", "render,stylez", "--config", str(config), str(doc)])
         assert code == 2
         assert "stylez" in capsys.readouterr().err
@@ -238,7 +238,7 @@ class TestLayers:
         doc.write_text("# T\n\nTODO text\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF + '[global.content]\nforbidden_word = { ban = ["TODO"] }\n',
+            TOOLS_OFF + '[global.content]\nforbidden_word = { ban = ["TODO"] }\n',
             encoding="utf-8",
         )
         code = main(["--no-content", "--config", str(config), str(doc)])
@@ -264,7 +264,7 @@ class TestSeverityOverride:
         doc.write_text("# A\n\n[x](#nope)\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF + '[global.lint.severity]\n"reference.anchor-missing" = "error"\n',
+            TOOLS_OFF + '[global.lint.severity]\n"reference.anchor-missing" = "error"\n',
             encoding="utf-8",
         )
         code = main(["--config", str(config), str(doc)])
@@ -276,7 +276,7 @@ class TestSeverityOverride:
         doc.write_text("# T\n\n```\nunclosed\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            LINT_OFF_ENGINES.replace(
+            TOOLS_OFF_LINT_LAST.replace(
                 'ignore = ["markdownlint"]', 'ignore = ["markdownlint", "render.fence-unclosed"]'
             ),
             encoding="utf-8",
@@ -293,7 +293,7 @@ class TestLintSelection:
         doc = tmp_path / "doc.md"
         doc.write_text("# T\n\n[missing](gone.md)\n\n```\nunclosed\n", encoding="utf-8")
         config = tmp_path / "test.toml"
-        config.write_text(LINT_OFF_ENGINES + '\nselect = ["render"]\n', encoding="utf-8")
+        config.write_text(TOOLS_OFF_LINT_LAST + '\nselect = ["render"]\n', encoding="utf-8")
         code = main(["--config", str(config), str(doc)])
         out = capsys.readouterr().out
         assert code == 1
@@ -313,7 +313,7 @@ class TestPerFileRules:
             ('ignore = { add = ["render.fence-unclosed"] }', False),
         ):
             config.write_text(
-                ENGINES_OFF + f'\n[per-file."*legacy.md".lint]\n{written}\n', encoding="utf-8"
+                TOOLS_OFF + f'\n[per-file."*legacy.md".lint]\n{written}\n', encoding="utf-8"
             )
             code = main(["--config", str(config), str(loud), str(legacy)])
             out = capsys.readouterr().out
@@ -334,7 +334,7 @@ class TestPerFileRules:
         doc.write_text("# Guide\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF
+            TOOLS_OFF
             + '\n[per-file."*doc.md".content]\n'
             + 'required_title = { headings = [{ title = "Usage" }] }\n',
             encoding="utf-8",
@@ -347,9 +347,7 @@ class TestPerFileRules:
 
 
 class TestNoDegradationContract:
-    def test_markdownlint_engine_missing_without_download_exits_two(
-        self, tmp_path, capsys, monkeypatch
-    ):
+    def test_markdownlint_missing_without_download_exits_two(self, tmp_path, capsys, monkeypatch):
         monkeypatch.setenv("MD_CHECK_CACHE", str(tmp_path / "empty-cache"))
         doc = tmp_path / "doc.md"
         doc.write_text("# T\n", encoding="utf-8")

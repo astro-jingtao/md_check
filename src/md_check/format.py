@@ -12,7 +12,7 @@ strips the trailing spaces of a hard break, and the two lines become the
 wrapped paragraph ``content.paragraph-multiline`` joins); an own rewrite
 can uncover markdownlint work. Neither phase writes the documents before the
 final write-back: markdownlint fixes in memory and returns text
-(``style_markdownlint.fix_documents``), so ``--check`` and ``--diff``
+(``markdownlint.fix_documents``), so ``--check`` and ``--diff``
 preview the exact phases over a pristine tree and differ from a write
 run only in not keeping the result.
 
@@ -34,7 +34,7 @@ rule off, so exactly the selected rules fix.
 
 Leftover ``.markdownlint*`` files from earlier setups are not read by
 either flow; each distinct one earns a warning pointing at the migration
-path (:func:`md_check.providers.style_markdownlint.warn_discovered`).
+path (:func:`md_check.providers.markdownlint.warn_discovered`).
 The warnings go to stderr, and under ``--json`` into the report as well
 (:func:`md_check.report.render_format_json`).
 """
@@ -68,9 +68,10 @@ from md_check.document import (
 )
 from md_check.finding import rule_admitted
 from md_check.git_eol import GitLineEnding
-from md_check.providers import content, style_markdownlint
+from md_check.providers import content
 from md_check.providers.base import CheckContext
 from md_check.providers.content import paragraph_joins
+from md_check.providers.external import markdownlint
 from md_check.report import emit, render_format_json
 from md_check.util import joined
 
@@ -218,7 +219,7 @@ def dead_would_format(config: Config) -> list[str]:
     mistake.
     """
     rules = [
-        *(f"markdownlint.{rule}" for rule in sorted(style_markdownlint.FIX_OFF_RULES)),
+        *(f"markdownlint.{rule}" for rule in sorted(markdownlint.FIX_OFF_RULES)),
         *(rule for rule, _ in OWN_FORMATTERS),
     ]
     lines: list[str] = []
@@ -226,9 +227,7 @@ def dead_would_format(config: Config) -> list[str]:
     for rule in dict.fromkeys(rules):
         if not rule_admitted(rule, config.format.would_format, []):
             continue
-        if rule.startswith("markdownlint.") and style_markdownlint.markdownlint_fix_vetoed(
-            config.format
-        ):
+        if rule.startswith("markdownlint.") and markdownlint.markdownlint_fix_vetoed(config.format):
             reason = 'not_format vetoes every markdownlint fix (not_format = ["markdownlint"] or ["all"])'
         elif not rule_admitted(rule, selection["select"], selection["ignore"]):
             reason = "the check selection never reports it (a fix is always a subset of check)"
@@ -308,12 +307,12 @@ def run_format(
         for doc in documents
     }
     docs = documents
-    engine_armed = bool(runtimes)
-    if engine_armed:
-        style_markdownlint.warn_discovered(docs, config, channel)
+    markdownlint_armed = bool(runtimes)
+    if markdownlint_armed:
+        markdownlint.warn_discovered(docs, config, channel)
     docs = _apply_own_formatters(docs, config)
     final = {doc.absolute_path: doc.text for doc in docs}
-    if engine_armed:
+    if markdownlint_armed:
         context = CheckContext(
             config=config,
             documents=docs,
@@ -575,11 +574,11 @@ def _converge(docs: list[Document], context: CheckContext) -> dict[Path, str]:
     pending = docs
     rounds = 0
     settled = False
-    fixed = style_markdownlint.FixPass()
+    fixed = markdownlint.FixPass()
     touched: dict[Path, set[str]] = {}
     while pending and rounds < config.format.max_rounds:
         rounds += 1
-        fixed = style_markdownlint.fix_documents(pending, context)
+        fixed = markdownlint.fix_documents(pending, context)
         final.update(fixed.texts)
         changed = [
             doc for doc in pending if fixed.texts.get(doc.absolute_path, doc.text) != doc.text

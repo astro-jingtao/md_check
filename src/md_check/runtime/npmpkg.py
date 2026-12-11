@@ -29,7 +29,7 @@ INSTALL_TIMEOUT_S = 300
 
 
 class RuntimeUnavailableError(Exception):
-    """An enabled engine's package is missing and cannot be installed.
+    """An external tool's package is missing and cannot be installed.
 
     The message carries everything needed to fix the situation: what is
     missing, where the cache is, and how to install it.

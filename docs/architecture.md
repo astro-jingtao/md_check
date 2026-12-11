@@ -6,13 +6,15 @@ md-check is one document scan feeding one provider per rule family, behind a com
 flowchart LR
     cli["cli.py / config.py<br/>(environment, configuration, orchestration)"]
     doc["document.py<br/>file decode, block + inline scan"]
-    subgraph providers["providers (one module per layer or backend)"]
+    subgraph providers["providers (one module per rule family)"]
         r1["render.py<br/>fence, adjacency, delimiter shapes"]
-        r2["math_katex.py"]
-        r3["mermaid_parse.py"]
         ref["reference.py + url_check.py"]
-        st["style_markdownlint.py"]
         pol["content.py"]
+        subgraph external["providers/external (one module per npm package)"]
+            r2["katex.py"]
+            r3["mermaid.py"]
+            st["markdownlint.py"]
+        end
     end
     rt["runtime<br/>npm --prefix into user cache"]
     nodejs["nodejs-wheel<br/>(Node from the pip install)"]
@@ -39,17 +41,18 @@ flowchart LR
 | `finding.py` | The finding record, severities, rule patterns, and selection |
 | `format.py` | The format flow: md-check's own formatters, the markdownlint fixer, and the write-back in each file's own encoding — or in the project's declared storage convention (`[global.content] encoding_mismatch.expected`, `line_ending_mismatch.expected`) |
 | `report.py` | Text and JSON reports |
-| `providers/` | One module per rule family — `render.py`, `math_katex.py`, `mermaid_parse.py`, `reference.py`, `url_check.py`, `style_markdownlint.py`, `content.py`; `base.py` holds the provider protocol and the shared check context |
+| `providers/` | One module per rule family of md-check's own — `render.py`, `reference.py`, `url_check.py`, `content.py`; `base.py` holds the provider protocol and the shared check context |
+| `providers/external/` | One module per external tool — `katex.py`, `mermaid.py`, `markdownlint.py`: each hands documents to its npm package through a Node shim and maps what comes back onto findings |
 | `runtime/` | The npm-tool runtime: `npmpkg.py` pins the package versions and installs them with `npm --prefix` into the user cache, `paths.py` resolves the cache directory |
 | `shims/` | The Node scripts that drive the npm packages as libraries (`katex_check.mjs`, `markdownlint_lint.mjs`, `markdownlint_extends.mjs`, `mermaid_check.mjs`): JSON in, JSON out |
 | `skills/` | The shipped Claude Agent Skill and its deployment guide |
 
 ## The two flows
 
-`mdc check` ensures every npm package an enabled engine needs before any checking starts, reads the discovered documents, runs the providers of the enabled layers, filters their findings through the directive state and the rule handling (`[global.lint]`), and reports.
+`mdc check` ensures every npm package an external tool needs before any checking starts, reads the discovered documents, runs the providers of the enabled layers, filters their findings through the directive state and the rule handling (`[global.lint]`), and reports.
 
 `mdc format` runs md-check's own formatters first — each one re-parsing the document the previous one rewrote — then markdownlint's fixers in memory, then alternates the two over the documents each pass changed until a pass changes nothing (a fix can uncover own-formatter work and the reverse; `[format] max_rounds` bounds the alternation), and writes each changed document back once, in the encoding, byte-order mark, and line endings it was read with — or in the encoding and line ending `[global.content]` declares (`encoding_mismatch.expected`, `line_ending_mismatch.expected`), when the project has a storage convention. A document that changes only its storage counts as changed. `--check` and `--diff` run the same phases and drop the result.
 
-External engines are ensured **before** any checking starts: a tool that cannot be made available aborts the run with exit code 2. Tool processes that crash or time out are environment failures, not findings — and never a reason to fall back to a built-in check.
+External tools are ensured **before** any checking starts: a tool that cannot be made available aborts the run with exit code 2. Tool processes that crash or time out are environment failures, not findings — and never a reason to fall back to a built-in check.
 
-markdownlint's rule configuration is resolved before the library sees it. `style_markdownlint.py` reads the files a table `extends` (`markdownlint_extends.mjs`, JSONC), judges their entries the way the configuration file's own tables are judged, and hands `markdownlint_lint.mjs` a file's tables layer by layer: for `[global.markdownlint]` and then each matching `[per-file]` table, the files it extends followed by its own entries — a per-file table's plain `extends` list replaces the files the earlier tables extended, its `{ add = […] }` keeps them. The shim walks the layers in order and gives each rule one state and one set of options — a boolean writes the state alone, a setting table merges option by option, an array option in the extend form appends, and a settings table without `enabled` carries options and never turns a rule on — and lints under a table of its own making. The library receives no configuration of the user's.
+markdownlint's rule configuration is resolved before the library sees it. `providers/external/markdownlint.py` reads the files a table `extends` (`markdownlint_extends.mjs`, JSONC), judges their entries the way the configuration file's own tables are judged, and hands `markdownlint_lint.mjs` a file's tables layer by layer: for `[global.markdownlint]` and then each matching `[per-file]` table, the files it extends followed by its own entries — a per-file table's plain `extends` list replaces the files the earlier tables extended, its `{ add = […] }` keeps them. The shim walks the layers in order and gives each rule one state and one set of options — a boolean writes the state alone, a setting table merges option by option, an array option in the extend form appends, and a settings table without `enabled` carries options and never turns a rule on — and lints under a table of its own making. The library receives no configuration of the user's.
