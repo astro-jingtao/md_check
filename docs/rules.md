@@ -8,6 +8,8 @@ Every rule md-check knows: its id, what it flags, whether `mdc check` reports it
 
 Exit code `2` never reports findings — it means usage, configuration, or environment failure.
 
+The rule tables of the three own layers are generated from the configuration table, as the key entries of [config.md](config.md) are (`python -m md_check.schema`); the markdownlint table is written by hand.
+
 Every rule can be re-leveled or disabled from `.md-check.toml` — globally, or per file:
 
 ```toml
@@ -74,14 +76,18 @@ Two document shapes no in-document directive can reach. A file consisting solely
 
 The render layer asks whether a math- and diagram-aware renderer (GitHub is the reference target: KaTeX for math, Mermaid for diagrams) accepts the document. No render rule has a fixer — `mdc format` never touches what they flag.
 
+<!-- md-check:keys rules.render -->
+
 | Rule | What it flags | Check | Fixed by `mdc format` |
 | --- | --- | --- | --- |
 | `render.fence-unclosed` | a fenced code block whose closing fence never appears | on | — |
-| `render.math-adjacency` | an inline `$…$` opening directly after a word character | on | — |
+| `render.math-adjacency` | an inline math span `$…$` whose opening `$` directly follows a word character — every math-aware renderer swallows the span into math | on | — |
 | `render.math-delimiters` | an unpaired `$$` display-math delimiter | on | — |
-| `render.latex-delimiters` | `\(`/`\[` occurrences, per `latex_delimiters.mode` | on | — |
-| `render.math-invalid` | a formula KaTeX cannot compile | on (KaTeX) | — |
-| `render.mermaid-invalid` | a ```mermaid``` fence Mermaid cannot parse | on (Mermaid) | — |
+| `render.latex-delimiters` | LaTeX delimiters `\(…\)` and `\[…\]`: under `mode = "forbid"` every real occurrence, under `mode = "parse"` an unbalanced one | on | — |
+| `render.math-invalid` | a formula KaTeX cannot compile — every `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and `math` fence | on (KaTeX) | — |
+| `render.mermaid-invalid` | a `mermaid` fence Mermaid cannot parse | on (Mermaid) | — |
+
+<!-- /md-check:keys -->
 
 ### `render.fence-unclosed` — built-in
 
@@ -164,14 +170,18 @@ Reported as: `doc.md:2: error: render.mermaid-invalid: mermaid parse error: Pars
 
 The reference layer asks whether link and image targets point at real things — files on disk, anchors in the target document, or reachable URLs. No reference rule has a fixer.
 
+<!-- md-check:keys rules.reference -->
+
 | Rule | What it flags | Check | Fixed by `mdc format` |
 | --- | --- | --- | --- |
-| `reference.link-missing` | a project-relative link or image target that does not resolve | on | — |
-| `reference.anchor-missing` | a fragment that is not an anchor of its target document | on | — |
-| `reference.slug-collision` | headings whose GitHub slugs collide although the texts differ | on | — |
-| `reference.path-case-mismatch` | a link path segment differing from the real entry only by case | on | — |
-| `reference.url-unreachable` | http(s) links that answer >= 400 or fail transport | on | — |
+| `reference.link-missing` | a project-relative link or image target that does not resolve on disk | on | — |
+| `reference.anchor-missing` | a fragment that is not a GitHub-style anchor of its target document, same-file or cross-file | on | — |
+| `reference.slug-collision` | textually different headings in one document whose GitHub slugs collide (`A-B` vs `A B`) | on | — |
+| `reference.path-case-mismatch` | a link path segment differing from the real filesystem entry only by letter case | on | — |
+| `reference.url-unreachable` | an http(s) link that answers >= 400 or fails transport | on | — |
 | `reference.mailto-invalid` | a `mailto:` address that is not `local@domain` | on | — |
+
+<!-- /md-check:keys -->
 
 ### `reference.link-missing` — built-in
 
@@ -315,19 +325,23 @@ Rule settings live in `.md-check.toml` under `[global.markdownlint]` — markdow
 
 Content asks whether project rules on the document's content are satisfied. Each content rule runs only when its configuration asks for it.
 
+<!-- md-check:keys rules.content -->
+
 | Rule | What it flags | Check | Fixed by `mdc format` |
 | --- | --- | --- | --- |
-| `content.frontmatter-invalid` | a frontmatter block that never closes, does not parse in the declared dialect, or is not a mapping | on | — |
-| `content.frontmatter-dialect` | a frontmatter block written in another dialect | on | yes — own formatter rewrites it in the declared dialect |
-| `content.frontmatter-missing-key` | a valid frontmatter block lacking a required key | on when `frontmatter_missing_key.required` is non-empty | — |
-| `content.required-title` | a configured title no heading satisfies | on when `required_title.headings` is non-empty | — |
 | `content.forbidden-word` | configured words, patterns, and language runs in prose | on when `forbidden_word.ban` is non-empty | — |
-| `content.cjk-latin-spacing` | CJK and Latin text meeting without exactly one space between | on | yes — own formatter inserts or collapses the space |
-| `content.directive-misplaced` | a rendered `md-check-disable-file` comment below the top of the document body | on | — |
+| `content.image-alt-short` | image alt text shorter than `min_length` | on when `min_length > 0` | — |
+| `content.cjk-latin-spacing` | CJK text meeting Latin letters or digits without exactly one space between them | on | yes — own formatter inserts or collapses the space |
+| `content.directive-misplaced` | a rendered `md-check-disable-file` comment below the top of the document body, where it suppresses nothing | on | — |
 | `content.paragraph-multiline` | a paragraph written over more than one source line | off — `paragraph_multiline = true` turns it on | yes — own formatter joins the lines, hard breaks kept |
-| `content.image-alt-short` | image alt text shorter than `image_alt_short.min_length` | on when `min_length > 0` | — |
-| `content.encoding-mismatch` | a file not stored in the project's declared encoding | on unless `encoding_mismatch.expected = "*"` (the default) | yes — the write-back stores the file in the declared encoding |
-| `content.line-ending-mismatch` | a file whose lines end in anything but the project's declared line ending, a mixed file included | on unless `line_ending_mismatch.expected = "*"` (the default) | yes — the write-back spells every line the declared way — under `expected = "git"`, the line ending git gives the file |
+| `content.frontmatter-invalid` | a leading frontmatter block that never closes, does not parse in the declared dialect, or is not a mapping | on | — |
+| `content.frontmatter-dialect` | a frontmatter block written in another dialect than the declared one | on | yes — own formatter rewrites it in the declared dialect |
+| `content.frontmatter-missing-key` | a valid frontmatter block lacking a required key | on when `frontmatter_missing_key.required` is non-empty | — |
+| `content.required-title` | a required heading no heading satisfies — absent, at the wrong level, or not nested under the required parent | on when `required_title.headings` is non-empty | — |
+| `content.encoding-mismatch` | a file not stored in the declared encoding | on unless `encoding_mismatch.expected = "*"` (the default) | yes — the write-back stores the file in the declared encoding |
+| `content.line-ending-mismatch` | a file whose lines end in anything but the declared line ending, a mixed file included | on unless `line_ending_mismatch.expected = "*"` (the default) | yes — the write-back spells every line the declared way — under `expected = "git"`, the line ending git gives the file |
+
+<!-- /md-check:keys -->
 
 ### `content.frontmatter-invalid` — built-in
 

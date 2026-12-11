@@ -22,7 +22,8 @@ through the table — a key that is present is validated by the parser its
 states, and a key the table does not list is a configuration error — and
 ``docs/config.md`` carries the key entries rendered from it
 (:func:`render_keys`), so the documented default and allowed values are the
-ones the code applies.
+ones the code applies, and ``docs/rules.md`` the rule table of each own layer
+(:func:`render_rules`).
 """
 
 from __future__ import annotations
@@ -48,6 +49,7 @@ __all__ = [
     "MARKDOWNLINT_TAGS",
     "MARKDOWNLINT_VERSION",
     "MARKDOWNLINT_VOCABULARY",
+    "NO_FIX",
     "OWN_RULES",
     "OWN_RULES_BY_LAYER",
     "OWN_RULES_BY_NAME",
@@ -66,6 +68,7 @@ __all__ = [
     "render_block",
     "render_defaults",
     "render_keys",
+    "render_rules",
     "rule_named",
     "rules_named",
     "sync_keys",
@@ -165,16 +168,20 @@ class Key:
     A rule key (``rule`` set) configures one rule of md-check's own and takes
     ``true``, ``false``, or a table of ``enabled`` and the rule's options:
     ``enabled`` is the state an absent key leaves the rule in, ``description``
-    says what the rule flags, and ``options`` lists each option as a key of its
-    own. A key of kind ``table`` is a setting no rule owns and lists its own
-    keys under ``options`` the same way. Every other key carries ``kind`` — the
-    parser that validates a present value (the ``PARSERS`` table of
-    :mod:`md_check.config`). Every key carries ``default``, what an absent key
-    means, as the tree the effective settings of a file start from (a rule's:
-    ``enabled`` and each option's default); ``allowed`` lists what a plain key
-    accepts, each spelling with its meaning; ``notes`` carries what is true of
-    the key beyond its values; ``minimum`` bounds an integer; ``global_only``
-    marks a key that cannot appear under ``[per-file]``.
+    says what the rule flags, ``options`` lists each option as a key of its
+    own, and ``check`` and ``format`` word the rule's row of the rules
+    reference — how its check stands by default (opening with ``on`` or
+    ``off`` as ``enabled`` has it) and what ``mdc format`` does with what it
+    flags (:data:`NO_FIX` when nothing fixes it). A key of kind ``table`` is a
+    setting no rule owns and lists its own keys under ``options`` the same way.
+    Every other key carries ``kind`` — the parser that validates a present
+    value (the ``PARSERS`` table of :mod:`md_check.config`). Every key carries
+    ``default``, what an absent key means, as the tree the effective settings
+    of a file start from (a rule's: ``enabled`` and each option's default);
+    ``allowed`` lists what a plain key accepts, each spelling with its
+    meaning; ``notes`` carries what is true of the key beyond its values;
+    ``minimum`` bounds an integer; ``global_only`` marks a key that cannot
+    appear under ``[per-file]``.
     """
 
     name: str
@@ -188,6 +195,8 @@ class Key:
     description: str = ""
     enabled: bool = True
     options: tuple[Key, ...] = ()
+    check: str = ""
+    format: str = ""
 
 
 @dataclass(frozen=True)
@@ -315,7 +324,45 @@ def _load_key(row: dict, shared: dict[str, tuple[Value, ...]], where: str) -> Ke
         description=_typed(fields, "description", str, at) if "description" in fields else "",
         enabled=default.get("enabled", True) if isinstance(default, dict) else True,
         options=options,
+        check=_check_cell(fields, rule, default, at),
+        format=_format_cell(fields, rule, at),
     )
+
+
+def _check_cell(fields: dict, rule: str | None, default: Any, at: str) -> str:
+    """The rules reference's Check cell of a rule key: required, and opening
+    with the state ``enabled`` gives the rule. A key that is no rule's carries
+    none."""
+    if rule is None:
+        if "check" in fields:
+            msg = f"{KEYS_FILE}: {at}: only a rule key carries check"
+            raise ValueError(msg)
+        return ""
+    if "check" not in fields:
+        msg = f"{KEYS_FILE}: {at}: a rule key carries check — how its check stands by default"
+        raise ValueError(msg)
+    check = _typed(fields, "check", str, at)
+    state = "on" if default["enabled"] else "off"
+    if not re.match(rf"{state}\b", check):
+        msg = (
+            f"{KEYS_FILE}: {at}.check: must open with {state!r} — enabled gives the rule that state"
+        )
+        raise ValueError(msg)
+    return check
+
+
+def _format_cell(fields: dict, rule: str | None, at: str) -> str:
+    """The rules reference's fix cell of a rule key: required — the fix in a
+    sentence, or :data:`NO_FIX`. A key that is no rule's carries none."""
+    if rule is None:
+        if "format" in fields:
+            msg = f"{KEYS_FILE}: {at}: only a rule key carries format"
+            raise ValueError(msg)
+        return ""
+    if "format" not in fields:
+        msg = f"{KEYS_FILE}: {at}: a rule key carries format — what `mdc format` does with it"
+        raise ValueError(msg)
+    return _typed(fields, "format", str, at)
 
 
 def _key_kind(fields: dict, name: str, at: str) -> tuple[str, str | None]:
@@ -437,6 +484,8 @@ _KEY_FIELDS = (
     "rule",
     "description",
     "enabled",
+    "check",
+    "format",
     "default",
     "allowed",
     "notes",
@@ -651,6 +700,8 @@ def render_keys(section: str) -> str:
                     f"    - `{{ enabled = true | false, {spelled} }}` — the state next to the "
                     "rule's options; an option left out keeps its default"
                 )
+            if key.format != NO_FIX:
+                lines.append(f"  - `mdc format` fixes it: {key.format}")
             lines.extend(f"  - {note}" for note in key.notes)
             if key.options:
                 lines.append("  - options")
@@ -667,6 +718,25 @@ def render_keys(section: str) -> str:
             if isinstance(key.default, list):
                 lines.append(f"    - {_ADD_LINE}")
             lines.extend(f"  - {note}" for note in key.notes)
+    return "\n".join(lines) + "\n"
+
+
+#: The fix cell of a rule nothing fixes, and the value of its ``format``.
+NO_FIX = "—"
+
+
+def render_rules(layer: str) -> str:
+    """The rules reference's table of ``layer``: one row per rule key of its
+    section, in the table's order — what the rule flags, how its check stands
+    by default, and whether ``mdc format`` fixes it."""
+    lines = [
+        "| Rule | What it flags | Check | Fixed by `mdc format` |",
+        "| --- | --- | --- | --- |",
+    ]
+    for key in SECTIONS[layer].keys:
+        if key.rule is not None:
+            fixed = NO_FIX if key.format == NO_FIX else f"yes — {key.format}"
+            lines.append(f"| `{key.rule}` | {key.description} | {key.check} | {fixed} |")
     return "\n".join(lines) + "\n"
 
 
@@ -852,11 +922,16 @@ def _default_cell(option: Option) -> str:
 
 
 #: The renderers of a document's generated blocks, by the name in the
-#: opening marker: each section's key entries, and the table of markdownlint's
-#: rule options.
+#: opening marker: each section's key entries, the rules reference's table of
+#: each own layer, and the table of markdownlint's rule options.
 GENERATED_BLOCKS: dict[str, Callable[[], str]] = {
     path: partial(render_keys, path) for path in SECTIONS
 }
+GENERATED_BLOCKS.update(
+    (f"rules.{layer}", partial(render_rules, layer))
+    for layer, rule_ids in OWN_RULES_BY_LAYER.items()
+    if rule_ids
+)
 GENERATED_BLOCKS["markdownlint.options"] = render_markdownlint_options
 
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The rule tables of [docs/rules.md](docs/rules.md) — the render, reference, and content layers — are generated from the configuration table, as the key entries of `docs/config.md` are. Every own rule's key in `keys.yaml` carries two more fields: `check`, how its check stands by default, and `format`, what `mdc format` fixes — `—` when nothing does. `python -m md_check.schema` rewrites both documents, and a test fails when either is stale. The two descriptions that carried their own format story (`cjk_latin_spacing`, `paragraph_multiline`) say what the rule flags alone; the key entries of `docs/config.md` state the fix next to the state.
+
 - Fixed — the files a markdownlint table `extends` are read once per run. `mdc format` asked for each round's rule configuration again and read them again, starting Node each time; a format run that takes several rounds now pays for them once.
 
 - The document module is the package `document/`: `storage.py` turns a file's bytes into text, `scan.py` finds its blocks and inline spans, `model.py` reads and queries one file (`Document`, file discovery, the frontmatter), and `directives.py` and `git_eol.py` moved in unchanged. Nothing the commands report changed; code that imported `md_check.document`, `md_check.directives`, or `md_check.git_eol` imports from the concrete module now (`md_check.document.model`, `.scan`, `.storage`, `.directives`, `.git_eol`).

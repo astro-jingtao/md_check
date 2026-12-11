@@ -7,11 +7,11 @@ python -m md_check.schema --export-markdownlint [SCHEMA]
 ```
 
 The first rewrites every generated block of a document from the table — the
-blocks between a ``<!-- md-check:keys <section> -->`` marker and its closing
+blocks between a ``<!-- md-check:keys <name> -->`` marker and its closing
 marker — leaving the rest as written; without ``FILE`` the repository's own
-``docs/config.md`` is regenerated, and with it the configuration with every
-default written out, ``docs/md-check.defaults.toml``. ``--defaults`` writes
-that file alone. ``--export-markdownlint`` regenerates the table's exported
+``docs/config.md`` and ``docs/rules.md`` are regenerated, and with them the
+configuration with every default written out, ``docs/md-check.defaults.toml``.
+``--defaults`` writes that file alone. ``--export-markdownlint`` regenerates the table's exported
 part, ``markdownlint.yaml``, from the markdownlint library's own
 configuration schema (``schema/markdownlint-config-schema.json`` inside the
 installed package); without ``SCHEMA`` the schema of the package in the
@@ -32,7 +32,11 @@ from md_check import schema
 from md_check.runtime import cache_dir, package_dir
 from md_check.schema import MARKDOWNLINT_FILE, dump_table, sync_keys
 
-DEFAULT_DOCS = Path(__file__).resolve().parents[3] / "docs" / "config.md"
+#: The documents whose generated blocks the command rewrites by default.
+DEFAULT_DOCS = (
+    Path(__file__).resolve().parents[3] / "docs" / "config.md",
+    Path(__file__).resolve().parents[3] / "docs" / "rules.md",
+)
 
 #: Where the configuration with every default written out is kept.
 DEFAULTS_FILE = Path(__file__).resolve().parents[3] / "docs" / "md-check.defaults.toml"
@@ -172,7 +176,8 @@ def main(argv: list[str] | None = None) -> int:
         "file",
         nargs="?",
         type=Path,
-        help="the document whose generated blocks are rewritten (default: docs/config.md)",
+        help="the document whose generated blocks are rewritten "
+        "(default: docs/config.md and docs/rules.md)",
     )
     parser.add_argument(
         "--defaults",
@@ -207,14 +212,14 @@ def main(argv: list[str] | None = None) -> int:
         MARKDOWNLINT_TABLE.write_text(text, encoding="utf-8", newline="\n")
         print(f"{MARKDOWNLINT_TABLE}: exported from {schema_path}")
         return 0
-    docs = args.file or DEFAULT_DOCS
-    text = docs.read_text(encoding="utf-8")
-    synced = sync_keys(text)
-    if synced == text:
-        print(f"{docs}: key entries are current")
-    else:
-        docs.write_text(synced, encoding="utf-8", newline="\n")
-        print(f"{docs}: key entries regenerated")
+    for docs in [args.file] if args.file else DEFAULT_DOCS:
+        text = docs.read_text(encoding="utf-8")
+        synced = sync_keys(text)
+        if synced == text:
+            print(f"{docs}: generated blocks are current")
+        else:
+            docs.write_text(synced, encoding="utf-8", newline="\n")
+            print(f"{docs}: generated blocks regenerated")
     if args.file is None:
         return write_defaults(DEFAULTS_FILE)
     return 0

@@ -15,7 +15,11 @@
 # takes `true`, `false`, or a table of `enabled` and the rule's options:
 # `enabled` is the state an absent key leaves the rule in, `description` says
 # what the rule flags, and `options` lists each option as a key of its own
-# (`kind`, `default`, `allowed`, `notes`). A key of `kind: table` is a setting
+# (`kind`, `default`, `allowed`, `notes`). `check` and `format` are the
+# rule's row of docs/rules.md: how its check stands by default — opening with
+# the state word `enabled` gives it; YAML reads a bare on or off as a boolean,
+# so the bare state is quoted — and what `mdc format` fixes (`—` where nothing
+# does). A key of `kind: table` is a setting
 # no rule owns and lists its own keys under `options` the same way.
 # A plain key carries `kind` — the parser that validates a present value —
 # `default`, what an absent key means, and `allowed`, each spelling with its
@@ -181,6 +185,8 @@ sections:
         rule: render.fence-unclosed
         description: a fenced code block whose closing fence never appears
         enabled: true
+        check: "on"
+        format: —
 
       - name: math_adjacency
         rule: render.math-adjacency
@@ -188,6 +194,8 @@ sections:
           an inline math span `$…$` whose opening `$` directly follows a word
           character — every math-aware renderer swallows the span into math
         enabled: true
+        check: "on"
+        format: —
         notes:
           - Which `$` pairs are math at all is the pairing grammar, `dollar_math`.
 
@@ -195,6 +203,8 @@ sections:
         rule: render.math-delimiters
         description: an unpaired `$$` display-math delimiter
         enabled: true
+        check: "on"
+        format: —
 
       - name: latex_delimiters
         rule: render.latex-delimiters
@@ -202,6 +212,8 @@ sections:
           LaTeX delimiters `\(…\)` and `\[…\]`: under `mode = "forbid"` every
           real occurrence, under `mode = "parse"` an unbalanced one
         enabled: true
+        check: "on"
+        format: —
         notes:
           - >-
             `mode` decides what the delimiters are for every rule, this one
@@ -230,6 +242,8 @@ sections:
           a formula KaTeX cannot compile — every `$…$`, `$$…$$`, `\(…\)`,
           `\[…\]`, and `math` fence
         enabled: true
+        check: on (KaTeX)
+        format: —
         notes:
           - >-
             The rule is KaTeX's: its npm packages are ensured before any
@@ -240,6 +254,8 @@ sections:
         rule: render.mermaid-invalid
         description: a `mermaid` fence Mermaid cannot parse
         enabled: true
+        check: on (Mermaid)
+        format: —
         notes:
           - >-
             The rule is Mermaid's: its npm packages are ensured before any
@@ -299,6 +315,8 @@ sections:
           a project-relative link or image target that does not resolve on
           disk
         enabled: true
+        check: "on"
+        format: —
 
       - name: anchor_missing
         rule: reference.anchor-missing
@@ -306,6 +324,8 @@ sections:
           a fragment that is not a GitHub-style anchor of its target document,
           same-file or cross-file
         enabled: true
+        check: "on"
+        format: —
         notes:
           - markdownlint's MD051 covers same-file fragments too; see rules.md.
 
@@ -315,6 +335,8 @@ sections:
           textually different headings in one document whose GitHub slugs
           collide (`A-B` vs `A B`)
         enabled: true
+        check: "on"
+        format: —
 
       - name: path_case_mismatch
         rule: reference.path-case-mismatch
@@ -322,11 +344,15 @@ sections:
           a link path segment differing from the real filesystem entry only
           by letter case
         enabled: true
+        check: "on"
+        format: —
 
       - name: url_unreachable
         rule: reference.url-unreachable
         description: an http(s) link that answers >= 400 or fails transport
         enabled: true
+        check: "on"
+        format: —
         options:
           - name: timeout_ms
             kind: int
@@ -353,6 +379,8 @@ sections:
         rule: reference.mailto-invalid
         description: a `mailto:` address that is not `local@domain`
         enabled: true
+        check: "on"
+        format: —
 
   - path: content
     title: content rules
@@ -361,6 +389,8 @@ sections:
         rule: content.forbidden-word
         description: configured words, patterns, and language runs in prose
         enabled: true
+        check: on when `forbidden_word.ban` is non-empty
+        format: —
         notes:
           - >-
             A group table carries at least one of `words`, `re`, and
@@ -415,6 +445,8 @@ sections:
         rule: content.image-alt-short
         description: image alt text shorter than `min_length`
         enabled: true
+        check: on when `min_length > 0`
+        format: —
         notes:
           - markdownlint's MD045 covers only an absent alt.
         options:
@@ -431,8 +463,10 @@ sections:
         rule: content.cjk-latin-spacing
         description: >-
           CJK text meeting Latin letters or digits without exactly one space
-          between them — `mdc format` applies the fixes
+          between them
         enabled: true
+        check: "on"
+        format: own formatter inserts or collapses the space
         notes:
           - Documents without CJK text are never touched.
 
@@ -442,13 +476,15 @@ sections:
           a rendered `md-check-disable-file` comment below the top of the
           document body, where it suppresses nothing
         enabled: true
+        check: "on"
+        format: —
 
       - name: paragraph_multiline
         rule: content.paragraph-multiline
-        description: >-
-          a paragraph written over more than one source line — `mdc format`
-          puts it on one line, a hard line break keeping its line
+        description: a paragraph written over more than one source line
         enabled: false
+        check: off — `paragraph_multiline = true` turns it on
+        format: own formatter joins the lines, hard breaks kept
         notes:
           - It contradicts markdownlint's MD013; turn MD013 off when this is on.
 
@@ -458,6 +494,8 @@ sections:
           a leading frontmatter block that never closes, does not parse in the
           declared dialect, or is not a mapping
         enabled: true
+        check: "on"
+        format: —
         notes:
           - >-
             The declared dialect is `frontmatter_dialect.format`, read by this
@@ -467,10 +505,10 @@ sections:
         rule: content.frontmatter-dialect
         description: a frontmatter block written in another dialect than the declared one
         enabled: true
+        check: "on"
+        format: own formatter rewrites it in the declared dialect
         notes:
-          - >-
-            `mdc format` rewrites a block in another dialect in the declared
-            one; a block already valid in it is never rewritten.
+          - A block already valid in the declared dialect is never rewritten.
         options:
           - name: format
             kind: enum
@@ -487,6 +525,8 @@ sections:
         rule: content.frontmatter-missing-key
         description: a valid frontmatter block lacking a required key
         enabled: true
+        check: on when `frontmatter_missing_key.required` is non-empty
+        format: —
         options:
           - name: required
             kind: str-list
@@ -504,6 +544,8 @@ sections:
           a required heading no heading satisfies — absent, at the wrong
           level, or not nested under the required parent
         enabled: true
+        check: on when `required_title.headings` is non-empty
+        format: —
         notes:
           - A requirement is met when any one heading with the text satisfies every constraint; the empty list runs no check.
         options:
@@ -525,6 +567,8 @@ sections:
         rule: content.encoding-mismatch
         description: a file not stored in the declared encoding
         enabled: true
+        check: on unless `encoding_mismatch.expected = "*"` (the default)
+        format: the write-back stores the file in the declared encoding
         notes:
           - >-
             A document conforms when md-check can read it as that encoding —
@@ -568,6 +612,8 @@ sections:
           a file whose lines end in anything but the declared line ending, a
           mixed file included
         enabled: true
+        check: on unless `line_ending_mismatch.expected = "*"` (the default)
+        format: the write-back spells every line the declared way — under `expected = "git"`, the line ending git gives the file
         notes:
           - >-
             `mdc format` writes every line of a flagged file this way unless

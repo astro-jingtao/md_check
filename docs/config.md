@@ -294,22 +294,24 @@ The storage keys govern one stage of the flow each. `read_encodings` says how md
       - default: `0`
       - allowed values
         - `<integer>` — the fewest characters an image's alt text may hold, at least 0
-- **`cjk_latin_spacing`** — `content.cjk-latin-spacing`: CJK text meeting Latin letters or digits without exactly one space between them — `mdc format` applies the fixes
+- **`cjk_latin_spacing`** — `content.cjk-latin-spacing`: CJK text meeting Latin letters or digits without exactly one space between them
   - default: `true`
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
+  - `mdc format` fixes it: own formatter inserts or collapses the space
   - Documents without CJK text are never touched.
 - **`directive_misplaced`** — `content.directive-misplaced`: a rendered `md-check-disable-file` comment below the top of the document body, where it suppresses nothing
   - default: `true`
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
-- **`paragraph_multiline`** — `content.paragraph-multiline`: a paragraph written over more than one source line — `mdc format` puts it on one line, a hard line break keeping its line
+- **`paragraph_multiline`** — `content.paragraph-multiline`: a paragraph written over more than one source line
   - default: `false`
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
+  - `mdc format` fixes it: own formatter joins the lines, hard breaks kept
   - It contradicts markdownlint's MD013; turn MD013 off when this is on.
 - **`frontmatter_invalid`** — `content.frontmatter-invalid`: a leading frontmatter block that never closes, does not parse in the declared dialect, or is not a mapping
   - default: `true`
@@ -323,7 +325,8 @@ The storage keys govern one stage of the flow each. `read_encodings` says how md
     - `true` — the rule runs
     - `false` — the rule does not run
     - `{ enabled = true | false, format = … }` — the state next to the rule's options; an option left out keeps its default
-  - `mdc format` rewrites a block in another dialect in the declared one; a block already valid in it is never rewritten.
+  - `mdc format` fixes it: own formatter rewrites it in the declared dialect
+  - A block already valid in the declared dialect is never rewritten.
   - options
     - **`format`**
       - default: `"yaml"`
@@ -364,6 +367,7 @@ The storage keys govern one stage of the flow each. `read_encodings` says how md
     - `true` — the rule runs
     - `false` — the rule does not run
     - `{ enabled = true | false, expected = … }` — the state next to the rule's options; an option left out keeps its default
+  - `mdc format` fixes it: the write-back stores the file in the declared encoding
   - A document conforms when md-check can read it as that encoding — its bytes decode in the codec without error, carrying the mark the spelling names — judged byte-exactly: the file's bytes are that mark plus its text re-encoded in the codec. A pure-ASCII file conforms to every ASCII-superset encoding.
   - Anything else is flagged, and `mdc format` writes it the declared way — a file `read_encodings` read in another codec is transcoded — unless `not_format` vetoes the fix.
   - Codecs carrying the mark inside themselves (`utf-8-sig`, `utf-16`, `utf-32`) are rejected: name the byte order and the mark. Aliases are normalized (`GBK` is `gbk`).
@@ -380,6 +384,7 @@ The storage keys govern one stage of the flow each. `read_encodings` says how md
     - `true` — the rule runs
     - `false` — the rule does not run
     - `{ enabled = true | false, expected = … }` — the state next to the rule's options; an option left out keeps its default
+  - `mdc format` fixes it: the write-back spells every line the declared way — under `expected = "git"`, the line ending git gives the file
   - `mdc format` writes every line of a flagged file this way unless `not_format` vetoes the fix. A document with no line break at all has none to judge.
   - options
     - **`expected`**

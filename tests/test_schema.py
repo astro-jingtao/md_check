@@ -16,14 +16,20 @@ from md_check.config import ANY_VALUE, PARSERS, Config, load_config
 from md_check.document.storage import DEFAULT_READ_ENCODINGS, LINE_ENDING_STYLES
 from md_check.format import OWN_FORMATTERS
 from md_check.runtime import TOOLS
-from md_check.schema import KEYS_BEGIN, SECTIONS, render_block, render_keys
+from md_check.schema import KEYS_BEGIN, SECTIONS, __main__ as schema_main, render_block, render_keys
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 CONFIG_MD = DOCS / "config.md"
+RULES_MD = DOCS / "rules.md"
 EXAMPLE_TOML = DOCS / "md-check.example.toml"
 
 #: Every section the configuration reference documents with a block of its own.
 DOCUMENTED = tuple(SECTIONS)
+
+#: Every layer whose rules the rules reference documents with a table of its own.
+DOCUMENTED_LAYERS = tuple(
+    layer for layer, rule_ids in schema.OWN_RULES_BY_LAYER.items() if rule_ids
+)
 
 
 def value_keys(section: str) -> list[schema.Key]:
@@ -84,7 +90,13 @@ class TestConfigurationTable:
         # rule whose layer is not listed, a rule two keys configure, a key
         # not named after its rule, and a field of the wrong kind are hand
         # edits to name.
-        fence = {"name": "fence_unclosed", "rule": "render.fence-unclosed", "enabled": True}
+        fence = {
+            "name": "fence_unclosed",
+            "rule": "render.fence-unclosed",
+            "enabled": True,
+            "check": "on",
+            "format": "—",
+        }
 
         def broken(data: dict, match: str) -> None:
             monkeypatch.setattr(schema, "_read_table", lambda _name: data)
@@ -99,7 +111,7 @@ class TestConfigurationTable:
 
         broken({"layers": ["render"], "sections": [], "rules": []}, r"unknown tables \['rules'\]")
         broken_by(
-            [{"name": "nope", "rule": "content.nope", "enabled": True}],
+            [{**fence, "name": "nope", "rule": "content.nope"}],
             r"rule 'content\.nope' opens with no listed layer",
         )
         broken_by([fence, dict(fence)], r"rule 'render\.fence-unclosed' is configured by two keys")
@@ -115,6 +127,21 @@ class TestConfigurationTable:
             [{"name": "k", "kind": "table", "default": {}}],
             "a table key lists its keys under options",
         )
+
+        # The rules reference's two cells of a rule key are required and
+        # agree with the state: the Check cell opens with it, and a key that
+        # is no rule's carries neither cell.
+        def without(cell: str) -> dict:
+            return {name: value for name, value in fence.items() if name != cell}
+
+        broken_by([without("check")], "a rule key carries check")
+        broken_by([without("format")], "a rule key carries format")
+        broken_by([{**fence, "check": "off"}], r"\.check: must open with 'on'")
+        broken_by([{**fence, "enabled": False}], r"\.check: must open with 'off'")
+        broken_by([{**fence, "check": True}], r"\.check: must be a string, not a boolean")
+        plain = {"name": "k", "kind": "bool", "default": True}
+        broken_by([{**plain, "check": "on"}], "only a rule key carries check")
+        broken_by([{**plain, "format": "fixes it"}], "only a rule key carries format")
 
     def test_every_layer_holds_rules_and_every_rule_opens_with_a_listed_layer(self):
         with_rules = set(schema.OWN_RULES_BY_LAYER)
@@ -234,6 +261,23 @@ class TestOwnRules:
     def test_the_own_formatters_fix_rules_the_table_lists(self):
         assert {rule for rule, _formatter in OWN_FORMATTERS} <= set(schema.OWN_RULES)
 
+    def test_the_rule_tables_list_the_rules_of_their_layer(self):
+        # The rules reference's table of a layer is its rule keys, in the
+        # table's order: what each flags, the state of its check, and its fix.
+        for layer in DOCUMENTED_LAYERS:
+            rows = schema.render_rules(layer)
+            listed = re.findall(r"^\| `([a-z]+\.[a-z-]+)` \|", rows, re.MULTILINE)
+            assert listed == list(schema.OWN_RULES_BY_LAYER[layer])
+        content = schema.render_rules("content")
+        assert (
+            "| `content.paragraph-multiline` | a paragraph written over more than one source line | off — `paragraph_multiline = true` turns it on | yes — own formatter joins the lines, hard breaks kept |\n"
+            in content
+        )
+        assert (
+            "| `render.fence-unclosed` | a fenced code block whose closing fence never appears | on | — |\n"
+            in schema.render_rules("render")
+        )
+
     def test_every_own_rule_has_its_entry_in_the_rules_reference(self):
         text = (DOCS / "rules.md").read_text(encoding="utf-8")
         documented = set(re.findall(r"^### `([a-z]+\.[a-z-]+)`", text, re.MULTILINE))
@@ -247,6 +291,18 @@ class TestGeneratedEntries:
         text = CONFIG_MD.read_text(encoding="utf-8")
         documented = set(re.findall(re.escape("<!-- md-check:keys ") + r"([\w.]+)" + " -->", text))
         assert documented == set(DOCUMENTED) | {"markdownlint.options"}
+
+    def test_the_rules_reference_carries_one_table_per_own_layer(self):
+        text = RULES_MD.read_text(encoding="utf-8")
+        documented = set(re.findall(re.escape("<!-- md-check:keys ") + r"([\w.]+)" + " -->", text))
+        assert documented == {f"rules.{layer}" for layer in DOCUMENTED_LAYERS}
+
+    @pytest.mark.parametrize("layer", DOCUMENTED_LAYERS)
+    def test_rule_table_is_current(self, layer):
+        # The rule tables in docs/rules.md are the table rendered: adding a
+        # rule key without regenerating fails here.
+        text = RULES_MD.read_text(encoding="utf-8")
+        assert render_block(f"rules.{layer}") in text, f"run python -m md_check.schema ({layer})"
 
     @pytest.mark.parametrize("section", DOCUMENTED)
     def test_documented_entry_is_current(self, section):
@@ -276,6 +332,12 @@ class TestGeneratedEntries:
         content = render_keys("content")
         assert "- **`paragraph_multiline`** — `content.paragraph-multiline`" in content
         assert "  - default: `false`\n" in content
+        # A rule something fixes carries its fix story next to its state.
+        assert (
+            "  - `mdc format` fixes it: own formatter joins the lines, hard breaks kept\n"
+            in content
+        )
+        assert "`mdc format` fixes it" not in render_keys("render")
         assert "- **`url.timeout_ms`**" not in render_keys("reference")
         assert "    - **`timeout_ms`**" in render_keys("reference")
 
@@ -302,3 +364,27 @@ class TestRegeneration:
         assert render_keys("files") in synced
         assert "old" not in synced
         assert schema.sync_keys(synced) == synced
+
+    def test_the_command_rewrites_the_document_it_is_given(self, tmp_path):
+        # A named document has its blocks rewritten and nothing else is
+        # touched: the defaults file is written by the default run alone.
+        doc = tmp_path / "reference.md"
+
+        def block(name: str) -> str:
+            return f"{KEYS_BEGIN.format(name)}\n\nstale text\n\n{schema.KEYS_END}"
+
+        doc.write_text(
+            f"# R\n\n{block('rules.render')}\n\nprose\n\n{block('content')}\n",
+            encoding="utf-8",
+        )
+        assert schema_main.main([str(doc)]) == 0
+        text = doc.read_text(encoding="utf-8")
+        assert "stale text" not in text
+        assert (
+            "# R\n\n"
+            + render_block("rules.render")
+            + "\n\nprose\n\n"
+            + render_block("content")
+            + "\n"
+            == text
+        )
