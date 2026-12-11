@@ -16,7 +16,7 @@ Checks Markdown documents and reports findings (see [rules.md](rules.md)). Direc
 | `paths` | files or directories to check (default: the current directory) |
 | `--layers LIST` | comma-separated layer subset: `render,reference,markdownlint,content` |
 | `--no-render`, `--no-reference`, `--no-markdownlint`, `--no-content` | skip one layer (cumulative; `--layers` wins when both are given) |
-| `--json` | JSON report on stdout instead of text — `findings` array, a `warnings` array carrying the run's runtime messages verbatim (the `warning:` / `note:` lines the text mode prints on stderr: an undecodable file, a leftover `.markdownlint*` file, a link target that could not be parsed), plus an `errors`/`warnings`/`infos` summary; UTF-8 |
+| `--json` | JSON report on stdout instead of text — `findings` array, a `messages` array carrying the run's runtime messages verbatim (the `warning:` / `note:` lines the text mode prints on stderr: an undecodable file, a leftover `.markdownlint*` file, a link target that could not be parsed), plus a `summary` object — `errors`, `warnings`, `infos`, the counts of findings at each level; UTF-8 |
 | `--config FILE` | read this `.md-check.toml` instead of searching upward from the working directory |
 | `--no-color` | disable ANSI severity colors |
 | `--no-runtime-download` | never install npm packages; a missing package stops the run (offline/CI; same as `[runtime] auto_download = false`) |
@@ -42,7 +42,7 @@ The markdownlint tables of a run — `[global.markdownlint]`, the matching `[per
 | `paths` | files or directories to format (default: the current directory) |
 | `--check` | report the files format would change (`would reformat: <file>`), write nothing |
 | `--diff` | print what would change — a storage change in words, then a patch shaped like `git diff` output: removed lines carry the file's line endings as stored, added lines the write-back's, a last line without a newline carries git's marker, and the headers name the path relative to the working directory (forward slashes), so the output applies with `git apply` — write nothing; one report per file, back to back, ending on the last diff line |
-| `--json` | JSON report on stdout instead of text, in every mode (composes with `--check` and `--diff`) — a `changed` array with one object per document format wrote, or would write under a preview mode: `file`, `storage` when the write-back changes how the file is stored (the text mode's line in words, `gbk, crlf line endings -> utf-8, lf line endings`), and under `--diff` `diff`, the same patch the text mode prints; plus a `warnings` array carrying the run's runtime messages verbatim — the `warning:` lines the text modes print on stderr (a file left as written, a document that did not settle, a leftover `.markdownlint*` file, a dead `would_format` entry); UTF-8 |
+| `--json` | JSON report on stdout instead of text, in every mode (composes with `--check` and `--diff`) — a `changed` array with one object per document format wrote, or would write under a preview mode: `file`, `storage` when the write-back changes how the file is stored (the text mode's line in words, `gbk, crlf line endings -> utf-8, lf line endings`), and under `--diff` `diff`, the same patch the text mode prints; plus a `messages` array carrying the run's runtime messages verbatim — the `warning:` lines the text modes print on stderr (a file left as written, a document that did not settle, a leftover `.markdownlint*` file, a dead `would_format` entry); UTF-8 |
 | `--config FILE` | read this `.md-check.toml` instead of searching |
 | `--no-runtime-download` | never install npm packages; a missing package stops the run |
 
@@ -58,7 +58,7 @@ The markdownlint tables of a run — `[global.markdownlint]`, the matching `[per
       "storage": "gbk, crlf line endings -> utf-8, lf line endings"
     }
   ],
-  "warnings": [
+  "messages": [
     "warning: left docs/notes.md as written — its bytes are not clean utf-8 text; a rewrite would change what the file says"
   ]
 }

@@ -276,13 +276,13 @@ def run_format(
     The write mode returns 0 and reports how many files it rewrote.
     ``json`` changes the report's encoding, not what format does: the
     changed documents — each with its storage note and, under ``diff``,
-    its patch — and the run's warnings go to stdout as one JSON document
-    (the warnings reach stderr as well).
+    its patch — and the run's runtime messages go to stdout as one JSON
+    document (they reach stderr as well).
     """
-    warnings: list[str] = []
+    messages: list[str] = []
 
     def report_and_notify(message: str) -> None:
-        warnings.append(message)
+        messages.append(message)
         notify(message)
 
     channel = report_and_notify if json else notify
@@ -322,7 +322,7 @@ def run_format(
         final.update(_converge(docs, context))
     changed = _changed_documents(final, targets, channel)
     return _finish(
-        changed, targets, check=check, diff=diff, json=json, warnings=warnings, notify=notify
+        changed, targets, check=check, diff=diff, json=json, messages=messages, notify=notify
     )
 
 
@@ -333,7 +333,7 @@ def _finish(
     check: bool,
     diff: bool,
     json: bool,
-    warnings: list[str],
+    messages: list[str],
     notify: Callable[[str], None],
 ) -> int:
     """Write the changed documents back (the write mode only), then report
@@ -349,7 +349,7 @@ def _finish(
         emit(
             render_format_json(
                 [_json_entry(targets[absolute], text, diff=diff) for absolute, text in ordered],
-                warnings,
+                messages,
             )
         )
     elif check:

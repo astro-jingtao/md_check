@@ -755,7 +755,7 @@ class TestRuleState:
             "table, or drop the options"
         )
         assert [
-            w for w in json.loads(captured.out)["warnings"] if "MD013 is given options" in w
+            w for w in json.loads(captured.out)["messages"] if "MD013 is given options" in w
         ] == [expected]
         assert captured.err.count(expected) == 1
         # The rule set's tables are read when the rule set runs.
@@ -1355,14 +1355,14 @@ class TestMarkdownlintFixer:
         captured = capsys.readouterr()
         assert json.loads(captured.out) == {
             "changed": [{"file": str(doc)}],
-            "warnings": [
+            "messages": [
                 f"warning: {doc} — formatting did not settle within 1 round: "
                 "content.paragraph-multiline and markdownlint.MD009 kept changing it — run format again "
                 "to continue, or veto one of them with not_format if two fixers keep undoing "
                 "each other"
             ],
         }
-        assert captured.err == json.loads(captured.out)["warnings"][0] + "\n"
+        assert captured.err == json.loads(captured.out)["messages"][0] + "\n"
         assert doc.read_bytes() == b"# T\n\na b\n"
 
 
@@ -1475,7 +1475,7 @@ class TestDiscoveredConfigPolicy:
         code, out, err = project("", self.DISCOVERED, self.DOCS, ["check", "--json", "."])
         payload = json.loads(out)
         assert code == 0
-        discovered = [w for w in payload["warnings"] if "warning: discovered" in w]
+        discovered = [w for w in payload["messages"] if "warning: discovered" in w]
         assert len(discovered) == 1
         assert ".markdownlint.json" in discovered[0]
         assert "warning: discovered" in err  # stderr keeps the line too

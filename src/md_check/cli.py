@@ -202,10 +202,10 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
     # caller reading only stdout still learns which file's findings may be
     # unreliable. Install announcements stay off this channel — they are
     # progress, not findings about the documents.
-    warnings: list[str] = []
+    messages: list[str] = []
 
     def report_and_notify(message: str) -> None:
-        warnings.append(message)
+        messages.append(message)
         notify(message)
 
     channel = report_and_notify if args.json else notify
@@ -228,7 +228,7 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
     findings = apply_lint_handling(findings, config)
     color = not args.no_color and sys.stdout.isatty()
     if args.json:
-        emit(render_json(findings, warnings))
+        emit(render_json(findings, messages))
     else:
         emit(render_text(findings, color))
     if any(f.severity == Severity.ERROR for f in findings):

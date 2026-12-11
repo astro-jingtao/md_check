@@ -746,7 +746,7 @@ class TestJsonReport:
         code, payload, err, after = self.run_json(tmp_path, capsys, b"# T\n", TOOLS_OFF)
         doc = tmp_path / "doc.md"
         assert (code, after) == (0, b"# T\n<formatted>\n")
-        assert payload == {"changed": [{"file": str(doc)}], "warnings": []}
+        assert payload == {"changed": [{"file": str(doc)}], "messages": []}
         assert err == ""  # the list says what "reformatted 1 file" said
 
     def test_check_mode_lists_the_files_it_would_change(self, tmp_path, capsys, monkeypatch):
@@ -754,7 +754,7 @@ class TestJsonReport:
         code, payload, _, after = self.run_json(tmp_path, capsys, b"# T\n", TOOLS_OFF, "--check")
         doc = tmp_path / "doc.md"
         assert (code, after) == (1, b"# T\n")
-        assert payload == {"changed": [{"file": str(doc)}], "warnings": []}
+        assert payload == {"changed": [{"file": str(doc)}], "messages": []}
 
     def test_diff_mode_carries_the_patch_per_file(self, tmp_path, capsys, monkeypatch):
         # The patch is the text the text mode prints, headers and all.
@@ -769,7 +769,7 @@ class TestJsonReport:
                     "diff": f"--- {doc}\n+++ {doc}\n@@ -1 +1,2 @@\n # T\n+<formatted>\n",
                 }
             ],
-            "warnings": [],
+            "messages": [],
         }
 
     def test_storage_note_names_a_transcoding(self, tmp_path, capsys):
@@ -826,7 +826,7 @@ class TestJsonReport:
             "text; a rewrite would change what the file says"
         )
         assert (code, after) == (0, data)
-        assert payload == {"changed": [], "warnings": [warning]}
+        assert payload == {"changed": [], "messages": [warning]}
         assert err == warning + "\n"
 
     def test_nothing_to_change_is_an_empty_report(self, tmp_path, capsys, monkeypatch):
@@ -836,7 +836,7 @@ class TestJsonReport:
             [("content.required-title", lambda doc, config: doc.text)],
         )
         code, payload, err, _ = self.run_json(tmp_path, capsys, b"# T\n", TOOLS_OFF)
-        assert (code, payload, err) == (0, {"changed": [], "warnings": []}, "")
+        assert (code, payload, err) == (0, {"changed": [], "messages": []}, "")
 
 
 class TestConfig:

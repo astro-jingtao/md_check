@@ -37,7 +37,7 @@ class TestRenderJson:
     def test_json_payload_shape(self):
         payload = json.loads(render_json(sample()))
         assert payload["summary"] == {"errors": 1, "warnings": 1, "infos": 0}
-        assert payload["warnings"] == []
+        assert payload["messages"] == []
         first = payload["findings"][0]
         assert first == {
             "file": "a.md",
@@ -53,4 +53,4 @@ class TestRenderJson:
             "warning: bad.md — its bytes are not clean utf-8 text; findings on it may be unreliable"
         )
         payload = json.loads(render_json(sample(), [line]))
-        assert payload["warnings"] == [line]
+        assert payload["messages"] == [line]

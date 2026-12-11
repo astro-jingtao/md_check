@@ -40,10 +40,10 @@ def render_text(findings: list[Finding], color: bool) -> str:
     return "\n".join(lines)
 
 
-def render_json(findings: list[Finding], warnings: list[str] | None = None) -> str:
+def render_json(findings: list[Finding], messages: list[str] | None = None) -> str:
     """Render findings as a JSON document with a summary.
 
-    ``warnings`` carries the run's runtime messages verbatim — the
+    ``messages`` carries the run's runtime messages verbatim — the
     ``warning:`` and ``note:`` lines the text mode prints on stderr (an
     undecodable file, a leftover ``.markdownlint*`` file, a link target
     that could not be parsed) — so a caller reading only stdout still
@@ -61,7 +61,7 @@ def render_json(findings: list[Finding], warnings: list[str] | None = None) -> s
             }
             for f in findings
         ],
-        "warnings": list(warnings or []),
+        "messages": list(messages or []),
         "summary": {
             "errors": sum(1 for f in findings if f.severity == Severity.ERROR),
             "warnings": sum(1 for f in findings if f.severity == Severity.WARN),
@@ -71,16 +71,16 @@ def render_json(findings: list[Finding], warnings: list[str] | None = None) -> s
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
-def render_format_json(changed: list[dict[str, str]], warnings: list[str] | None = None) -> str:
+def render_format_json(changed: list[dict[str, str]], messages: list[str] | None = None) -> str:
     """Render a format run as a JSON document.
 
     ``changed`` holds one object per document format wrote — or, under a
     preview mode, would write: its ``file``, its ``storage`` note when the
     write-back changes how the file is stored, and under ``--diff`` the
-    ``diff`` patch. ``warnings`` carries the run's runtime messages
+    ``diff`` patch. ``messages`` carries the run's runtime messages
     verbatim, as :func:`render_json` does for the check flow.
     """
-    payload = {"changed": changed, "warnings": list(warnings or [])}
+    payload = {"changed": changed, "messages": list(messages or [])}
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
 

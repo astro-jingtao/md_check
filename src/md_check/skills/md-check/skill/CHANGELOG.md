@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-12
+
+- **BREAKING** — the JSON reports name the run's runtime messages `messages`: `mdc check --json` carries them as the `messages` array next to `findings` and `summary`, `mdc format --json` next to `changed`. The array was `warnings`, one spelling with `summary.warnings` — the count of warn-level findings — so a caller reading `summary.warnings == 0` could take it for "no warnings". `summary` is unchanged. Workflow steps 1 and 4 say so.
+
 ## 2026-12-11
 
 - Changed — wording only: the npm packages md-check drives are "the external tools" throughout the skill (R2, workflow steps 5–6, the configuration map's `[runtime]` row, the description); the word "engine" is not used, since md-check as a whole is one. No behavior changed.

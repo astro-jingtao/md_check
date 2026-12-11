@@ -114,7 +114,7 @@ class TestFileEncodings:
         line = (
             f"warning: {doc} — its bytes are not clean utf-8 text; findings on it may be unreliable"
         )
-        assert (code, payload["warnings"], captured.err) == (1, [line], line + "\n")
+        assert (code, payload["messages"], captured.err) == (1, [line], line + "\n")
         assert [f["rule"] for f in payload["findings"]] == ["reference.link-missing"]
 
     def test_mark_less_utf16_file_warns_about_nul_bytes(self, tmp_path, capsys):
@@ -255,7 +255,7 @@ class TestJsonReport:
         assert payload["summary"]["errors"] == 1
         assert payload["findings"][0]["rule"] == "reference.link-missing"
         assert payload["findings"][0]["severity"] == "error"
-        assert payload["warnings"] == []
+        assert payload["messages"] == []
 
 
 class TestSeverityOverride:
