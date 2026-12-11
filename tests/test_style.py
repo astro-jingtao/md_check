@@ -8,7 +8,7 @@ from md_check.config import (
     MarkdownlintOverrides,
     PerFileRules,
 )
-from md_check.document import Document
+from md_check.document.model import Document
 from md_check.providers.external.markdownlint import (
     DISCOVERED_CONFIG_NAMES,
     _config_groups,

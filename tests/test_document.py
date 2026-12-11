@@ -7,17 +7,10 @@ from time import perf_counter
 
 import pytest
 
-from md_check.directives import misplaced_file_verbs
-from md_check.document import (
+from md_check.document.directives import misplaced_file_verbs
+from md_check.document.model import (
     Document,
-    DollarMath,
-    FileEncoding,
-    _ProseUnit,
-    _unit_column,
-    convention_encoding,
-    decode_document,
     discover,
-    encoding_name,
     github_slug,
     href_to_pure_posix,
     iter_inline_math,
@@ -27,15 +20,22 @@ from md_check.document import (
     prose_line_spans,
     prose_lines,
 )
+from md_check.document.scan import DollarMath, ProseUnit, unit_column
+from md_check.document.storage import (
+    FileEncoding,
+    convention_encoding,
+    decode_document,
+    encoding_name,
+)
 from tests.conftest import write_doc
 
 
-def _naive_position(unit: _ProseUnit, offset: int) -> tuple[int, int]:
+def _naive_position(unit: ProseUnit, offset: int) -> tuple[int, int]:
     """The (raw line, raw column) of a content offset by walking the lines."""
     remaining = offset
     for (raw_line, base, colmap), text in zip(unit.lines, unit.content.split("\n"), strict=False):
         if remaining <= len(text):
-            return raw_line, _unit_column(remaining, base, colmap)
+            return raw_line, unit_column(remaining, base, colmap)
         remaining -= len(text) + 1
     raw_line, base, _ = unit.lines[-1]
     return raw_line, base + remaining

@@ -44,13 +44,13 @@ options never uses them; each such entry is reported as a warning
 Inline comments: both flows run the library with ``noInlineConfig`` —
 markdownlint's own ``markdownlint-disable`` family is inert content
 everywhere — and ``md-check-`` directives filter markdownlint findings
-after the run (:mod:`md_check.directives`), the one mechanism every layer
+after the run (:mod:`md_check.document.directives`), the one mechanism every layer
 reads.
 
 The same shim drives the fixer for ``mdc format`` (:func:`fix_documents`):
 the library has no fix mode — fixing is filtering the errors that carry
 ``fixInfo``, minus the ones the directive state suppresses
-(:func:`md_check.directives.markdownlint_suppression`, the same state the check
+(:func:`md_check.document.directives.markdownlint_suppression`, the same state the check
 filter queries), and applying ``applyFixes`` once, in memory over the raw
 document text; the format flow alone writes documents. The fixer runs
 under the identical configuration the check flow uses plus the rules
@@ -78,8 +78,8 @@ from md_check.config import (
     markdownlint_layers,
     markdownlint_tables,
 )
-from md_check.directives import markdownlint_suppression
-from md_check.document import Document
+from md_check.document.directives import markdownlint_suppression
+from md_check.document.model import Document
 from md_check.finding import (
     MD_RULE_ID_RE,
     Finding,
@@ -390,7 +390,7 @@ def _invoke(
     ``noInlineConfig``: markdownlint's own ``markdownlint-disable``
     comments are inert on both flows, and a fix run filters its errors
     through the ``md-check-`` directive state
-    (:func:`md_check.directives.markdownlint_suppression`) instead.
+    (:func:`md_check.document.directives.markdownlint_suppression`) instead.
     """
     shim = Path(str(files("md_check").joinpath("shims/markdownlint_lint.mjs")))
     settings: dict = {

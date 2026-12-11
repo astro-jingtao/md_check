@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 import re
 
-from md_check.document import Document, prose_lines
+from md_check.document.model import Document, prose_lines
 from md_check.finding import Finding, rule_matches
 
 #: Directive prefix, spelled inside an HTML comment:

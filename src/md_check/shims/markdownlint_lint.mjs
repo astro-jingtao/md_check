@@ -229,7 +229,7 @@ for (const [ruleName, current] of state) {
 }
 
 // md-check- directive evaluation, mirroring md_check.finding.rule_matches
-// and md_check.directives.Suppression.suppressed: a pattern matches a rule
+// and md_check.document.directives.Suppression.suppressed: a pattern matches a rule
 // id exactly, as a layer prefix, as a bare name under any layer, or as the
 // reserved every-rule selector "all".
 const ruleMatches = (pattern, rule) => {

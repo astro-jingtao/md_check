@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Protocol
 
 from md_check.config import Config
-from md_check.document import Document
+from md_check.document.model import Document
 from md_check.finding import Finding
 
 

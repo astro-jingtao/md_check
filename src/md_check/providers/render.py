@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 
 from md_check.config import effective_render
-from md_check.document import (
+from md_check.document.model import (
     Document,
     iter_inline_math,
     latex_delimiter_positions,

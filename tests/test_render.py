@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from md_check.config import Config, PerFileRules
-from md_check.document import DollarMath
+from md_check.document.scan import DollarMath
 from md_check.finding import Severity
 from md_check.providers import render
 from md_check.providers.external.katex import _latex_spans

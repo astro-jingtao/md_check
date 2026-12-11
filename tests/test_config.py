@@ -40,7 +40,7 @@ from md_check.config import (
     merged,
     merged_global,
 )
-from md_check.document import DollarMath
+from md_check.document.scan import DollarMath
 from md_check.finding import Finding, Severity
 from md_check.languages import LanguageEntry
 

@@ -9,7 +9,7 @@ from md_check.config import (
     RequiredTitle,
     effective_content,
 )
-from md_check.document import Document
+from md_check.document.model import Document
 from md_check.finding import Finding, Severity
 from md_check.providers import content
 from tests.conftest import make_context, write_doc

@@ -57,17 +57,16 @@ from md_check.config import (
     merged,
     merged_global,
 )
-from md_check.directives import suppression_for
-from md_check.document import (
+from md_check.document.directives import suppression_for
+from md_check.document.git_eol import GitLineEnding
+from md_check.document.model import Document, discover
+from md_check.document.storage import (
     LINE_ENDING_STYLES,
-    Document,
     FileEncoding,
     convention_encoding,
-    discover,
     split_lf_lines,
 )
 from md_check.finding import rule_admitted
-from md_check.git_eol import GitLineEnding
 from md_check.providers import content
 from md_check.providers.base import CheckContext
 from md_check.providers.content import paragraph_joins

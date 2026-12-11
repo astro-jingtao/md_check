@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from md_check.config import effective_reference
-from md_check.document import Document, iter_links
+from md_check.document.model import Document, iter_links
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
 

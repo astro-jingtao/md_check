@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The document module is the package `document/`: `storage.py` turns a file's bytes into text, `scan.py` finds its blocks and inline spans, `model.py` reads and queries one file (`Document`, file discovery, the frontmatter), and `directives.py` and `git_eol.py` moved in unchanged. Nothing the commands report changed; code that imported `md_check.document`, `md_check.directives`, or `md_check.git_eol` imports from the concrete module now (`md_check.document.model`, `.scan`, `.storage`, `.directives`, `.git_eol`).
+
 - The providers backed by an npm package live in `providers/external/` — `katex.py`, `mermaid.py`, `markdownlint.py` (they were `math_katex.py`, `mermaid_parse.py`, `style_markdownlint.py` under `providers/`); `providers/` keeps the rule families md-check implements itself. "Engine" names nothing in this project any more, in the code, the docs, or the shipped skill: the word is ambiguous — md-check as a whole is one — so the npm packages md-check drives are "the external tools", and each is named where it is meant.
 
 - Fixed — a rule pattern naming a layer with its trailing dot (`ignore = ["content."]`) was documented and matched, and rejected by the reader as a rule id; the reader takes it now, in `severity` keys too.

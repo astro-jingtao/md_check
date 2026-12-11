@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 
 from md_check.config import effective_render
-from md_check.document import Document
+from md_check.document.model import Document
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
 from md_check.runtime import run_node

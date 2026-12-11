@@ -11,9 +11,9 @@ import subprocess
 
 import pytest
 
-from md_check import git_eol
 from md_check.cli import main
-from md_check.git_eol import GitLineEnding, working_tree_line_endings
+from md_check.document import git_eol
+from md_check.document.git_eol import GitLineEnding, working_tree_line_endings
 from md_check.runtime import RuntimeUnavailableError
 
 TOOLS_OFF = """

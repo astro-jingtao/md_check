@@ -14,7 +14,7 @@ import pytest
 
 from md_check.cli import main
 from md_check.config import Config, FormatConfig, PerFileRules
-from md_check.document import Document, iter_links
+from md_check.document.model import Document, iter_links
 import md_check.format
 from md_check.format import dead_would_format
 from md_check.providers.base import CheckContext

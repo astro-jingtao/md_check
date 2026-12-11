@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 from md_check.config import Config
-from md_check.document import Document, DollarMath
+from md_check.document.model import Document
+from md_check.document.scan import DollarMath
 from md_check.providers.base import CheckContext
 
 

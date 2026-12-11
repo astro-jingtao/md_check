@@ -49,23 +49,20 @@ from md_check.config import (
     RequiredTitle,
     effective_content,
 )
-from md_check.directives import directive_lines, misplaced_file_verbs
-from md_check.document import (
-    LINE_ENDING_STYLES,
+from md_check.document.directives import directive_lines, misplaced_file_verbs
+from md_check.document.git_eol import GitLineEnding, working_tree_line_endings
+from md_check.document.model import (
     Document,
-    Heading,
-    ParagraphBlock,
-    ProseLine,
     canonical_frontmatter_opener,
-    convention_encoding,
     detect_frontmatter_dialect,
     iter_paragraphs,
     parse_frontmatter_body,
     prose_line_spans,
     prose_lines,
 )
+from md_check.document.scan import Heading, ParagraphBlock, ProseLine
+from md_check.document.storage import LINE_ENDING_STYLES, convention_encoding
 from md_check.finding import Finding, Severity
-from md_check.git_eol import GitLineEnding, working_tree_line_endings
 from md_check.languages import LanguageEntry
 from md_check.providers.base import CheckContext
 from md_check.schema import GIT

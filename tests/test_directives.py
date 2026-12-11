@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from md_check.cli import main
 from md_check.config import Config, ForbiddenWordGroup
-from md_check.directives import (
+from md_check.document.directives import (
     apply,
     markdownlint_suppression,
     misplaced_file_verbs,

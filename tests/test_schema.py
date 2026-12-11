@@ -13,7 +13,7 @@ import yaml
 
 from md_check import providers, schema
 from md_check.config import ANY_VALUE, PARSERS, Config, load_config
-from md_check.document import DEFAULT_READ_ENCODINGS, LINE_ENDING_STYLES
+from md_check.document.storage import DEFAULT_READ_ENCODINGS, LINE_ENDING_STYLES
 from md_check.format import OWN_FORMATTERS
 from md_check.runtime import TOOLS
 from md_check.schema import KEYS_BEGIN, SECTIONS, render_block, render_keys

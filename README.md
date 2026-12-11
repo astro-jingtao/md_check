@@ -116,7 +116,7 @@ The cache location defaults to the platformdirs user cache (`%LOCALAPPDATA%\md-c
 
 ## Architecture
 
-`cli.py` is the only layer that reads the environment: it parses the configuration once, `document.py` reads and scans every document once, one provider per rule family reads that scan (`providers/external/` holds the one provider per external tool), and `report.py` renders the findings. External tools are ensured **before** any checking starts: a tool that cannot be made available aborts the run with exit code 2. Tool processes that crash or time out are environment failures, not findings — and never a reason to fall back to a built-in check. The module map and the check and format data flow are in **[docs/architecture.md](docs/architecture.md)**.
+`cli.py` is the only layer that reads the environment: it parses the configuration once, `document/` reads and scans every document once, one provider per rule family reads that scan (`providers/external/` holds the one provider per external tool), and `report.py` renders the findings. External tools are ensured **before** any checking starts: a tool that cannot be made available aborts the run with exit code 2. Tool processes that crash or time out are environment failures, not findings — and never a reason to fall back to a built-in check. The module map and the check and format data flow are in **[docs/architecture.md](docs/architecture.md)**.
 
 ## Development
 

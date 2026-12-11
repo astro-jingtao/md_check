@@ -22,7 +22,7 @@ from md_check.config import (
     effective_reference,
     effective_render,
 )
-from md_check.document import Document, href_to_pure_posix, iter_links
+from md_check.document.model import Document, href_to_pure_posix, iter_links
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
 

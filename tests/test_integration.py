@@ -30,7 +30,7 @@ import pytest
 
 from md_check.cli import main
 from md_check.config import Config, RuntimeConfig
-from md_check.document import Document
+from md_check.document.model import Document
 from md_check.providers.base import CheckContext
 from md_check.providers.external import markdownlint
 from md_check.runtime import ensure_all, is_ready, package_dir, run_node

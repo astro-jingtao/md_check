@@ -1,11 +1,11 @@
 # Architecture
 
-md-check is one document scan feeding one provider per rule family, behind a command line that is the only layer reading the environment: `cli.py` parses arguments and the configuration once, `document.py` reads and scans every document once, the providers read that scan, and `report.py` renders what they found. Everything below `cli.py` receives explicit values — no provider reads environment variables or configuration files.
+md-check is one document scan feeding one provider per rule family, behind a command line that is the only layer reading the environment: `cli.py` parses arguments and the configuration once, `document/` reads and scans every document once, the providers read that scan, and `report.py` renders what they found. Everything below `cli.py` receives explicit values — no provider reads environment variables or configuration files.
 
 ```mermaid
 flowchart LR
     cli["cli.py / config.py<br/>(environment, configuration, orchestration)"]
-    doc["document.py<br/>file decode, block + inline scan"]
+    doc["document/<br/>file decode, block + inline scan"]
     subgraph providers["providers (one module per rule family)"]
         r1["render.py<br/>fence, adjacency, delimiter shapes"]
         ref["reference.py + url_check.py"]
@@ -34,9 +34,11 @@ flowchart LR
 | `cli.py` | Argument parsing, configuration discovery, runtime ensurement, and orchestration of the check and format flows; the only module reading environment variables (`MD_CHECK_CACHE`) |
 | `schema/` | The configuration table — every `.md-check.toml` key with its default, its allowed values, and its notes; the layers and md-check's own rule ids — kept as data, never spelled in code: `keys.yaml` is md-check's own part and `markdownlint.yaml` the part exported from the pinned markdownlint library's own configuration schema (`python -m md_check.schema --export-markdownlint`); both are read at import into one table. `config.py` validates through it, `docs/config.md`'s key entries and `docs/md-check.defaults.toml` are generated from it (`python -m md_check.schema`) |
 | `config.py` | The configuration reader — `.md-check.toml` discovery, each key parsed by the parser its table entry names (`[runtime]`, `[format]`, `[global.<area>]`, `[per-file."<glob>".<area>]`), and a file's effective settings in an area: the table's defaults, written on by `[global.<area>]` and by each matching `[per-file]` table in config order, each writer read by the value's shape — a table field by field, a scalar or a plain list as a replacement, `{ add = […] }` as an addition |
-| `document.py` | File decoding (byte-order mark, then the `read_encodings` chain in order; line endings), the block scan (containers, fences, `$$` blocks, HTML blocks, headings, tables, link reference definitions), and the inline pass (code spans, `$…$` math, links, images, autolinks), every position placed on the raw lines |
-| `directives.py` | The `md-check-` HTML-comment suppression family and the suppression state every layer's findings pass through |
-| `git_eol.py` | The line ending git's configuration gives a file in the working tree (`eol` attribute, `core.eol`, `core.autocrlf`) — what `[global.content] line_ending_mismatch.expected = "git"` resolves to |
+| `document/storage.py` | File decoding — byte-order mark first, then the `read_encodings` chain in order — and the line endings the decoded text held |
+| `document/scan.py` | The block scan (containers, fences, `$$` blocks, HTML blocks, headings, tables, link reference definitions) and the inline pass (code spans, `$…$` math, links, images, autolinks), every position placed on the raw lines; the block records the scan produces |
+| `document/model.py` | `Document` — one file decoded, scanned past its frontmatter, and queried for headings, prose lines, links, images, and inline math — with file discovery, the frontmatter dialect and body, and the line-level helpers the providers share |
+| `document/directives.py` | The `md-check-` HTML-comment suppression family and the suppression state every layer's findings pass through |
+| `document/git_eol.py` | The line ending git's configuration gives a file in the working tree (`eol` attribute, `core.eol`, `core.autocrlf`) — what `[global.content] line_ending_mismatch.expected = "git"` resolves to |
 | `languages.py` | The language presets (`EN`, `LA`, `ZH`) a `forbidden_word.ban` group's `languages` entry names and the entry parser — each entry the character class of the runs it bans |
 | `finding.py` | The finding record, severities, rule patterns, and selection |
 | `format.py` | The format flow: md-check's own formatters, the markdownlint fixer, and the write-back in each file's own encoding — or in the project's declared storage convention (`[global.content] encoding_mismatch.expected`, `line_ending_mismatch.expected`) |

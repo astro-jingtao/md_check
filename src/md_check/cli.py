@@ -25,8 +25,8 @@ from md_check.config import (
     merged_global,
     overlay,
 )
-from md_check.directives import apply as apply_directives
-from md_check.document import Document, discover
+from md_check.document.directives import apply as apply_directives
+from md_check.document.model import Document, discover
 from md_check.finding import LAYER_NAMES, Finding, Severity, selection_admits_layer
 from md_check.format import run_format
 from md_check.providers import base, content, reference, render, url_check

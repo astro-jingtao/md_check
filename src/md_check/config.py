@@ -49,7 +49,8 @@ import tomllib
 from typing import Any
 
 from md_check import schema
-from md_check.document import DollarMath, encoding_name
+from md_check.document.scan import DollarMath
+from md_check.document.storage import encoding_name
 from md_check.finding import (
     LAYER_NAMES,
     MD_RULE_ID_RE,
@@ -1261,7 +1262,7 @@ def _parse_required_titles(
 
 def _parse_encoding(path: Path, table: dict, section: Section, key: Key, where: str) -> str:
     """One encoding value as configuration accepts it: :data:`ANY_VALUE`
-    or a text encoding's canonical name (:func:`md_check.document.encoding_name`)."""
+    or a text encoding's canonical name (:func:`md_check.document.storage.encoding_name`)."""
     value = table[key.name]
     if not isinstance(value, str):
         raise ConfigError(f"{path}: {where}.{key.name} must be a string")
