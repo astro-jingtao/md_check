@@ -55,6 +55,7 @@ from md_check.config import (
     effective_lint,
     effective_render,
     merged,
+    merged_global,
 )
 from md_check.directives import suppression_for
 from md_check.document import (
@@ -221,6 +222,7 @@ def dead_would_format(config: Config) -> list[str]:
         *(rule for rule, _ in OWN_FORMATTERS),
     ]
     lines: list[str] = []
+    selection = merged_global(config, "lint")
     for rule in dict.fromkeys(rules):
         if not rule_admitted(rule, config.format.would_format, []):
             continue
@@ -228,7 +230,7 @@ def dead_would_format(config: Config) -> list[str]:
             config.format
         ):
             reason = 'not_format vetoes every markdownlint fix (not_format = ["markdownlint"] or ["all"])'
-        elif not rule_admitted(rule, config.lint.select, config.lint.ignore):
+        elif not rule_admitted(rule, selection["select"], selection["ignore"]):
             reason = "the check selection never reports it (a fix is always a subset of check)"
         else:
             continue

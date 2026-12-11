@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from md_check.cli import main
-from md_check.config import Config, FormatConfig, LintConfig, LintOverrides, PerFileRules
+from md_check.config import Config, FormatConfig, PerFileRules
 from md_check.document import Document, iter_links
 import md_check.format
 from md_check.format import dead_would_format
@@ -975,15 +975,12 @@ class TestDeadWouldFormat:
             setattr(config, name, value)
         return config
 
-    def lint(self, **fields):
-        return LintConfig(**fields)
-
     def fmt(self, **fields):
         return FormatConfig(**fields)
 
     def test_ignored_rule_warns(self):
         config = self.config(
-            lint=self.lint(ignore=["MD010"]),
+            lint={"ignore": ["MD010"]},
             format=self.fmt(would_format=["MD010"]),
         )
         lines = dead_would_format(config)
@@ -994,7 +991,7 @@ class TestDeadWouldFormat:
 
     def test_narrow_select_never_reporting_warns(self):
         config = self.config(
-            lint=self.lint(select=["content"]),
+            lint={"select": ["content"]},
             format=self.fmt(would_format=["MD010"]),
         )
         assert any("markdownlint.MD010" in line for line in dead_would_format(config))
@@ -1003,7 +1000,7 @@ class TestDeadWouldFormat:
         # markdownlint off the one way there is — its layer ignored — is a
         # selection that never reports the rule.
         config = self.config(
-            lint=self.lint(ignore=["markdownlint"]),
+            lint={"ignore": ["markdownlint"]},
             format=self.fmt(would_format=["MD010"]),
         )
         assert any(
@@ -1024,7 +1021,7 @@ class TestDeadWouldFormat:
 
     def test_broad_pattern_warns_only_the_ignored_rule(self):
         config = self.config(
-            lint=self.lint(ignore=["MD014"]),
+            lint={"ignore": ["MD014"]},
             format=self.fmt(would_format=["all"]),
         )
         lines = dead_would_format(config)
@@ -1034,7 +1031,7 @@ class TestDeadWouldFormat:
 
     def test_own_formatter_rule_ignored_warns(self):
         config = self.config(
-            lint=self.lint(ignore=["content.cjk-latin-spacing"]),
+            lint={"ignore": ["content.cjk-latin-spacing"]},
             format=self.fmt(would_format=["content.cjk-latin-spacing"]),
         )
         assert any("names content.cjk-latin-spacing" in line for line in dead_would_format(config))
@@ -1042,12 +1039,12 @@ class TestDeadWouldFormat:
     def test_per_file_ignore_alone_does_not_warn(self):
         config = self.config(format=self.fmt(would_format=["MD010"]))
         config.per_file["docs/*.md"] = PerFileRules(
-            lint=LintOverrides(ignore=["MD010"]),
+            lint={"ignore": ["MD010"]},
         )
         assert dead_would_format(config) == []
 
     def test_rule_not_in_would_format_never_warns(self):
-        config = self.config(lint=self.lint(ignore=["MD010"]))
+        config = self.config(lint={"ignore": ["MD010"]})
         assert dead_would_format(config) == []
 
 

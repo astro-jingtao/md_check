@@ -705,6 +705,12 @@ sections:
             entry judged as this table's are, before anything is linted; a
             file that cannot be read stops the run naming it. A relative path
             resolves against the directory of the file naming it.
+          - >-
+            Under `[per-file]` a plain list replaces the files the earlier
+            tables extend — they are not read for the matching files, while
+            the earlier tables' own entries still apply; the extend form
+            `{ add = […] }` keeps them. A table's own files are always read
+            before its own entries.
         allowed:
           - spelling: []
             meaning: no file is extended

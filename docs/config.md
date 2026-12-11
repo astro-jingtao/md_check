@@ -101,6 +101,7 @@ Format is the write side of check: what it fixes is a subset of what check repor
     - `<layer>` — every rule of one layer, named with or without the trailing dot: `render`, `reference`, `markdownlint`, `content`
     - `<layer>.<name>` — one rule by its id, for example `content.forbidden-word`
     - `MD###` — a bare markdownlint rule name; `MD013` is `markdownlint.MD013`
+    - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
   - Re-enables fixes that are off by default: the markdownlint fixers that rewrite content by design — MD010 (hard tabs become spaces), MD014 (`$` command prompts are stripped), MD044 (proper names are re-spelled).
   - An entry whose fix is off anyway — `not_format` vetoes every markdownlint fix, or the global check selection never reports the rule — prints one warning when `mdc format` starts: the re-enable is dead weight.
 - **`not_format`**
@@ -110,6 +111,7 @@ Format is the write side of check: what it fixes is a subset of what check repor
     - `<layer>` — every rule of one layer, named with or without the trailing dot: `render`, `reference`, `markdownlint`, `content`
     - `<layer>.<name>` — one rule by its id, for example `content.forbidden-word`
     - `MD###` — a bare markdownlint rule name; `MD013` is `markdownlint.MD013`
+    - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
   - Vetoes the fix of each named rule; the check keeps reporting it.
   - `markdownlint` (or `all`) vetoes markdownlint's whole fix phase, `content` the own formatters and the two storage conversions, an exact id one fixer.
 - **`max_rounds`**
@@ -131,6 +133,7 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
   - default: `[]`
   - allowed values
     - `<fnmatch pattern>` — drops a file when the pattern matches its slash-separated path relative to its discovery root — `*` crosses directory boundaries — or any single path component
+    - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
   - Hidden and build directories (`.git`, `.claude`, `node_modules`, `__pycache__`, …) are never descended into; files passed explicitly on the command line are exempt from every discovery filter.
 
 <!-- /md-check:keys -->
@@ -242,6 +245,7 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
       - allowed values
         - `"head"` — an HTTP HEAD request
         - `"get"` — an HTTP GET request
+        - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
       - The methods are tried in order; a HEAD answered 404, 405, or 501 falls through to the next. The list is not empty.
 - **`mailto_invalid`** — `reference.mailto-invalid`: a `mailto:` address that is not `local@domain`
   - default: `true`
@@ -275,6 +279,7 @@ The storage keys govern one stage of the flow each. `read_encodings` says how md
         - `{ words = […] }` — a group of literal words, sharing the scope and the message below
         - `{ re = […] }` — a group of Python `re` sources — TOML literal strings recommended: `['TODO-\d+']`; validated at config load
         - `{ languages = […] }` — a group of language entries — `EN`, `!EN`, `(EN+ZH)`, `!(EN+ZH)`: the characters a language's writing uses, banned, or with a leading `!` everything outside the presets named; presets: EN, LA, ZH
+        - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
 - **`image_alt_short`** — `content.image-alt-short`: image alt text shorter than `min_length`
   - default: `{ enabled = true, min_length = 0 }`
   - allowed values
@@ -335,6 +340,7 @@ The storage keys govern one stage of the flow each. `read_encodings` says how md
       - default: `[]`
       - allowed values
         - `["<key>", …]` — keys a frontmatter block must carry
+        - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
       - Checked only when the document has frontmatter.
 - **`required_title`** — `content.required-title`: a required heading no heading satisfies — absent, at the wrong level, or not nested under the required parent
   - default: `{ enabled = true, headings = [] }`
@@ -348,6 +354,7 @@ The storage keys govern one stage of the flow each. `read_encodings` says how md
       - default: `[]`
       - allowed values
         - `{ title = "…", level = N, parent = "…" }` — one heading every document must carry: `title` is the heading text, `level` (optional) the exact heading level 1-6, `parent` (optional) the text of a heading this one must nest under, transitively
+        - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
       - An array of tables: `[[global.content.required_title.headings]]`.
 - **`encoding_mismatch`** — `content.encoding-mismatch`: a file not stored in the declared encoding
   - default: `{ enabled = true, expected = "*" }`
@@ -385,6 +392,7 @@ The storage keys govern one stage of the flow each. `read_encodings` says how md
   - default: `["utf-8"]`
   - allowed values
     - `["<codec>", …]` — the codecs a file without a byte-order mark is tried with, in order; the first strict decode that yields no NUL character reads it
+    - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
   - How md-check reads, independent of what it expects (`encoding_mismatch.expected`). The byte-order mark comes first under every configuration and is not part of this list: a file opening with one is read under its mark's codec alone (`EF BB BF` UTF-8, `FF FE` UTF-16 LE, `FE FF` UTF-16 BE, `FF FE 00 00` UTF-32 LE, `00 00 FE FF` UTF-32 BE). The default list is exactly the configuration `read_encodings = ["utf-8"]`: a mark-less file is strict UTF-8 unless the list says otherwise.
   - A file no listed codec reads is undecodable — one warning on stderr as it is read, never rewritten; under a declared encoding it is flagged too.
   - A legacy encoding carries no mark, so md-check cannot recognize it: declare it — `["utf-8", "gbk"]` reads a GBK tree, `["utf-8", "utf-16-le"]` mark-less UTF-16, which the default list deliberately does not guess. The list is a declaration, not a detector: order decides where codecs overlap (`latin-1` never fails, so it belongs last).
@@ -405,6 +413,7 @@ Lint is md-check's whole check, so this section handles every rule — md-check'
     - `<layer>` — every rule of one layer, named with or without the trailing dot: `render`, `reference`, `markdownlint`, `content`
     - `<layer>.<name>` — one rule by its id, for example `content.forbidden-word`
     - `MD###` — a bare markdownlint rule name; `MD013` is `markdownlint.MD013`
+    - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
   - A rule runs only when a select pattern admits it.
   - When the selection cannot admit any markdownlint rule, markdownlint is not run at all: `ignore = ["markdownlint"]` or `select = ["content"]` never starts it.
 - **`ignore`**
@@ -414,6 +423,7 @@ Lint is md-check's whole check, so this section handles every rule — md-check'
     - `<layer>` — every rule of one layer, named with or without the trailing dot: `render`, `reference`, `markdownlint`, `content`
     - `<layer>.<name>` — one rule by its id, for example `content.forbidden-word`
     - `MD###` — a bare markdownlint rule name; `MD013` is `markdownlint.MD013`
+    - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
   - A rule the selection admits and an ignore pattern matches does not run. Disabling a rule is `ignore`, never a severity value.
 - **`severity`**
   - default: `{}`
@@ -437,7 +447,7 @@ markdownlint is one rule set next to md-check's own, and this is its section, pa
 - A key naming no rule, alias, or tag stops the run when the file is read, naming the near ones (`'MD13' names no markdownlint rule, alias, or tag — did you mean MD013?`); a key of the retired markdownlint-cli2 wrapper (`noBanner`, `outputFormatters`, …) is such a key. With `customRules` naming modules, a key may name one of the custom rules they export — those names are known only once the rules load, so they are judged there.
 - A rule's level is not set here. markdownlint's own severity vocabulary is rejected with a pointer to `[global.lint.severity]`: `MD013 = "error"`, `default = "warning"`, and a `severity` entry inside a rule's options. Every markdownlint finding is `warn` until re-leveled there.
 - A rule runs only when something turned it on. Every rule starts on, unless a `default` says otherwise. An entry naming a rule switches it — `MD013 = false`, `MD009 = { enabled = false }`, a tag's `false` — and `true` or `enabled = true` switches it back on. A settings table without `enabled` (`MD009 = { br_spaces = 2 }`) gives the rule its options and leaves its state as it is; the library alone would read it as turning the rule on. So such an entry leaves the rule off whenever anything turned the rule off before it — `default = false`, the rule's own `false`, a tag's `false`, an entry of an earlier table — and the options stay unused. Each such entry is reported as a warning, naming where the options were given and what turned the rule off: `[global.markdownlint]: MD013 is given options but stays off — [global.markdownlint] turns it off (default = false); add enabled = true to its table, or drop the options`. An entry that turns a rule off after its options were given reports nothing — options the global table gives a rule a per-file table turns off are not a mistake.
-- Each entry naming a rule replaces its options, whichever table it sits in: `[global.markdownlint] MD013 = { line_length = 80 }` with `[per-file."docs/**".markdownlint] MD013 = { line_length = 120 }` lints `docs/` at 120 and everything else at 80.
+- A later table writes on the earlier ones by the value's shape, as everywhere in md-check: a rule's setting table merges option by option (`[global.markdownlint] MD013 = { line_length = 80, headings = false }` with `[per-file."docs/**".markdownlint] MD013 = { line_length = 120 }` lints `docs/` at 120 with headings still off, everything else at 80), a boolean writes the state alone, and an array option written `{ add = […] }` extends the list read so far — its base, when no table wrote the option, is the rule's own default.
 
 <!-- md-check:keys markdownlint -->
 
@@ -454,17 +464,21 @@ markdownlint is one rule set next to md-check's own, and this is its section, pa
     - `[]` — no file is extended
     - `<file>` — one configuration file, for example `markdownlint.jsonc`
     - `["<file>", …]` — several configuration files, read in order
+    - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
   - The files' entries are read before this table's own, in the order written; a file may `extends` files of its own, which are read the same way. A file reached again along its own extends chain stops the run.
   - Each file is JSON or JSONC, is read by md-check, and has every entry judged as this table's are, before anything is linted; a file that cannot be read stops the run naming it. A relative path resolves against the directory of the file naming it.
+  - Under `[per-file]` a plain list replaces the files the earlier tables extend — they are not read for the matching files, while the earlier tables' own entries still apply; the extend form `{ add = […] }` keeps them. A table's own files are always read before its own entries.
 - **`customRules`**
   - default: `[]`
   - allowed values
     - `["<module>", …]` — module references — paths relative to the .md-check.toml, or package names — each exporting one custom rule or several
+    - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
   - A custom rule must declare a parser (`"micromark"`) — markdownlint's rules parse with micromark, and rules written for markdown-it (parser undefined) are not supported: they stop the markdownlint run with a visible error. While this key names modules, a key of this section may name one of the custom rules they export; those names are checked when the rules load.
 - **`modulePaths`**
   - default: `[]`
   - allowed values
     - `["<directory>", …]` — extra directories module references resolve from, after the directory of the .md-check.toml
+    - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
 
 <!-- /md-check:keys -->
 
@@ -604,7 +618,7 @@ Each section carries any of the five check areas — `render`, `reference`, `con
 
 ```toml
 [per-file."docs/legacy/*.md".lint]
-ignore = ["MD013", "content.forbidden-word"]     # silence these rules here
+ignore = { add = ["MD013", "content.forbidden-word"] }   # also silence these rules here
 
 [per-file."CHANGELOG.md".markdownlint]           # markdownlint rule settings here
 MD013 = { line_length = 120 }                    # markdownlint checks line length at 120 here
@@ -620,10 +634,21 @@ url_unreachable = false                          # skip URL checks for old relea
 math_invalid = false                             # skip KaTeX for these files
 ```
 
-Semantics, area by area:
+**The order of the writers.** `[global]` is always the earliest writer. The matching `[per-file]` tables follow in the order the sections appear in the configuration file — a section written lower in the file is the later writer — and every section whose glob matches a file contributes; there is no first-match rule. A glob matches a finding's file when it fnmatches any spelling of the path: as md-check displays it (POSIX-normalized), absolute, or relative to the working directory. `*` crosses `/`, as in `[global.files] exclude` — `docs/*.md` also matches `docs/deep/a.md`.
 
-- **`render` / `reference` / `content`** — a rule's setting written here acts on what `[global.<area>]` left, key by key: `latex_delimiters = { mode = "parse" }` changes the mode and keeps the state it finds, `latex_delimiters = false` turns the rule off and keeps the mode. So a rule can be off everywhere except one subtree, a legacy directory can keep its own storage convention (`line_ending_mismatch = { expected = "crlf" }`), and it can be read its own way (`read_encodings = ["utf-8", "gbk"]`). A per-file rule that needs an npm package still obeys the no-degradation contract: the packages are ensured before checking starts.
-- **`lint`** — `select` and severity rule ids set here replace the global value for the matching files; `ignore` patterns add to the global list (`ignore = ["markdownlint"]` keeps the files out of the markdownlint run entirely).
-- **`markdownlint`** — a rule-settings table carrying the keys `[global.markdownlint]` configures rules with — `default`, `extends`, rule ids, aliases, tags — read with the same checks (`customRules` and `modulePaths` load code for the whole run and exist only there). The table is read after the global one, not flattened onto it: an entry naming a rule replaces that rule's options and switches its state when it is explicit (`MD013 = false`, `enabled = true`), so the table can change a rule's parameters, enable a rule the global table disabled (`MD013 = true`), or disable one it enabled. A settings table without `enabled` leaves the state it finds: given to a rule the global table turned off, its options stay unused and are reported (the warning described under `[global.markdownlint]`). There is no replace mode — the global table always applies underneath.
+**What a later writer writes.** A later writer acts on what the earlier writers left exactly as a `[per-file]` table acts on `[global]`, and what it writes is read by the value's shape — never by which key it is:
 
-Every section whose glob matches a file contributes — there is no first-match rule. The global table is the earliest writer; each matching `[per-file]` table, in the order the sections appear in the file, writes on what the earlier ones left: a table is applied key by key (an option left out keeps its value), a list replaces the earlier list as a whole, a scalar replaces the earlier value. `ignore` patterns accumulate; each `markdownlint` table is read after the earlier ones, entry by entry. A glob matches a finding's file when it fnmatches any spelling of the path: as md-check displays it (POSIX-normalized), absolute, or relative to the working directory. `*` crosses `/`, as in `[global.files] exclude` — `docs/*.md` also matches `docs/deep/a.md`.
+| The later writer writes | Effect on the earlier value |
+| --- | --- |
+| a scalar (`false`, `"lf"`, `5000`) | replaces it |
+| a table | is written field by field: a field it leaves out keeps its value — a rule's `enabled`, one of its options, one severity rule id |
+| a list | replaces the earlier list as a whole |
+| `{ add = […] }` | appends to the earlier list |
+
+So `latex_delimiters = { mode = "parse" }` changes the mode and keeps the state it finds; `ignore = ["MD013"]` in a `[per-file]` table makes those files ignore MD013 alone, and `ignore = { add = ["MD013"] }` adds MD013 to what the global table ignores. Every key whose value is a list takes the extend form — `select`, `read_encodings`, a rule's list option (`forbidden_word = { ban = { add = ["WIP"] } }`), `extends` — and a `[per-file]` table's `select` list, once composed, is judged again for the files that match: `all` stands alone, so the global table selecting all and a per-file table adding to its list is a configuration error naming both.
+
+Area by area:
+
+- **`render` / `reference` / `content`** — the rule above over the keys documented above: `latex_delimiters = false` turns the rule off and keeps the mode, `url_unreachable = { timeout_ms = 30000 }` keeps the methods. So a rule can be off everywhere except one subtree, a legacy directory can keep its own storage convention (`line_ending_mismatch = { expected = "crlf" }`), and it can be read its own way (`read_encodings = ["utf-8", "gbk"]`). A per-file rule that needs an npm package still obeys the no-degradation contract: the packages are ensured before checking starts.
+- **`lint`** — `select` and `ignore` are lists and `severity` a table of one level per rule id: a per-file `select` replaces the global list, a per-file `severity` entry replaces that rule's level and leaves the others (`ignore = ["markdownlint"]` keeps the files out of the markdownlint run entirely).
+- **`markdownlint`** — a rule-settings table carrying the keys `[global.markdownlint]` configures rules with — `default`, `extends`, rule ids, aliases, tags — read with the same checks (`customRules` and `modulePaths` load code for the whole run and exist only there), and read after the global table, not flattened into it. A rule's setting follows the rule above: a boolean writes the state alone and the options written before stay, a setting table merges option by option, and an array option in the extend form appends to the list read so far. An explicit state switches the rule (`MD013 = false`, `enabled = true`), so a per-file table can enable a rule the global table disabled or disable one it enabled; a settings table without `enabled` leaves the state it finds, and given to a rule that is off its options stay unused and are reported (the warning described under `[global.markdownlint]`). `extends` follows the list rule: a per-file table's plain list replaces the files the earlier tables extended — they are not read for the matching files, while the earlier tables' own entries still apply — and its extend form keeps them; a table's own files are always read before its own entries.

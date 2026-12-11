@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from md_check.config import (
     Config,
-    LintOverrides,
     MarkdownlintLayer,
     MarkdownlintOverrides,
     PerFileRules,
@@ -13,6 +12,7 @@ from md_check.document import Document
 from md_check.providers.style_markdownlint import (
     DISCOVERED_CONFIG_NAMES,
     _engine_groups,
+    _file_layers,
     _fixable,
     _markdownlint_targets,
     _resolve_layers,
@@ -88,7 +88,7 @@ class TestEngineGroups:
         config = Config()
         config.per_file = {
             "*a.md": PerFileRules(
-                lint=LintOverrides(ignore=["MD013"]),
+                lint={"ignore": ["MD013"]},
                 markdownlint=MarkdownlintOverrides(config={"MD040": False}),
             )
         }
@@ -111,7 +111,7 @@ class TestEngineGroups:
     def test_check_mode_adds_no_translations(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
-        config.per_file = {"*a.md": PerFileRules(lint=LintOverrides(ignore=["MD013"]))}
+        config.per_file = {"*a.md": PerFileRules(lint={"ignore": ["MD013"]})}
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=False)
         assert group.only is None
         assert group.off == []
@@ -145,7 +145,7 @@ class TestEngineGroups:
     def test_narrow_select_becomes_the_only_list_and_the_tables_stay(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
-        config.lint.select = ["markdownlint.MD047"]
+        config.lint = {"select": ["markdownlint.MD047"]}
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
         # The user's tables are not rewritten (no "default": False, no
         # enables): the selection rides the group's `only` list, and only
@@ -157,7 +157,7 @@ class TestEngineGroups:
     def test_narrow_select_keeps_the_user_rule_settings(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
-        config.lint.select = ["MD013"]
+        config.lint = {"select": ["MD013"]}
         config.markdownlint.config = {"MD013": {"line_length": 44}}
         config.per_file = {
             "*a.md": PerFileRules(
@@ -176,8 +176,8 @@ class TestEngineGroups:
     def test_narrow_select_ignore_veto_drops_the_id_from_only(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
-        config.lint.select = ["MD013", "MD047"]
-        config.lint.ignore = ["MD013"]
+        config.lint = {"select": ["MD013", "MD047"]}
+        config.lint["ignore"] = ["MD013"]
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
         assert group.only == ["MD047"]
         assert group.off == ["MD010", "MD013", "MD014", "MD044"]
@@ -187,7 +187,7 @@ class TestEngineGroups:
         config = Config()
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
         assert group.only is None
-        config.lint.select = ["markdownlint"]
+        config.lint = {"select": ["markdownlint"]}
         (group,) = _engine_groups([doc], make_context(tmp_path, config=config), fix=True)
         assert group.only is None
 
@@ -195,8 +195,8 @@ class TestEngineGroups:
         a = write_doc(tmp_path, "a.md", "x\n")
         b = write_doc(tmp_path, "b.md", "x\n")
         config = Config()
-        config.lint.select = ["markdownlint"]
-        config.per_file = {"*a.md": PerFileRules(lint=LintOverrides(select=["MD047"]))}
+        config.lint = {"select": ["markdownlint"]}
+        config.per_file = {"*a.md": PerFileRules(lint={"select": ["MD047"]})}
         groups = _engine_groups([a, b], make_context(tmp_path, config=config), fix=True)
         assert [(g.only, g.docs) for g in groups] == [
             (["MD047"], [a]),
@@ -204,18 +204,112 @@ class TestEngineGroups:
         ]
 
 
+class TestFileLayers:
+    """The tables a file's rule configuration is read from. ``extends`` is a
+    list key: a ``[per-file]`` table's plain list replaces the files the
+    earlier tables extended, its extend form keeps them."""
+
+    GLOBAL = "[global.markdownlint]"
+    DOCS = '[per-file."docs/*.md".markdownlint]'
+    RESOLVED = {
+        GLOBAL: [
+            MarkdownlintLayer("A.jsonc", {"MD013": {"line_length": 70}}),
+            MarkdownlintLayer(GLOBAL, {"MD040": False}),
+        ],
+        DOCS: [
+            MarkdownlintLayer("D.jsonc", {"MD013": {"line_length": 110}}),
+            MarkdownlintLayer(DOCS, {"MD041": False}),
+        ],
+    }
+
+    def config(self, per_file_table: dict | None = None) -> Config:
+        config = Config()
+        config.markdownlint.config = {"extends": "A.jsonc", "MD040": False}
+        if per_file_table is not None:
+            config.per_file = per_file_markdownlint({"docs/*.md": per_file_table})
+        return config
+
+    def test_the_global_tables_files_are_read_for_every_file(self):
+        assert [layer.name for layer in _file_layers(self.config(), "a.md", self.RESOLVED)] == [
+            "A.jsonc",
+            self.GLOBAL,
+        ]
+
+    def test_a_per_file_extend_form_keeps_the_global_files(self):
+        config = self.config({"extends": {"add": ["D.jsonc"]}, "MD041": False})
+        layers = _file_layers(config, "docs/a.md", self.RESOLVED)
+        assert [(layer.name, layer.table) for layer in layers] == [
+            ("A.jsonc", {"MD013": {"line_length": 70}}),
+            (self.GLOBAL, {"MD040": False}),
+            ("D.jsonc", {"MD013": {"line_length": 110}}),
+            (self.DOCS, {"MD041": False}),
+        ]
+        # A file the section does not select still reads the global files.
+        assert [layer.name for layer in _file_layers(config, "a.md", self.RESOLVED)] == [
+            "A.jsonc",
+            self.GLOBAL,
+        ]
+
+    def test_a_per_file_plain_list_replaces_the_global_files(self):
+        # The global table's extended files are not read for the matching
+        # files; its own entries still apply, under the per-file table.
+        config = self.config({"extends": "D.jsonc", "MD041": False})
+        layers = _file_layers(config, "docs/a.md", self.RESOLVED)
+        assert [(layer.name, layer.table) for layer in layers] == [
+            (self.GLOBAL, {"MD040": False}),
+            ("D.jsonc", {"MD013": {"line_length": 110}}),
+            (self.DOCS, {"MD041": False}),
+        ]
+
+    def test_a_per_file_empty_list_replaces_the_global_files_with_nothing(self):
+        # Nothing is extended for the matching files — `extends = []` is a
+        # plain list too — so the global table's files are not read.
+        config = self.config({"extends": [], "MD041": False})
+        resolved = {**self.RESOLVED, self.DOCS: [MarkdownlintLayer(self.DOCS, {"MD041": False})]}
+        assert [layer.name for layer in _file_layers(config, "docs/a.md", resolved)] == [
+            self.GLOBAL,
+            self.DOCS,
+        ]
+
+    def test_two_matching_tables_stack_their_own_files(self):
+        # A later table's extend form keeps an earlier table's files; each
+        # table's own files are read before its own entries.
+        other = "docs/manual/*.md"
+        other_name = f'[per-file."{other}".markdownlint]'
+        config = self.config({"extends": {"add": ["D.jsonc"]}, "MD041": False})
+        config.per_file[other] = PerFileRules(
+            markdownlint=MarkdownlintOverrides(config={"extends": {"add": ["M.jsonc"]}})
+        )
+        resolved = {
+            **self.RESOLVED,
+            other_name: [
+                MarkdownlintLayer("M.jsonc", {"MD012": False}),
+                MarkdownlintLayer(other_name, {}),
+            ],
+        }
+        layers = _file_layers(config, "docs/manual/a.md", resolved)
+        assert [layer.name for layer in layers] == [
+            "A.jsonc",
+            self.GLOBAL,
+            "D.jsonc",
+            self.DOCS,
+            "M.jsonc",
+            other_name,
+        ]
+
+
 class TestFixable:
     def test_narrow_select_with_an_admitted_id_is_fixable(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
-        config.lint.select = ["MD047"]
+        config.lint = {"select": ["MD047"]}
         assert _fixable([doc], config) == [doc]
 
     def test_narrow_select_with_every_id_vetoed_is_not_fixable(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
-        config.lint.select = ["MD047"]
-        config.lint.ignore = ["MD047"]
+        config.lint = {"select": ["MD047"]}
+        config.lint["ignore"] = ["MD047"]
         assert _fixable([doc], config) == []
 
     def test_full_select_is_fixable(self, tmp_path):
@@ -227,19 +321,19 @@ class TestLintable:
     def test_per_file_layer_ignore_excludes_document(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
-        config.per_file = {"*a.md": PerFileRules(lint=LintOverrides(ignore=["markdownlint"]))}
+        config.per_file = {"*a.md": PerFileRules(lint={"ignore": ["markdownlint"]})}
         assert _markdownlint_targets([doc], config) == []
 
     def test_per_file_select_without_markdownlint_excludes_document(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")
         config = Config()
-        config.per_file = {"*a.md": PerFileRules(lint=LintOverrides(select=["render"]))}
+        config.per_file = {"*a.md": PerFileRules(lint={"select": ["render"]})}
         assert _markdownlint_targets([doc], config) == []
 
     def test_enabled_documents_pass_through(self, tmp_path):
         docs = [write_doc(tmp_path, "a.md", "x\n"), write_doc(tmp_path, "b.md", "x\n")]
         config = Config()
-        config.per_file = {"*b.md": PerFileRules(lint=LintOverrides(ignore=["MD013"]))}
+        config.per_file = {"*b.md": PerFileRules(lint={"ignore": ["MD013"]})}
         assert _markdownlint_targets(docs, config) == docs
 
 

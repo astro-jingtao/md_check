@@ -302,21 +302,32 @@ class TestLintSelection:
 
 
 class TestPerFileRules:
-    def test_per_file_ignore_silences_one_file(self, tmp_path, capsys):
+    def test_per_file_ignore_replaces_or_extends_the_global_list(self, tmp_path, capsys):
         loud = tmp_path / "loud.md"
         loud.write_text("# T\n\n```\nunclosed\n", encoding="utf-8")
         legacy = tmp_path / "legacy.md"
         legacy.write_text("# T\n\n```\nunclosed\n", encoding="utf-8")
         config = tmp_path / "test.toml"
-        config.write_text(
-            ENGINES_OFF + '\n[per-file."*legacy.md".lint]\nignore = ["render.fence-unclosed"]\n',
-            encoding="utf-8",
-        )
-        code = main(["--config", str(config), str(loud), str(legacy)])
-        out = capsys.readouterr().out
-        assert code == 1
-        assert "loud.md" in out
-        assert "legacy.md" not in out
+        for written, legacy_findings in (
+            ('ignore = ["render.fence-unclosed"]', True),
+            ('ignore = { add = ["render.fence-unclosed"] }', False),
+        ):
+            config.write_text(
+                ENGINES_OFF + f'\n[per-file."*legacy.md".lint]\n{written}\n', encoding="utf-8"
+            )
+            code = main(["--config", str(config), str(loud), str(legacy)])
+            out = capsys.readouterr().out
+            assert code == 1
+            assert "loud.md" in out
+            # A plain list replaces the global one, so markdownlint — which the
+            # global table ignores — reports the legacy file's bare fence; the
+            # extend form keeps the global patterns, and the file stays silent.
+            assert ("legacy.md" in out) is legacy_findings
+            assert "fence-unclosed" in out  # loud.md's, never legacy.md's
+            if legacy_findings:
+                assert "markdownlint.MD040" in out
+            else:
+                assert "MD040" not in out
 
     def test_per_file_content_required_title(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"

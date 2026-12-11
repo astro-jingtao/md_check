@@ -649,8 +649,14 @@ def render_keys(section: str) -> str:
             lines.append(f"  - default: `{toml_literal(key.default)}`")
             lines.append("  - allowed values")
             lines.extend(f"    - `{_shown(value)}` — {value.meaning}" for value in key.allowed)
+            if isinstance(key.default, list):
+                lines.append(f"    - {_ADD_LINE}")
             lines.extend(f"  - {note}" for note in key.notes)
     return "\n".join(lines) + "\n"
+
+
+#: The allowed-value line of every key whose value is a list: the extend form.
+_ADD_LINE = "`{ add = […] }` — extends the list an earlier writer left; a plain list replaces it"
 
 
 def _entry_lines(key: Key, indent: int) -> list[str]:
@@ -662,6 +668,7 @@ def _entry_lines(key: Key, indent: int) -> list[str]:
         f"{pad}  - default: `{toml_literal(key.default)}`",
         f"{pad}  - allowed values",
         *(f"{pad}    - `{_shown(value)}` — {value.meaning}" for value in key.allowed),
+        *([f"{pad}    - {_ADD_LINE}"] if isinstance(key.default, list) else []),
         *(f"{pad}  - {note}" for note in key.notes),
     ]
 

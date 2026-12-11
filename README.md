@@ -96,7 +96,7 @@ read_encodings = ["utf-8"]     # codecs a file without a byte-order mark is trie
 ignore = ["MD013"]             # rule patterns: ids, MD names, layer prefixes
 
 [per-file."docs/legacy/*.md".lint]
-ignore = ["MD013"]
+ignore = { add = ["MD013"] }   # a list written plain replaces the global one; { add = […] } extends it
 
 [per-file."docs/legacy/*.md".content]
 read_encodings = ["utf-8", "gbk"]   # read the legacy tree; the project's declared encoding converts it
@@ -110,7 +110,7 @@ required_title = { headings = [{ title = "Usage", level = 2 }] }
 
 The complete reference — every section and key, the per-file model, and the markdownlint settings surface — is **[docs/config.md](docs/config.md)**; a fully commented **[docs/md-check.example.toml](docs/md-check.example.toml)** shows every allowed entry, and **[docs/md-check.defaults.toml](docs/md-check.defaults.toml)** spells every default as a value — an absent key always means a value the file takes. Every rule of md-check's own is one key of its layer's table, named after the defect it reports, and takes `true`, `false`, or a table of `enabled` and the rule's options — the shape a markdownlint rule's setting has. Per-rule examples and every disabling switch: **[docs/rules.md](docs/rules.md)**.
 
-md-check reads markdownlint's configuration itself, table by table in reading order — `[global.markdownlint]`, then the matching `[per-file]` tables, plus the files they `extends` — and hands the library one resolved entry per rule; the library never receives a table of the user's. A rule runs only when something turned it on: a settings table without `enabled` (`MD009 = { br_spaces = 2 }`) carries options and leaves the rule's state as it is, and options given to a rule that is off are reported as a warning.
+A `[per-file]` table writes on `[global]` by the value's shape, whatever the key: a table field by field, a scalar and a list as a replacement, `{ add = […] }` as an addition to a list. md-check reads markdownlint's configuration itself, table by table in reading order — `[global.markdownlint]`, then the matching `[per-file]` tables, plus the files they `extends` — and hands the library one resolved entry per rule; the library never receives a table of the user's. A rule runs only when something turned it on: a settings table without `enabled` (`MD009 = { br_spaces = 2 }`) carries options and leaves the rule's state as it is, and options given to a rule that is off are reported as a warning.
 
 The cache location defaults to the platformdirs user cache (`%LOCALAPPDATA%\md-check\md-check\Cache` on Windows, `~/.cache/md-check` on Linux, `~/Library/Caches/md-check` on macOS) and can be moved with the `MD_CHECK_CACHE` environment variable — CI can pre-populate it with `mdc runtime ensure`.
 

@@ -20,7 +20,10 @@ from md_check.config import (
     apply_lint_handling,
     discover_and_load,
     effective_content,
+    effective_lint,
     effective_render,
+    merged_global,
+    overlay,
 )
 from md_check.directives import apply as apply_directives
 from md_check.document import Document, discover
@@ -197,6 +200,12 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
         )
         for path in discover(paths, config.files.exclude)
     ]
+    # The rule handling of every file is composed up front: a selection no
+    # single table wrote — `all` next to other patterns, the one table
+    # selecting all and another adding to it — is a configuration error
+    # wherever the file that matches both is found.
+    for doc in documents:
+        effective_lint(config, str(doc.path))
     # Under --json the runtime messages also ride the report, verbatim: a
     # caller reading only stdout still learns which file's findings may be
     # unreliable. Install announcements stay off this channel — they are
@@ -255,22 +264,21 @@ def _markdownlint_wanted(config: Config, layers: set[str]) -> bool:
     """True when markdownlint can report for any file.
 
     A per-file section can re-select markdownlint's layer for its files, so
-    it counts too — conservative by construction, without knowing the file
-    list. When no selection can admit a markdownlint rule, the library
-    would lint only for every finding to be filtered away, so it is not
-    started at all.
+    each counts too, on its own — conservative by construction, without
+    knowing the file list. When no selection can admit a markdownlint rule,
+    the library would lint only for every finding to be filtered away, so it
+    is not started at all.
     """
     if "markdownlint" not in layers:
         return False
-    if selection_admits_layer(config.lint.select, config.lint.ignore, "markdownlint"):
-        return True
-    return any(
-        entry.lint is not None
-        and (
-            entry.lint.select is None
-            or selection_admits_layer(entry.lint.select, entry.lint.ignore, "markdownlint")
-        )
+    trees = [merged_global(config, "lint")]
+    trees.extend(
+        overlay(trees[0], entry.lint)
         for entry in config.per_file.values()
+        if entry.lint is not None
+    )
+    return any(
+        selection_admits_layer(tree["select"], tree["ignore"], "markdownlint") for tree in trees
     )
 
 

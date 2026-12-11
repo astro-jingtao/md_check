@@ -10,7 +10,13 @@ configuration of the user's: md-check reads every table of a file's rule
 configuration itself — ``[global.markdownlint]``, the ``[per-file]``
 tables whose globs select the file, and the files they ``extends`` — layer
 by layer in reading order, resolves each rule's state and options, and
-hands the library one entry per rule. The configuration file's tables were
+hands the library one entry per rule. A later table writes on the earlier
+ones by the value's shape, as :func:`md_check.config.overlay` reads every
+other area: a boolean writes a rule's state alone, a setting table merges
+option by option, and an array option in the extend form ``{ add = […] }``
+appends. ``extends`` under ``[per-file]`` is a list too: a plain list
+replaces the files the earlier tables extended, the extend form keeps them
+(:func:`_file_layers`). The configuration file's tables were
 checked when it was read, against the rule set the configuration table
 exports from the library; the files they extend are read here
 (:func:`_read_extends`) and judged by the same rules. One thing only the
@@ -59,6 +65,7 @@ from importlib.resources import files
 import json
 from pathlib import Path
 
+from md_check import schema
 from md_check.config import (
     Config,
     ConfigError,
@@ -67,6 +74,7 @@ from md_check.config import (
     MarkdownlintLayer,
     check_markdownlint_table,
     effective_lint,
+    is_add,
     markdownlint_layers,
     markdownlint_tables,
 )
@@ -95,6 +103,16 @@ BATCH_SIZE = 50
 
 #: Shim process timeout per batch (seconds).
 TIMEOUT_S = 60
+
+#: Every array option of a built-in rule, as ``"<rule>.<option>"`` mapped to
+#: the list the rule reads when the option is absent — the base the extend
+#: form ``{ add = […] }`` appends to, handed to the shim with the tables.
+ARRAY_OPTIONS = {
+    f"{rule.id}.{option.name}": (option.default if isinstance(option.default, list) else [])
+    for rule in schema.MARKDOWNLINT_RULES.values()
+    for option in rule.options
+    if "array" in option.types
+}
 
 #: Configuration file names whose presence md-check warns about in each
 #: directory of a document's ancestor chain, nearest first. None of them is
@@ -376,7 +394,8 @@ def _invoke(
     """
     shim = Path(str(files("md_check").joinpath("shims/markdownlint_lint.mjs")))
     settings: dict = {
-        "layers": [{"name": layer.name, "table": layer.table} for layer in group.layers]
+        "layers": [{"name": layer.name, "table": layer.table} for layer in group.layers],
+        "arrayOptions": ARRAY_OPTIONS,
     }
     if context.config.markdownlint.custom_rules:
         settings["customRules"] = context.config.markdownlint.custom_rules
@@ -478,11 +497,7 @@ def _engine_groups(docs: list[Document], context: CheckContext, fix: bool) -> li
     resolved = _resolve_layers(context.config, context.runtimes)
     grouped: dict[str, _EngineGroup] = {}
     for doc in docs:
-        layers = [
-            layer
-            for own in markdownlint_layers(context.config, str(doc.path))
-            for layer in resolved[own.name]
-        ]
+        layers = _file_layers(context.config, str(doc.path), resolved)
         only: list[str] | None = None
         off: list[str] = []
         if fix:
@@ -494,6 +509,35 @@ def _engine_groups(docs: list[Document], context: CheckContext, fix: bool) -> li
         group = grouped.setdefault(key, _EngineGroup(docs=[], layers=layers, only=only, off=off))
         group.docs.append(doc)
     return list(grouped.values())
+
+
+def _file_layers(
+    config: Config, file: str, resolved: dict[str, list[MarkdownlintLayer]]
+) -> list[MarkdownlintLayer]:
+    """The tables a file's rule configuration is read from, in reading
+    order: ``[global.markdownlint]``, then every matching ``[per-file]``
+    table in config order — each standing for the files it extends, then
+    its own entries.
+
+    ``extends`` is a list key, and its merge (:func:`md_check.config.overlay`)
+    is read here: a later table's plain list replaces the files the earlier
+    tables extended — they are not read for this file, while the earlier
+    tables' own entries still apply — and the extend form ``{ add = […] }``
+    keeps them. A table's own files are always read before its own entries.
+    """
+    tables = markdownlint_layers(config, file)
+    keep = max((i for i, table in enumerate(tables) if _replaces(table.table)), default=0)
+    layers: list[MarkdownlintLayer] = []
+    for index, table in enumerate(tables):
+        own = resolved[table.name]
+        layers.extend(own if index >= keep else own[-1:])
+    return layers
+
+
+def _replaces(table: dict) -> bool:
+    """Whether a markdownlint table writes ``extends`` as a plain value —
+    a replacement of the files the earlier tables extended."""
+    return "extends" in table and not is_add(table["extends"])
 
 
 def _resolve_layers(
@@ -520,9 +564,12 @@ def _resolve_layers(
 
 
 def _extends_refs(table: dict) -> list[str]:
-    """The files a markdownlint table extends, in the order written."""
+    """The files a markdownlint table extends, in the order written — a
+    string, a list, or the extend form of one."""
     refs = table.get("extends", [])
-    return [refs] if isinstance(refs, str) else refs
+    if isinstance(refs, str):
+        return [refs]
+    return refs["add"] if is_add(refs) else list(refs)
 
 
 def _read_extends(

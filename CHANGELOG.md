@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **BREAKING** — a `[per-file]` table writes on `[global]` by the value's shape, whatever the key. `[global]` is always the earliest writer; each matching `[per-file]` table, in the order the sections appear in the file, writes on what the earlier ones left: a scalar replaces, a table is written field by field (a field left out keeps its value), a list written plain replaces the earlier list as a whole, and every key whose value is a list takes the extend form `{ add = […] }`, which appends. `[per-file] ignore` therefore no longer accumulates onto the global list — `ignore = { add = […] }` does — and a `select` list that the writers compose to `all` next to other patterns is a configuration error naming the tables that write it.
+
+- **BREAKING** — markdownlint rule settings merge like everything else. A later table's entry naming a rule merges option by option, where it replaced the rule's options wholesale; a boolean writes the state alone, so options written before stay where `true` used to reset them; and an array option takes the extend form `{ add = […] }`, whose base is the rule's own default when no table wrote the option.
+
+- **BREAKING** — `extends` under `[per-file."<glob>".markdownlint]` replaces the files the global table extends: they are not read for the matching files, the global table's own entries still apply, and the per-file table's files are read before its own entries. `extends = { add = […] }` keeps the global files, which was the only behavior before.
+
 - **BREAKING** — every rule of md-check's own is one key of its layer's table. A key is named after the defect its rule reports and takes `true`, `false`, or a table of `enabled` and the rule's options — the shape a markdownlint rule's setting has under `[global.markdownlint]` — so a rule's state and its parameters stand together in one place, and a per-file table written for a rule acts on the global one key by key (`latex_delimiters = { mode = "parse" }` changes the mode and keeps the state it finds). The own rules default to on; `content.paragraph-multiline` alone defaults to off. No key was released under an old spelling, so every old spelling is rejected as an unknown key.
 
   | Was | Is |

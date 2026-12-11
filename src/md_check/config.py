@@ -23,7 +23,11 @@ taking ``true``, ``false``, or a table of ``enabled`` and the rule's
 options — the shape a markdownlint rule's setting has under
 ``[global.markdownlint]``. A file's effective settings in a family are
 composed from the table's defaults, ``[global.<family>]``, and the matching
-``[per-file]`` tables (:func:`merged`). ``[global.markdownlint]`` is a
+``[per-file]`` tables (:func:`merged`): the global table is the earliest
+writer, each ``[per-file]`` table writes on what the earlier ones left, and
+what a writer writes is read by the value's shape (:func:`_merged_value`) —
+a table field by field, a list as a whole, a list in the extend form
+``{ add = […] }`` as an addition. ``[global.markdownlint]`` is a
 section of the table like the others: its four keys of its own are declared
 and read the same way, and every other key of its tables — a markdownlint
 rule's id or alias, or a tag — is read against the rule set the table
@@ -366,39 +370,6 @@ class MarkdownlintConfig:
 
 
 @dataclass
-class LintConfig:
-    """Rule handling for every rule, md-check's own and markdownlint's
-    (``[global.lint]``).
-
-    Lint is md-check's whole check, so the section holds no switch for one
-    rule family: markdownlint is turned off like any family, by ignoring
-    its layer (``ignore = ["markdownlint"]``). The model is ruff-shaped:
-    ``select`` and ``ignore`` are rule-pattern lists (exact ids, bare
-    markdownlint names, layer prefixes); ``select`` admits (default every
-    rule), ``ignore`` vetoes. ``severity`` re-levels a rule to error, warn,
-    or info — disabling a rule is ``ignore``, never a severity.
-    """
-
-    select: list[str] = field(default_factory=partial(_default, "lint", "select"))
-    ignore: list[str] = field(default_factory=partial(_default, "lint", "ignore"))
-    severity: dict[str, str] = field(default_factory=partial(_default, "lint", "severity"))
-
-
-@dataclass
-class LintOverrides:
-    """Per-file rule handling.
-
-    ``select`` and each ``severity`` rule id set here replace the global
-    value for the matching files; ``ignore`` patterns add to the global
-    list.
-    """
-
-    select: list[str] | None = None
-    ignore: list[str] = field(default_factory=list)
-    severity: dict[str, str] = field(default_factory=dict)
-
-
-@dataclass
 class MarkdownlintOverrides:
     """Per-file markdownlint rule settings — ``[per-file."<glob>".markdownlint]``.
 
@@ -414,19 +385,19 @@ class MarkdownlintOverrides:
 class PerFileRules:
     """One ``[per-file."<glob>"]`` section's tables, as each was read.
 
-    ``render``, ``reference``, and ``content`` hold the keys the section
-    wrote, as trees (a rule's: ``enabled`` and the options it names); the
-    table's defaults fill what it left out when a file's effective settings
-    are composed (:func:`merged`). ``lint`` and ``markdownlint`` are read
-    into their own classes. Sections apply cumulatively: every section whose
-    glob matches a file contributes, a later one onto what the earlier ones
-    left.
+    ``render``, ``reference``, ``content``, and ``lint`` hold the keys the
+    section wrote, as trees (a rule's: ``enabled`` and the options it names;
+    a list's: the list, or ``{"add": […]}`` where the file wrote the extend
+    form); the table's defaults fill what it left out when a file's
+    effective settings are composed (:func:`merged`). Sections apply
+    cumulatively: every section whose glob matches a file contributes, a
+    later one onto what the earlier ones left.
     """
 
     render: dict | None = None
     reference: dict | None = None
     content: dict | None = None
-    lint: LintOverrides | None = None
+    lint: dict | None = None
     markdownlint: MarkdownlintOverrides | None = None
 
 
@@ -437,10 +408,10 @@ class Config:
     ``source`` is the config file these settings came from (None when
     md-check fell back to built-in defaults). It anchors the paths and globs
     a config file carries, and the markdownlint shim's module-resolution
-    anchor directory. ``render``, ``reference``, and ``content`` hold the
-    keys ``[global.<area>]`` wrote, as trees; a file's effective settings are
-    composed from them, the table's defaults, and the per-file sections
-    (:func:`merged`).
+    anchor directory. ``render``, ``reference``, ``content``, and ``lint``
+    hold the keys ``[global.<area>]`` wrote, as trees; a file's effective
+    settings are composed from them, the table's defaults, and the per-file
+    sections (:func:`merged`).
     """
 
     source: Path | None = None
@@ -450,7 +421,7 @@ class Config:
     render: dict = field(default_factory=dict)
     reference: dict = field(default_factory=dict)
     content: dict = field(default_factory=dict)
-    lint: LintConfig = field(default_factory=LintConfig)
+    lint: dict = field(default_factory=dict)
     markdownlint: MarkdownlintConfig = field(default_factory=MarkdownlintConfig)
     per_file: dict[str, PerFileRules] = field(default_factory=dict)
 
@@ -527,23 +498,33 @@ def _glob_candidates(file: str) -> list[str]:
 
 
 def effective_lint(config: Config, file: str) -> EffectiveLint:
-    """The rule handling one file runs under.
-
-    ``select`` and severity rule ids set by a matching section replace the
-    global value (later sections win); ``ignore`` patterns accumulate on
-    top of the global list.
+    """The rule handling one file runs under (:func:`merged`): the global
+    table, then each matching ``[per-file]`` table in config order — a
+    ``select`` or ``ignore`` list written plain replaces the earlier one,
+    ``{ add = […] }`` extends it, and each ``severity`` rule id replaces its
+    own level. The ``select`` list so composed is judged again: ``all``
+    stands alone.
     """
-    select = config.lint.select
-    ignore = list(config.lint.ignore)
-    severity = dict(config.lint.severity)
-    for _, entry in matching_sections(file, config.per_file):
-        if entry.lint is None:
-            continue
-        if entry.lint.select is not None:
-            select = entry.lint.select
-        ignore.extend(entry.lint.ignore)
-        severity.update(entry.lint.severity)
-    return EffectiveLint(select, ignore, severity)
+    tree = merged(config, "lint", file)
+    select = tree["select"]
+    if "all" in select and len(select) > 1:
+        writers = ["[global.lint]"] + [
+            f'[per-file."{glob}".lint]'
+            for glob, entry in matching_sections(file, config.per_file)
+            if entry.lint is not None and "select" in entry.lint
+        ]
+        msg = (
+            f'{_at(config)}{file}: select cannot combine "all" with other patterns '
+            f"({', '.join(writers)} write it); a list written plain replaces the "
+            "earlier one, { add = […] } extends it"
+        )
+        raise ConfigError(msg)
+    return EffectiveLint(select, tree["ignore"], dict(tree["severity"]))
+
+
+def _at(config: Config) -> str:
+    """The config file's name as a message prefix; empty for built-in defaults."""
+    return f"{config.source}: " if config.source is not None else ""
 
 
 @dataclass(frozen=True)
@@ -591,6 +572,13 @@ def markdownlint_layers(config: Config, file: str) -> list[MarkdownlintLayer]:
     return layers
 
 
+def merged_global(config: Config, area: str) -> dict:
+    """What ``[global.<area>]`` writes, on the table's defaults: the tree a
+    ``[per-file]`` table acts on, and the settings of a file no ``[per-file]``
+    table selects."""
+    return overlay(schema.defaults(area), getattr(config, area))
+
+
 def merged(config: Config, area: str, file: str) -> dict:
     """The settings one file runs under in one area, as a tree.
 
@@ -599,27 +587,38 @@ def merged(config: Config, area: str, file: str) -> dict:
     table whose glob selects the file writes, in the order the sections
     appear in the configuration file — the global table is the earliest
     writer, a later writer acts on what the earlier ones left, exactly as a
-    per-file table acts on the global one (:func:`_overlay`).
+    per-file table acts on the global one (:func:`overlay`).
     """
-    tree = _overlay(schema.defaults(area), getattr(config, area))
+    tree = merged_global(config, area)
     for _, entry in matching_sections(file, config.per_file):
         written = getattr(entry, area)
         if written is not None:
-            tree = _overlay(tree, written)
+            tree = overlay(tree, written)
     return tree
 
 
-def _overlay(earlier: dict, later: dict) -> dict:
-    """The later writer's table applied onto the earlier one's: each key the
-    later one writes replaces the earlier value there — a table field by
-    field, so an option or a state left out keeps its value."""
+def overlay(earlier: dict, later: dict) -> dict:
+    """The later writer's table applied onto the earlier one's. Each key the
+    later one writes acts on the earlier value by the value's shape
+    (:func:`_merged_value`)."""
     result = dict(earlier)
     for name, value in later.items():
-        old = result.get(name)
-        result[name] = (
-            _overlay(old, value) if isinstance(old, dict) and isinstance(value, dict) else value
-        )
+        result[name] = _merged_value(result.get(name), value)
     return result
+
+
+def _merged_value(earlier: object, later: object) -> object:
+    """The later writer's value applied onto the earlier one's, by shape: a
+    table is written field by field, so an option or a state left out keeps
+    its value; a list written plain replaces the earlier list as a whole;
+    the extend form ``{ add = […] }`` appends to it; anything else replaces.
+    """
+    if is_add(later):
+        base = earlier if isinstance(earlier, list) else []
+        return [*base, *later[_ADD]]
+    if isinstance(earlier, dict) and isinstance(later, dict):
+        return overlay(earlier, later)
+    return later
 
 
 def effective_render(config: Config, file: str) -> RenderSettings:
@@ -741,10 +740,8 @@ def _build(path: Path, raw: dict) -> Config:
         )
         raise ConfigError(msg)
     _apply(config.files, _read(path, global_table, "files"))
-    config.render = _read(path, global_table, "render")
-    config.reference = _read(path, global_table, "reference")
-    config.content = _read(path, global_table, "content")
-    _apply(config.lint, _read(path, global_table, "lint", has_custom=has_custom))
+    for area in ("render", "reference", "content", "lint"):
+        setattr(config, area, _read(path, global_table, area, has_custom=has_custom))
     _apply_markdownlint(
         config.markdownlint, _read(path, global_table, "markdownlint", has_custom=has_custom)
     )
@@ -792,12 +789,7 @@ def _read(
     for key in spec.keys:
         if key.name not in table:
             continue
-        if key.kind in RULE_NAMING_KINDS:
-            values[key.name] = PARSERS[key.kind](
-                path, table, spec, key, location, has_custom=has_custom
-            )
-        else:
-            values[key.name] = PARSERS[key.kind](path, table, spec, key, location)
+        values[key.name] = _parse_key(path, table, spec, key, location, has_custom=has_custom)
     if unknown:
         read_key = OPEN_READERS[spec.open]
         values.update((name, read_key(path, table, name, location, has_custom)) for name in unknown)
@@ -813,6 +805,47 @@ def _apply(target: object, values: dict[str, object]) -> None:
     """Set each present value on ``target``; a dataclass field goes by its key's name."""
     for name, value in values.items():
         setattr(target, name, value)
+
+
+def _parse_key(
+    path: Path, table: dict, section: Section, key: Key, where: str, *, has_custom: bool
+) -> object:
+    """One present key, read by the parser its kind names. A key of a list
+    kind written as the extend form ``{ add = […] }`` is read as that form:
+    the inner list is validated like a plain one, and the value merges as an
+    extension of the list an earlier writer left (:func:`_merged_value`)."""
+    parser = PARSERS[key.kind]
+    naming = {"has_custom": has_custom} if key.kind in RULE_NAMING_KINDS else {}
+    value = table[key.name]
+    if key.kind in LIST_KINDS and is_add(value):
+        return {_ADD: parser(path, {key.name: value[_ADD]}, section, key, where, **naming)}
+    return parser(path, table, section, key, where, **naming)
+
+
+#: The kinds whose value is a list. A later writer's plain list replaces the
+#: earlier one as a whole; the extend form ``{ add = […] }`` appends to it.
+LIST_KINDS = frozenset(
+    {
+        "str-list",
+        "rule-patterns",
+        "methods",
+        "forbidden-words",
+        "required-titles",
+        "read-encodings",
+        "markdownlint-extends",
+        "module-refs",
+        "file-refs",
+    }
+)
+
+#: The one key of the extend form of a list value.
+_ADD = "add"
+
+
+def is_add(value: object) -> bool:
+    """Whether ``value`` is the extend form of a list: a table whose only key
+    is ``add``, naming a list."""
+    return isinstance(value, dict) and list(value) == [_ADD] and isinstance(value[_ADD], list)
 
 
 def _parse_bool(path: Path, table: dict, section: Section, key: Key, where: str) -> bool:
@@ -1034,7 +1067,7 @@ def _parse_setting(
         setting["enabled"] = value["enabled"]
     for option in key.options:
         if option.name in value:
-            setting[option.name] = PARSERS[option.kind](path, value, section, option, at)
+            setting[option.name] = _parse_key(path, value, section, option, at, has_custom=False)
     return setting
 
 
@@ -1373,7 +1406,13 @@ def _rule_setting(path: Path, rule: Rule, value: object, at: str) -> object:
                 msg = f"{path}: {at}.enabled must be a boolean"
                 raise ConfigError(msg)
         else:
-            _check_option(path, rule, name, item, at)
+            option = rule.option(name)
+            if option is not None and is_add(item) and "array" in option.types:
+                # The extend form of an array option: its items are judged
+                # like a plain array's, and the shim appends them.
+                _check_items(path, option, item[_ADD], f"{at}.{name}")
+            else:
+                _check_option(path, rule, name, item, at)
         settings[name] = item
     return settings
 
@@ -1588,16 +1627,9 @@ def _per_file_section(path: Path, glob: str, entry: object, has_custom: bool) ->
             f"(allowed: {', '.join(sorted(PER_FILE_SECTION_NAMES))})"
         )
     rules = PerFileRules()
-    for area in ("render", "reference", "content"):
+    for area in ("render", "reference", "content", "lint"):
         if area in entry:
-            setattr(rules, area, _read(path, entry, area, f"{where}.{area}"))
-    if "lint" in entry:
-        values = _read(path, entry, "lint", f"{where}.lint")
-        rules.lint = LintOverrides(
-            select=values.get("select"),
-            ignore=values.get("ignore", []),
-            severity=values.get("severity", {}),
-        )
+            setattr(rules, area, _read(path, entry, area, f"{where}.{area}", has_custom=has_custom))
     if "markdownlint" in entry:
         rules.markdownlint = MarkdownlintOverrides(
             config=_read(

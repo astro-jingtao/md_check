@@ -7,6 +7,7 @@
 // input:  { "packageDir": "<npm prefix>", "anchor": "<config file's dir>",
 //           "settings": {"layers": [ { "name": "<where the table comes from>",
 //                                      "table": {<entries>}}, ... ],
+//                         "arrayOptions": {"<rule>.<option>": [<default items> | []]},
 //                         "customRules"?, "modulePaths"?,
 //                         "only"?: [<uppercase rule name>, ...],
 //                         "off"?: [<uppercase rule name>, ...]},
@@ -134,12 +135,15 @@ if (unknownKeys.length > 0) {
 // false of a layer, for the rules no entry has switched yet — and stays off
 // until something turns it back on explicitly (true, enabled = true); an
 // entry that only carries options leaves the state as it is, where the
-// library would read it as turning the rule on. Every entry naming a rule
-// replaces its options, as the library replaces them. The library then gets
-// one explicit entry per rule and nothing else: it applies entries in
-// object order, so no alias or tag entry can override what was computed
-// here, and the entry carries the state narrowed on a fix run — to
-// "settings.only" under a narrow select, and by "settings.off".
+// library would read it as turning the rule on. A later table writes on the
+// earlier ones by the value's shape: a boolean writes the state alone, an
+// entry's table writes its options option by option, and an array option in
+// the extend form { add: [...] } appends to the list read so far (its base,
+// when nothing wrote the option, is the default "arrayOptions" carries).
+// The library then gets one explicit entry per rule and nothing else: it
+// applies entries in object order, so no alias or tag entry can override
+// what was computed here, and the entry carries the state narrowed on a fix
+// run — to "settings.only" under a narrow select, and by "settings.off".
 const state = new Map(
   ruleNames.map((ruleName) => [
     ruleName,
@@ -152,6 +156,13 @@ const switchRule = (current, on, where, because) => {
   current.given = null;
   current.offSince = on ? null : { where, because };
 };
+const arrayOptions = settings.arrayOptions || {};
+const isAdd = (value) =>
+  value instanceof Object &&
+  !Array.isArray(value) &&
+  Object.keys(value).length === 1 &&
+  Object.keys(value)[0] === "add" &&
+  Array.isArray(value.add);
 for (const { name, table } of layers) {
   const fallback = Object.entries(table).find(([key]) => upper(key) === "DEFAULT");
   if (fallback) {
@@ -173,15 +184,28 @@ for (const { name, table } of layers) {
     for (const ruleName of aliases.get(upper(key))) {
       const current = state.get(ruleName);
       if (!(value instanceof Object)) {
-        current.options = {};
         switchRule(current, !!value, name, `${key} = ${!!value}`);
-      } else {
-        current.options = Object.fromEntries(Object.entries(value).filter(([option]) => option !== "enabled"));
-        if (value.enabled !== undefined) {
-          switchRule(current, !!value.enabled, name, `${key} = { enabled = ${!!value.enabled} }`);
-        } else if (!current.on) {
-          current.given = name;
+        continue;
+      }
+      let enabled;
+      for (const [option, item] of Object.entries(value)) {
+        if (option === "enabled") {
+          enabled = item;
+          continue;
         }
+        if (isAdd(item) && Object.hasOwn(arrayOptions, `${ruleName}.${option}`)) {
+          const base = Object.hasOwn(current.options, option)
+            ? current.options[option]
+            : (arrayOptions[`${ruleName}.${option}`] || []);
+          current.options[option] = [...base, ...item.add];
+        } else {
+          current.options[option] = item;
+        }
+      }
+      if (enabled !== undefined) {
+        switchRule(current, !!enabled, name, `${key} = { enabled = ${!!enabled} }`);
+      } else if (!current.on) {
+        current.given = name;
       }
     }
   }

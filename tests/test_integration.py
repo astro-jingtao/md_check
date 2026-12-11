@@ -569,7 +569,7 @@ class TestRuleState:
             assert "markdownlint.MD009" not in out
             assert "is given options" not in err
 
-    def test_a_later_entry_naming_the_rule_replaces_its_options(
+    def test_a_later_entry_naming_the_rule_replaces_the_option_it_writes(
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
         # The per-file table gives the rule its options for its files, as a
@@ -598,6 +598,75 @@ class TestRuleState:
         assert "doc.md" not in out
         assert "other.md" in out
         assert "markdownlint.MD013" in out
+
+    def test_a_later_table_writes_its_options_option_by_option(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # The per-file table changes the line length alone: the heading
+        # length the global table set stays — were a later entry to replace
+        # the options wholesale, the heading would fall back to the library's
+        # 80 and be flagged. A boolean writes the state alone: the options
+        # the earlier tables wrote stay.
+        text = "# " + "word " * 18 + "end\n\n" + "word " * 12 + "end\n"  # 95 and 63 characters
+        base = "[global.markdownlint]\nMD013 = { line_length = 30, heading_line_length = 200 }\n"
+        where = '[per-file."*doc.md".markdownlint]'
+        config_file = tmp_path / "config.toml"
+        (tmp_path / "doc.md").write_text(text, encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        config_file.write_text(
+            f"{base}{where}\nMD013 = {{ line_length = 120 }}\n", encoding="utf-8"
+        )
+        code = main(["--no-color", "--config", str(config_file), str(tmp_path / "doc.md")])
+        out = capsys.readouterr().out
+        assert (code, "markdownlint.MD013" in out) == (0, False)  # 63 < 120, the heading < 200
+        config_file.write_text(f"{base}{where}\nMD013 = true\n", encoding="utf-8")
+        code = main(["--no-color", "--config", str(config_file), str(tmp_path / "doc.md")])
+        out = capsys.readouterr().out
+        assert "markdownlint.MD013: Line length (Expected: 30; Actual: 63)" in out
+
+    def test_an_array_option_takes_the_extend_form(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # MD044 flags the lower-cased spellings of the names it is given; the
+        # per-file extend form adds a name to the global list, a plain list
+        # replaces it.
+        text = "# T\n\nkubernetes nodejs\n"
+        base = '[global.markdownlint]\nMD044 = { names = ["Kubernetes"] }\n'
+        where = '[per-file."*doc.md".markdownlint]'
+        config_file = tmp_path / "config.toml"
+        (tmp_path / "doc.md").write_text(text, encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        for written, expected in (
+            ('MD044 = { names = { add = ["NodeJS"] } }', ["Kubernetes", "NodeJS"]),
+            ('MD044 = { names = ["NodeJS"] }', ["NodeJS"]),
+        ):
+            config_file.write_text(f"{base}{where}\n{written}\n", encoding="utf-8")
+            code = main(["--no-color", "--config", str(config_file), str(tmp_path / "doc.md")])
+            out = capsys.readouterr().out
+            assert code == 0
+            assert [name for name in ("Kubernetes", "NodeJS") if f"Expected: {name}" in out] == (
+                expected
+            )
+
+    def test_the_extend_form_extends_the_library_default_too(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # MD052's ignored labels default to ["x"]: the extend form adds to the
+        # rule's own default when no table wrote the option, so both labels
+        # are ignored; a plain list replaces the default, and x is flagged.
+        text = "# T\n\n[a][x] and [b][y]\n"
+        (tmp_path / "doc.md").write_text(text, encoding="utf-8")
+        config_file = tmp_path / "config.toml"
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        for written, flagged in (
+            ('MD052 = { ignored_labels = { add = ["y"] } }', False),
+            ('MD052 = { ignored_labels = ["y"] }', True),
+        ):
+            config_file.write_text(f"[global.markdownlint]\n{written}\n", encoding="utf-8")
+            code = main(["--no-color", "--config", str(config_file), str(tmp_path / "doc.md")])
+            out = capsys.readouterr().out
+            assert code == 0
+            assert ("markdownlint.MD052" in out) is flagged
 
     def test_a_per_file_table_default_is_the_state_its_rules_start_from(
         self, monkeypatch, runtime_cache, tmp_path, capsys
@@ -775,6 +844,49 @@ class TestExtendsFiles:
         assert "MD013" not in out  # the extending file's false wins over the options
         assert "MD040" not in out
         assert "is given options" not in err
+
+    def test_a_per_file_extends_replaces_or_extends_the_global_one(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # `extends` is a list key: a per-file table's plain list replaces the
+        # files the global table extended — the matching file does not read
+        # them, while a file the section does not select does — and the
+        # extend form keeps them. The table's own files are read before its
+        # own entries either way.
+        self.write(tmp_path, "base.json", '{"MD040": false, "MD013": {"line_length": 30}}\n')
+        self.write(tmp_path, "own.json", '{"MD013": {"line_length": 120}}\n')
+        config_file = tmp_path / "config.toml"
+        (tmp_path / "doc.md").write_text(self.LONG + self.NAKED_FENCE, encoding="utf-8")
+        (tmp_path / "other.md").write_text(self.LONG + self.NAKED_FENCE, encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        for written, md040_on in (
+            ('extends = "own.json"', True),
+            ('extends = { add = ["own.json"] }', False),
+        ):
+            config_file.write_text(
+                '[global.markdownlint]\nextends = "base.json"\n'
+                f'[per-file."*doc.md".markdownlint]\n{written}\n',
+                encoding="utf-8",
+            )
+            code = main(
+                [
+                    "--no-color",
+                    "--config",
+                    str(config_file),
+                    str(tmp_path / "doc.md"),
+                    str(tmp_path / "other.md"),
+                ]
+            )
+            out = capsys.readouterr().out
+            assert code == 0
+            md013 = [line for line in out.splitlines() if "MD013" in line]
+            md040 = [line for line in out.splitlines() if "MD040" in line]
+            # other.md always reads base.json: its 30 flags the long line and
+            # its false keeps MD040 off. doc.md lints at own.json's 120; MD040
+            # is on there only when base.json is not read.
+            assert len(md013) == 1
+            assert "other.md" in md013[0]
+            assert len(md040) == (1 if md040_on else 0)
 
     def test_comments_and_trailing_commas_are_accepted(
         self, monkeypatch, runtime_cache, tmp_path, capsys

@@ -119,15 +119,17 @@ modulePaths = []                # directories module references resolve from (gl
 
 # ---- per-file examples -------------------------------------------------
 # Any area except `files`, same keys as its [global.<area>] counterpart.
-# Every matching section contributes; the global table is the earliest
-# writer and a later section writes on what the earlier ones left, a table
-# key by key — an option left out keeps its value.
+# The global table is the earliest writer; each matching section, in the
+# order the sections appear in this file, writes on what the earlier ones
+# left: a table key by key (an option left out keeps its value), a list as
+# a whole — or, written { add = [...] }, as an addition.
 
-# Relax several rules for documents that cannot be fixed:
+# Relax several rules for documents that cannot be fixed — the extend form
+# adds to the global list (a list written plain would replace it):
 [per-file."docs/legacy/*.md".lint]
-ignore = ["MD013", "content.forbidden-word"]
+ignore = { add = ["MD013", "content.forbidden-word"] }
 
-# ...and give them their own forbidden-word list:
+# ...and give them their own forbidden-word list (replacing the global one):
 [per-file."docs/legacy/*.md".content]
 forbidden_word = { ban = ["XXX"] }
 
@@ -142,8 +144,12 @@ ignore = ["markdownlint"]
 [per-file."CHANGELOG.md".reference]
 url_unreachable = false
 
-# markdownlint rule settings for one glob only (layered onto the global table):
+# markdownlint rule settings for one glob only, on top of the global table —
+# a rule's options merge option by option, an array option takes
+# { add = [...] } — and the glob's own base files: a plain `extends` replaces
+# the files the global table extends, `{ add = [...] }` keeps them.
 [per-file."docs/manual/*.md".markdownlint]
+extends = "docs.jsonc"
 MD013 = { line_length = 120 }
 
 # Re-level one rule for one glob:
