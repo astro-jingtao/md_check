@@ -922,8 +922,10 @@ def _parse_rule_patterns(
 def _check_pattern(path: Path, pattern: str, where: str, has_custom: bool) -> None:
     """Reject a rule pattern that addresses no rule: an unknown layer, an id
     no rule of its layer carries, or a bare word that is neither ``all``, a
-    layer, nor a markdownlint rule's id. An id under markdownlint that names
-    no built-in rule stands when custom rules are loaded — it may be theirs."""
+    layer, one md-check rule's name, nor a markdownlint rule's id. A bare
+    name is one rule's: a name two of md-check's rules share is rejected
+    naming both. An id under markdownlint that names no built-in rule stands
+    when custom rules are loaded — it may be theirs."""
     if "." in pattern:
         layer, name = pattern.split(".", 1)
         if layer not in LAYER_NAMES:
@@ -938,15 +940,22 @@ def _check_pattern(path: Path, pattern: str, where: str, has_custom: bool) -> No
             msg = f"{path}: {where}: {pattern!r} names no {layer} rule{did_you_mean(name, names)}"
             raise ConfigError(msg)
     elif pattern != "all" and pattern not in LAYER_NAMES:
-        if has_custom:
-            return
         if MD_RULE_ID_RE.fullmatch(pattern):
             _check_markdownlint_rule(path, pattern, pattern, where, has_custom=False)
             return
-        raise ConfigError(
-            f"{path}: {where}: {pattern!r} is not a rule pattern (a rule id <layer>.<name>, "
-            f"a markdownlint name such as MD013, a layer — {', '.join(LAYER_NAMES)} — or all)"
-        )
+        own = schema.OWN_RULES_BY_NAME.get(pattern, [])
+        if len(own) > 1:
+            msg = (
+                f"{path}: {where}: {pattern!r} names {' and '.join(own)} — a bare name must "
+                "name one rule; write the rule id"
+            )
+            raise ConfigError(msg)
+        if not own and not has_custom:
+            raise ConfigError(
+                f"{path}: {where}: {pattern!r} is not a rule pattern (a rule id <layer>.<name>, "
+                "a rule's bare name such as forbidden-word or MD013, a layer — "
+                f"{', '.join(LAYER_NAMES)} — or all)"
+            )
 
 
 def _check_markdownlint_rule(

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A rule pattern takes the bare name of one of md-check's own rules. Every own rule is a key named after its defect (`anchor-missing`, `paragraph-multiline`), and the same bare spelling is a rule pattern everywhere a rule id is: `select`, `ignore`, `not_format`, `would_format`, and an `md-check-disable` directive. A bare name that two rules share is a configuration error naming both — the rule id is the spelling that cannot be read two ways; today no two of md-check's rules share a name.
+
 - **BREAKING** — a `[per-file]` table writes on `[global]` by the value's shape, whatever the key. `[global]` is always the earliest writer; each matching `[per-file]` table, in the order the sections appear in the file, writes on what the earlier ones left: a scalar replaces, a table is written field by field (a field left out keeps its value), a list written plain replaces the earlier list as a whole, and every key whose value is a list takes the extend form `{ add = […] }`, which appends. `[per-file] ignore` therefore no longer accumulates onto the global list — `ignore = { add = […] }` does — and a `select` list that the writers compose to `all` next to other patterns is a configuration error naming the tables that write it.
 
 - **BREAKING** — markdownlint rule settings merge like everything else. A later table's entry naming a rule merges option by option, where it replaced the rule's options wholesale; a boolean writes the state alone, so options written before stay where `true` used to reset them; and an array option takes the extend form `{ add = […] }`, whose base is the rule's own default when no table wrote the option.

@@ -47,6 +47,12 @@ shared:
       - spelling: <layer>.<name>
         meaning: one rule by its id, for example `content.forbidden-word`
         placeholder: true
+      - spelling: <name>
+        meaning: >-
+          the bare name of one rule of md-check's own — `forbidden-word` is
+          `content.forbidden-word` — accepted when no rule of another layer
+          carries that name
+        placeholder: true
       - spelling: MD###
         meaning: a bare markdownlint rule name; `MD013` is `markdownlint.MD013`
         placeholder: true

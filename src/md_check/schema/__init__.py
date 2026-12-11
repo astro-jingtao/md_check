@@ -50,6 +50,7 @@ __all__ = [
     "MARKDOWNLINT_VOCABULARY",
     "OWN_RULES",
     "OWN_RULES_BY_LAYER",
+    "OWN_RULES_BY_NAME",
     "OWN_RULE_KEYS",
     "SECTIONS",
     "Key",
@@ -488,6 +489,20 @@ OWN_RULES_BY_LAYER: dict[str, tuple[str, ...]] = {
     layer: tuple(rule_id for rule_id in OWN_RULES if rule_id.split(".", 1)[0] == layer)
     for layer in LAYERS
 }
+
+
+def _rules_by_name(rule_ids: tuple[str, ...]) -> dict[str, list[str]]:
+    """Rule ids grouped by bare name, in the order given."""
+    by_name: dict[str, list[str]] = {}
+    for rule_id in rule_ids:
+        by_name.setdefault(rule_id.split(".", 1)[1], []).append(rule_id)
+    return by_name
+
+
+#: md-check's own rule ids by bare name — the part after the layer's dot —
+#: in the data file's order. A bare name a rule pattern writes names these
+#: rules; two entries under one name make the name ambiguous.
+OWN_RULES_BY_NAME = _rules_by_name(OWN_RULES)
 
 #: Where each own rule is configured: its rule id mapped to the section and
 #: the key that carry it.

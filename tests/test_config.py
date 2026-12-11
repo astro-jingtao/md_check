@@ -773,7 +773,7 @@ class TestInvalidValues:
             ("[global.lint]\nselect = 3\n", "list of strings"),
             (
                 '[global.lint]\nignore = ["lint"]\n',
-                "is not a rule pattern (a rule id <layer>.<name>, a markdownlint name",
+                "is not a rule pattern (a rule id <layer>.<name>, a rule's bare name",
             ),
             ('[global.lint]\nselect = ["lint.MD013"]\n', "unknown layer 'lint'"),
             ('[format]\nnot_format = ["lint"]\n', "'lint' is not a rule pattern"),
@@ -974,6 +974,46 @@ class TestRuleNames:
                 assert config.lint == {"ignore": [pattern]}
             config = load(tmp_path, f'[global.lint.severity]\n"{full}" = "warn"\n')
             assert config.lint == {"severity": {full: "warn"}}
+
+    def test_the_bare_name_of_one_own_rule_is_a_pattern(self, tmp_path):
+        # `anchor-missing` is `reference.anchor-missing`: a bare name is
+        # accepted wherever a rule id is, and matches what its id matches.
+        config = load(tmp_path, '[global.lint]\nignore = ["anchor-missing"]\n')
+        assert apply_lint_handling([make("reference.anchor-missing")], config) == []
+        for rule_id in schema.OWN_RULES:
+            name = rule_id.split(".", 1)[1]
+            config = load(tmp_path, f'[global.lint]\nselect = ["{name}"]\n')
+            finding = make(rule_id)
+            assert apply_lint_handling([finding, make("markdownlint.MD047")], config) == [finding]
+        config = load(tmp_path, '[format]\nnot_format = ["anchor-missing"]\n')
+        assert config.format.not_format == ["anchor-missing"]
+
+    def test_a_bare_name_two_rules_share_is_rejected_naming_both(self, tmp_path, monkeypatch):
+        # A bare name must name one rule: where two rules carry it, the
+        # pattern is refused and the ids that cannot be read two ways named.
+        monkeypatch.setitem(schema.OWN_RULES_BY_NAME, "nope", ["render.nope", "content.nope"])
+        with pytest.raises(ConfigError, match=r"'nope' names render\.nope and content\.nope"):
+            load(tmp_path, '[global.lint]\nignore = ["nope"]\n')
+        monkeypatch.setitem(
+            schema.OWN_RULES_BY_NAME,
+            "fence-unclosed",
+            ["render.fence-unclosed", "content.fence-unclosed"],
+        )
+        with pytest.raises(ConfigError, match="a bare name must name one rule; write the rule id"):
+            load(tmp_path, '[format]\nnot_format = ["fence-unclosed"]\n')
+        # The rule id itself is still the unambiguous spelling.
+        assert load(tmp_path, '[global.lint]\nignore = ["render.fence-unclosed"]\n').lint == {
+            "ignore": ["render.fence-unclosed"]
+        }
+
+    def test_every_own_rule_carries_a_name_of_its_own(self):
+        # Today no two of md-check's rules share a bare name, so every bare
+        # name is unambiguous; the refusal above is what a second rule with
+        # a taken name would meet.
+        assert set(schema.OWN_RULES_BY_NAME) == {
+            rule_id.split(".", 1)[1] for rule_id in schema.OWN_RULES
+        }
+        assert all(len(rule_ids) == 1 for rule_ids in schema.OWN_RULES_BY_NAME.values())
 
     def test_with_custom_rules_loaded_a_name_under_markdownlint_may_be_theirs(self, tmp_path):
         # A custom rule's names are known once the rules load; until then a

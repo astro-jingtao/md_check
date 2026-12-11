@@ -100,6 +100,7 @@ Format is the write side of check: what it fixes is a subset of what check repor
     - `"all"` — every rule; it stands alone in a list
     - `<layer>` — every rule of one layer, named with or without the trailing dot: `render`, `reference`, `markdownlint`, `content`
     - `<layer>.<name>` — one rule by its id, for example `content.forbidden-word`
+    - `<name>` — the bare name of one rule of md-check's own — `forbidden-word` is `content.forbidden-word` — accepted when no rule of another layer carries that name
     - `MD###` — a bare markdownlint rule name; `MD013` is `markdownlint.MD013`
     - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
   - Re-enables fixes that are off by default: the markdownlint fixers that rewrite content by design — MD010 (hard tabs become spaces), MD014 (`$` command prompts are stripped), MD044 (proper names are re-spelled).
@@ -110,6 +111,7 @@ Format is the write side of check: what it fixes is a subset of what check repor
     - `"all"` — every rule; it stands alone in a list
     - `<layer>` — every rule of one layer, named with or without the trailing dot: `render`, `reference`, `markdownlint`, `content`
     - `<layer>.<name>` — one rule by its id, for example `content.forbidden-word`
+    - `<name>` — the bare name of one rule of md-check's own — `forbidden-word` is `content.forbidden-word` — accepted when no rule of another layer carries that name
     - `MD###` — a bare markdownlint rule name; `MD013` is `markdownlint.MD013`
     - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
   - Vetoes the fix of each named rule; the check keeps reporting it.
@@ -412,6 +414,7 @@ Lint is md-check's whole check, so this section handles every rule — md-check'
     - `"all"` — every rule; it stands alone in a list
     - `<layer>` — every rule of one layer, named with or without the trailing dot: `render`, `reference`, `markdownlint`, `content`
     - `<layer>.<name>` — one rule by its id, for example `content.forbidden-word`
+    - `<name>` — the bare name of one rule of md-check's own — `forbidden-word` is `content.forbidden-word` — accepted when no rule of another layer carries that name
     - `MD###` — a bare markdownlint rule name; `MD013` is `markdownlint.MD013`
     - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
   - A rule runs only when a select pattern admits it.
@@ -422,6 +425,7 @@ Lint is md-check's whole check, so this section handles every rule — md-check'
     - `"all"` — every rule; it stands alone in a list
     - `<layer>` — every rule of one layer, named with or without the trailing dot: `render`, `reference`, `markdownlint`, `content`
     - `<layer>.<name>` — one rule by its id, for example `content.forbidden-word`
+    - `<name>` — the bare name of one rule of md-check's own — `forbidden-word` is `content.forbidden-word` — accepted when no rule of another layer carries that name
     - `MD###` — a bare markdownlint rule name; `MD013` is `markdownlint.MD013`
     - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
   - A rule the selection admits and an ignore pattern matches does not run. Disabling a rule is `ignore`, never a severity value.
@@ -436,7 +440,7 @@ Lint is md-check's whole check, so this section handles every rule — md-check'
 
 <!-- /md-check:keys -->
 
-A **rule pattern** is an exact id (`content.forbidden-word`), a bare markdownlint name (`MD013`, matching `markdownlint.MD013`), or a layer prefix (`content` or `content.`, matching every content rule). Every pattern must name a rule the configuration table knows — md-check's own rules are listed in it, markdownlint's in its exported part — so a misspelled id is a configuration error naming the near ones, never a silently dead pattern: `content.forbbidden-word` reads `names no content rule — did you mean forbidden-word?`, `markdownlint.MD01` names the rules one edit away. A pattern with a dot must open with a real layer name — `lintt.MD013`, and the retired `lint.MD013`, are errors naming the layers that exist. An alias or a tag keys settings under `[global.markdownlint]`; it names no rule as a finding carries it, and a pattern spells it so: `markdownlint.whitespace` is rejected naming the rules it meant (`markdownlint.MD009, …`). With `customRules` naming modules, a bare word or an id under `markdownlint` may be a custom rule's and is judged when the rules load. markdownlint's rules form the layer named `markdownlint` — the prefix their ids carry (`markdownlint.MD013`). A severity key is a full rule id of a rule that exists: the re-leveling looks findings up by the id they carry, so a bare name would re-level nothing and is rejected.
+A **rule pattern** is an exact id (`content.forbidden-word`), the bare name of one of md-check's own rules (`forbidden-word`, when no rule of another layer carries that name), a bare markdownlint name (`MD013`, matching `markdownlint.MD013`), or a layer prefix (`content` or `content.`, matching every content rule). Every pattern must name a rule the configuration table knows — md-check's own rules are listed in it, markdownlint's in its exported part — so a misspelled id is a configuration error naming the near ones, never a silently dead pattern: `content.forbbidden-word` reads `names no content rule — did you mean forbidden-word?`, `markdownlint.MD01` names the rules one edit away. A pattern with a dot must open with a real layer name — `lintt.MD013`, and the retired `lint.MD013`, are errors naming the layers that exist. A bare name that two of md-check's rules share is rejected naming both — the rule id is the spelling that cannot be read two ways. An alias or a tag keys settings under `[global.markdownlint]`; it names no rule as a finding carries it, and a pattern spells it so: `markdownlint.whitespace` is rejected naming the rules it meant (`markdownlint.MD009, …`). With `customRules` naming modules, a bare word or an id under `markdownlint` may be a custom rule's and is judged when the rules load. markdownlint's rules form the layer named `markdownlint` — the prefix their ids carry (`markdownlint.MD013`). A severity key is a full rule id of a rule that exists: the re-leveling looks findings up by the id they carry, so a bare name would re-level nothing and is rejected.
 
 ## `[global.markdownlint]` — markdownlint rule settings
 
