@@ -905,6 +905,36 @@ class TestExtendsFiles:
         assert code == 0
         assert "MD040" not in out
 
+    def test_the_extends_files_are_read_once_in_a_format_run(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # A format run groups its documents once per round; the extends
+        # files are read once for the whole run. The document takes two
+        # rounds: MD009 strips the excess trailing spaces of a hard break,
+        # then paragraph-multiline joins the two lines.
+        self.write(tmp_path, "base.json", '{"MD040": false}\n')
+        self.write(
+            tmp_path,
+            "config.toml",
+            '[global.markdownlint]\nextends = "base.json"\n'
+            "[global.content]\nparagraph_multiline = true\n",
+        )
+        doc = tmp_path / "doc.md"
+        doc.write_text("line one   \nline two\n", encoding="utf-8")
+        shims: list[str] = []
+
+        def counting(args, timeout):
+            shims.append(Path(args[0]).name)
+            return run_node(args, timeout)
+
+        monkeypatch.setattr(markdownlint, "run_node", counting)
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["format", "--config", str(tmp_path / "config.toml"), str(doc)])
+        assert code == 0
+        assert doc.read_text(encoding="utf-8") == "line one line two\n"
+        assert shims.count("markdownlint_lint.mjs") == 2
+        assert shims.count("markdownlint_extends.mjs") == 1
+
     @pytest.mark.parametrize(
         ("text", "fragment"),
         [

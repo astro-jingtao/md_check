@@ -493,8 +493,14 @@ def _config_groups(docs: list[Document], context: CheckContext, fix: bool) -> li
     override filters are globs matched against each file's path, a
     spelling md-check cannot know, since ``[per-file]`` globs select by
     md-check's own match and no relative spelling exists across drives.
+
+    The extends files are read once per run (:func:`_resolve_layers`) and
+    kept in the context: the format flow groups its documents every round
+    under the same configuration.
     """
-    resolved = _resolve_layers(context.config, context.runtimes)
+    if context.markdownlint_extends is None:
+        context.markdownlint_extends = _resolve_layers(context.config, context.runtimes)
+    resolved = context.markdownlint_extends
     grouped: dict[str, _ConfigGroup] = {}
     for doc in docs:
         layers = _file_layers(context.config, str(doc.path), resolved)

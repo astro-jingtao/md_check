@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from md_check.config import (
     Config,
     MarkdownlintLayer,
@@ -9,6 +12,7 @@ from md_check.config import (
     PerFileRules,
 )
 from md_check.document.model import Document
+from md_check.providers.external import markdownlint
 from md_check.providers.external.markdownlint import (
     DISCOVERED_CONFIG_NAMES,
     _config_groups,
@@ -132,6 +136,30 @@ class TestConfigGroups:
                 MarkdownlintLayer('[per-file."*.md".markdownlint]', {})
             ],
         }
+
+    def test_the_extends_files_are_read_once_per_context(self, tmp_path, monkeypatch):
+        # A run asks for its groups once per check pass and once per format
+        # round: the extends files are read on the first ask and kept in the
+        # context. A new context — a new run — reads them again.
+        doc = write_doc(tmp_path, "a.md", "x\n")
+        config = Config()
+        config.markdownlint.config = {"extends": ["base.json"]}
+        shims: list[str] = []
+
+        def fake_run_node(args, timeout):
+            shims.append(Path(args[0]).name)
+            requested = json.loads(Path(args[1]).read_text(encoding="utf-8"))["files"]
+            layers_of = {name: [{"name": name, "table": {"MD040": False}}] for name in requested}
+            return json.dumps({"files": layers_of})
+
+        monkeypatch.setattr(markdownlint, "run_node", fake_run_node)
+        for run in (1, 2):
+            context = make_context(tmp_path, config=config)
+            context.runtimes["markdownlint"] = tmp_path
+            for fix in (False, True, True):
+                (group,) = _config_groups([doc], context, fix=fix)
+                assert layers(group) == [("base.json", {"MD040": False}), GLOBAL]
+            assert shims == ["markdownlint_extends.mjs"] * run
 
     def test_global_table_reaches_the_group_in_check_mode(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "x\n")

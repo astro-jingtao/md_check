@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from md_check.config import Config
+from md_check.config import Config, MarkdownlintLayer
 from md_check.document.model import Document
 from md_check.finding import Finding
 
@@ -30,6 +30,11 @@ class CheckContext:
     runtimes : dict[str, Path]
         tool id to npm package install dir, filled by the orchestrator for
         every external tool it ensured (markdownlint, katex, mermaid).
+    markdownlint_extends : dict[str, list[MarkdownlintLayer]] | None
+        The markdownlint tables' extends files, by table name — the
+        markdownlint provider reads them on its first pass of the run and
+        keeps them here, since the format flow asks every round. None
+        until read.
     """
 
     config: Config
@@ -37,6 +42,7 @@ class CheckContext:
     notify: Callable[[str], None]
     cache_root: Path
     runtimes: dict[str, Path] = field(default_factory=dict)
+    markdownlint_extends: dict[str, list[MarkdownlintLayer]] | None = None
 
 
 class Provider(Protocol):
