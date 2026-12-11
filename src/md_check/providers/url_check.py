@@ -30,17 +30,16 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     """Check every http/https link in all documents for reachability.
 
     Documents run under their effective reference settings (global overlaid
-    by matching per-file sections): a document whose ``url_check`` is off
-    contributes nothing, and documents with different timeouts or method
-    lists are checked in their own group with its own client.
+    by matching per-file sections): a document whose ``url_unreachable`` rule
+    is off contributes nothing, and documents with different timeouts or
+    method lists are checked in their own group with its own client.
     """
     groups: dict[tuple[int, tuple[str, ...]], list[Document]] = {}
     for doc in docs:
-        reference = effective_reference(context.config, str(doc.path))
-        if not reference.url_check:
+        check = effective_reference(context.config, str(doc.path)).url_unreachable
+        if not check.enabled:
             continue
-        key = (reference.url.timeout_ms, tuple(reference.url.methods))
-        groups.setdefault(key, []).append(doc)
+        groups.setdefault((check.timeout_ms, tuple(check.methods)), []).append(doc)
     findings: list[Finding] = []
     for (timeout_ms, methods), group in groups.items():
         findings.extend(_check_group(group, context, timeout_ms, list(methods)))

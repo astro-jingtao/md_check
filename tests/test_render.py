@@ -8,7 +8,9 @@ silent.
 
 from __future__ import annotations
 
-from md_check.config import Config, PerFileRules, RenderOverrides
+import pytest
+
+from md_check.config import Config, PerFileRules
 from md_check.document import DollarMath
 from md_check.finding import Severity
 from md_check.providers import render
@@ -29,10 +31,50 @@ def rules_for(
 
 
 def latex_config(mode: str) -> Config:
-    """Config with one latex_delimiters mode — parse behavior is pinned explicitly."""
+    """Config with ``latex_delimiters`` at one mode — the parse behavior is pinned explicitly."""
     config = Config()
-    config.render.latex_delimiters = mode
+    config.render = {"latex_delimiters": {"mode": mode}}
     return config
+
+
+#: One document per render rule that flags exactly it.
+ONE_RULE_DOCUMENTS = [
+    ("fence_unclosed", "render.fence-unclosed", "```\nno closer\n"),
+    ("math_adjacency", "render.math-adjacency", "PESM$Callback 5$ tail\n"),
+    ("math_delimiters", "render.math-delimiters", "$$\na = b\n"),
+    ("latex_delimiters", "render.latex-delimiters", "\\(x\\)\n"),
+]
+
+
+def _findings(tmp_path, text: str, config: Config) -> list:
+    doc = write_doc(tmp_path, "a.md", text)
+    return render.check_documents([doc], make_context(tmp_path, config=config))
+
+
+class TestRuleSwitches:
+    """Each render rule is switched by its own key: off, its findings are gone
+    and every other rule's stay."""
+
+    @pytest.mark.parametrize(("key", "rule", "text"), ONE_RULE_DOCUMENTS)
+    def test_a_rule_switched_off_reports_nothing(self, tmp_path, key, rule, text):
+        assert {finding.rule for finding in _findings(tmp_path, text, Config())} == {rule}
+        config = Config()
+        config.render = {key: {"enabled": False}}
+        assert _findings(tmp_path, text, config) == []
+
+    def test_a_rule_switched_off_leaves_the_others_on(self, tmp_path):
+        off = {"latex_delimiters": {"enabled": False}}
+        text = "\\(x\\) then PESM$Callback 5$\n"
+        config = Config()
+        config.render = off
+        assert [finding.rule for finding in _findings(tmp_path, text, config)] == [
+            "render.math-adjacency"
+        ]
+
+
+def _findings(tmp_path, text: str, config: Config) -> list:
+    doc = write_doc(tmp_path, "a.md", text)
+    return render.check_documents([doc], make_context(tmp_path, config=config))
 
 
 class TestFenceClosing:
@@ -193,29 +235,25 @@ class TestMathDelimiterShapes:
 
 
 class TestLatexDelimiterModes:
-    def config(self, mode: str, per_file_mode: str | None = None) -> Config:
-        config = latex_config(mode)
-        if per_file_mode is not None:
-            config.per_file = {
-                "docs/*.md": PerFileRules(render=RenderOverrides(latex_delimiters=per_file_mode))
-            }
-        return config
-
     def test_parse_reports_unbalanced_shapes(self, tmp_path):
-        config = self.config("parse")
+        config = latex_config("parse")
         # \( … \) is math under parse, so unbalanced ends are defects.
         assert rules_for(tmp_path, R"\(x^2 text" + "\n", config) == [("render.latex-delimiters", 1)]
         assert rules_for(tmp_path, R"x\) text" + "\n", config) == [("render.latex-delimiters", 1)]
         assert rules_for(tmp_path, R"\[x" + "\n", config) == [("render.latex-delimiters", 1)]
 
-    def test_ignore_treats_delimiters_as_plain_text(self, tmp_path):
-        config = self.config("ignore")
-        assert rules_for(tmp_path, R"\(x^2 text" + "\n", config) == []
-        assert rules_for(tmp_path, R"x\) and \] stray" + "\n", config) == []
-        assert rules_for(tmp_path, R"fine \(a\) pair" + "\n", config) == []
+    def test_an_off_rule_reports_nothing_whatever_the_mode(self, tmp_path):
+        # An off rule reports nothing whatever the mode: under `forbid` the
+        # delimiters are plain text, under `parse` they are math for KaTeX
+        # (`render.math-invalid`) alone.
+        for mode in ("forbid", "parse"):
+            config = Config()
+            config.render = {"latex_delimiters": {"enabled": False, "mode": mode}}
+            assert rules_for(tmp_path, R"\(x^2 text" + "\n", config) == []
+            assert rules_for(tmp_path, R"see \(x\) and \[y\]" + "\n", config) == []
 
     def test_forbid_flags_every_occurrence_with_columns(self, tmp_path):
-        config = self.config("forbid")
+        config = latex_config("forbid")
         doc = write_doc(tmp_path, "a.md", R"see \(x\) and \[y\]" + "\n")
         findings = render.check_documents([doc], make_context(tmp_path, config=config))
         # Columns anchor at the backslash that starts each delimiter.
@@ -229,22 +267,27 @@ class TestLatexDelimiterModes:
 
     def test_forbid_leaves_masked_delimiters_alone(self, tmp_path):
         # Code spans and inline math are masked: only prose delimiters count.
-        config = self.config("forbid")
+        config = latex_config("forbid")
         assert rules_for(tmp_path, "run `\\(x\\)` and $\\(y$ ok\n", config) == []
 
     def test_double_backslash_not_a_delimiter_in_any_mode(self, tmp_path):
-        for mode in ("parse", "ignore", "forbid"):
-            assert rules_for(tmp_path, R"literal \\(paren" + "\n", self.config(mode)) == []
+        for mode in ("parse", "forbid"):
+            assert rules_for(tmp_path, R"literal \\(paren" + "\n", latex_config(mode)) == []
 
-    def test_per_file_mode_overrides_global(self, tmp_path):
+    def test_per_file_turns_the_rule_back_on_at_its_own_mode(self, tmp_path):
         # Glob spelling matches the absolute temp path (leading * crosses /).
-        config = self.config("ignore", per_file_mode="parse")
+        config = Config()
+        config.render = {"latex_delimiters": {"enabled": False}}
         config.per_file = {
-            "*docs/*.md": PerFileRules(render=RenderOverrides(latex_delimiters="parse"))
+            "*docs/*.md": PerFileRules(
+                render={"latex_delimiters": {"enabled": True, "mode": "parse"}}
+            )
         }
         doc = write_doc(tmp_path, "docs/a.md", R"\(x^2 text" + "\n")
         findings = render.check_documents([doc], make_context(tmp_path, config=config))
         assert [(f.rule, f.line) for f in findings] == [("render.latex-delimiters", 1)]
+        other = write_doc(tmp_path, "other.md", R"\(x^2 text" + "\n")
+        assert render.check_documents([other], make_context(tmp_path, config=config)) == []
 
 
 class TestLatexSpanExtraction:

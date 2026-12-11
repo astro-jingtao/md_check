@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import fields
 from pathlib import Path
 import re
 
@@ -11,19 +12,23 @@ from md_check import schema
 from md_check.config import (
     Config,
     ConfigError,
-    ContentOverrides,
+    EncodingMismatch,
+    ForbiddenWord,
     ForbiddenWordGroup,
+    FrontmatterDialect,
+    FrontmatterMissingKey,
+    ImageAltShort,
+    LatexDelimiters,
+    LineEndingMismatch,
     LintConfig,
     LintOverrides,
     MarkdownlintConfig,
     MarkdownlintLayer,
     MarkdownlintOverrides,
     PerFileRules,
-    ReferenceOverrides,
-    RenderConfig,
-    RenderOverrides,
     RequiredTitle,
-    UrlOverrides,
+    RequiredTitleRule,
+    UrlUnreachable,
     apply_lint_handling,
     check_markdownlint_table,
     effective_content,
@@ -33,13 +38,33 @@ from md_check.config import (
     load_config,
     markdownlint_layers,
     markdownlint_tables,
+    merged,
 )
 from md_check.document import DollarMath
 from md_check.finding import Finding, Severity
 from md_check.languages import LanguageEntry
 
+DOCS = Path(__file__).resolve().parents[1] / "docs"
+EXAMPLE = DOCS / "md-check.example.toml"
 
-def load(tmp_path, toml_text: str):
+#: The settings class of each own rule that takes options: its fields are the
+#: rule's default tree — a new option in the table is a new field here.
+SETTINGS_CLASSES = {
+    "render.latex-delimiters": LatexDelimiters,
+    "reference.url-unreachable": UrlUnreachable,
+    "content.forbidden-word": ForbiddenWord,
+    "content.image-alt-short": ImageAltShort,
+    "content.frontmatter-dialect": FrontmatterDialect,
+    "content.frontmatter-missing-key": FrontmatterMissingKey,
+    "content.required-title": RequiredTitleRule,
+    "content.encoding-mismatch": EncodingMismatch,
+    "content.line-ending-mismatch": LineEndingMismatch,
+}
+
+AREAS = ("render", "reference", "content")
+
+
+def load(tmp_path, toml_text: str) -> Config:
     """Load config text written into a temp file."""
     path = tmp_path / ".md-check.toml"
     path.write_text(toml_text, encoding="utf-8")
@@ -51,20 +76,24 @@ def make(rule: str, severity: Severity = Severity.WARN, line: int = 1, file: str
     return Finding(file=file, line=line, severity=severity, rule=rule, message="m")
 
 
+def key_of(rule_id: str) -> schema.Key:
+    """The table's key that configures ``rule_id``."""
+    section, name = schema.OWN_RULE_KEYS[rule_id]
+    return next(key for key in schema.SECTIONS[section].keys if key.name == name)
+
+
 class TestDefaults:
-    def test_empty_file_gives_defaults(self, tmp_path):
+    def test_empty_file_gives_the_table_defaults(self, tmp_path):
         config = load(tmp_path, "")
-        assert config.render.math_engine is True
-        assert config.render.mermaid_engine is True
-        assert config.render.latex_delimiters == "forbid"
+        assert (config.render, config.reference, config.content) == ({}, {}, {})
+        for area in AREAS:
+            assert merged(config, area, "a.md") == schema.defaults(area)
+        assert effective_render(config, "a.md") == effective_render(Config(), "a.md")
         assert config.lint.select == ["all"]
         assert config.markdownlint.config == {}
-        assert config.reference.url_check is True
         assert config.runtime.auto_download is True
         assert config.format.would_format == []
         assert config.format.not_format == []
-        assert config.content.forbidden_words == []
-        assert config.content.cjk_latin_spacing is True
         assert config.lint.select == ["all"]
         assert config.lint.ignore == []
         assert config.lint.severity == {}
@@ -76,77 +105,212 @@ class TestDefaults:
             load_config(tmp_path / "absent.toml")
 
 
-class TestRenderSection:
-    def test_math_grammar_keys_round_trip(self, tmp_path):
+class TestRuleKeys:
+    """Every own rule is one key of its family's table: ``true``, ``false``,
+    or a table of ``enabled`` and the rule's options."""
+
+    @pytest.mark.parametrize("written", [True, False])
+    def test_every_rule_key_takes_true_or_false(self, tmp_path, written):
+        spelling = "true" if written else "false"
+        for rule_id, (section, name) in schema.OWN_RULE_KEYS.items():
+            if section not in AREAS:
+                continue
+            config = load(tmp_path, f"[global.{section}]\n{name} = {spelling}\n")
+            assert getattr(config, section) == {name: {"enabled": written}}, rule_id
+
+    def test_a_rules_table_carries_its_state_and_its_options(self, tmp_path):
         config = load(
             tmp_path,
-            "[global.render]\nmath_allow_space = true\n"
-            'math_allow_digits = true\nmath_inline_double_dollar = "single"\n',
+            '[global.render]\nlatex_delimiters = { enabled = false, mode = "parse" }\n',
         )
-        assert config.render.math_allow_space is True
-        assert config.render.math_allow_digits is True
-        assert config.render.math_inline_double_dollar == "single"
-        assert config.render.dollar_math() == DollarMath(
+        assert config.render == {"latex_delimiters": {"enabled": False, "mode": "parse"}}
+        assert effective_render(config, "a.md").latex_delimiters == LatexDelimiters(False, "parse")
+
+    def test_an_option_left_out_keeps_its_default(self, tmp_path):
+        # Only the mode is written: the rule stays on, as an absent key leaves it.
+        config = load(tmp_path, '[global.render]\nlatex_delimiters = { mode = "parse" }\n')
+        assert config.render == {"latex_delimiters": {"mode": "parse"}}
+        assert effective_render(config, "a.md").latex_delimiters == LatexDelimiters(True, "parse")
+
+    def test_only_the_state_written_leaves_the_options(self, tmp_path):
+        config = load(tmp_path, "[global.reference]\nurl_unreachable = false\n")
+        reference = effective_reference(config, "a.md")
+        assert reference.url_unreachable == UrlUnreachable(False, 10000, ["head", "get"])
+        assert reference.link_missing is True
+
+    def test_the_same_setting_as_a_sub_table(self, tmp_path):
+        config = load(tmp_path, "[global.reference.url_unreachable]\ntimeout_ms = 5000\n")
+        assert config.reference == {"url_unreachable": {"timeout_ms": 5000}}
+
+    def test_every_rule_with_options_has_its_settings_class_mirroring_the_table(self):
+        with_options = {rule_id for rule_id in schema.OWN_RULES if key_of(rule_id).options}
+        assert with_options == set(SETTINGS_CLASSES)
+        for rule_id, settings_class in SETTINGS_CLASSES.items():
+            section, name = schema.OWN_RULE_KEYS[rule_id]
+            assert set(schema.default(section, name)) == {
+                field.name for field in fields(settings_class)
+            }, rule_id
+
+    def test_the_frontmatter_dialect_is_declared_once(self, tmp_path):
+        # The declared dialect is `frontmatter_dialect.format`; the option
+        # key of the old spelling is gone.
+        config = load(tmp_path, '[global.content]\nfrontmatter_dialect = { format = "toml" }\n')
+        dialect = effective_content(config, "a.md").frontmatter_dialect
+        assert dialect == FrontmatterDialect(True, "toml")
+        with pytest.raises(ConfigError, match=r"unknown keys \['frontmatter_format'\]"):
+            load(tmp_path, '[global.content]\nfrontmatter_format = "toml"\n')
+
+    def test_storage_conventions_are_the_rules_own_options(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[global.content]\nencoding_mismatch = { expected = "utf-8" }\n'
+            'line_ending_mismatch = { enabled = false, expected = "lf" }\n',
+        )
+        content = effective_content(config, "a.md")
+        assert content.encoding_mismatch == EncodingMismatch(True, "utf-8")
+        assert content.line_ending_mismatch == LineEndingMismatch(False, "lf")
+        # The old spellings are plain unknown keys: no key was released under them.
+        for old in ("encoding", "line_ending"):
+            with pytest.raises(ConfigError, match=rf"unknown keys \['{old}'\]"):
+                load(tmp_path, f'[global.content]\n{old} = "lf"\n')
+
+    def test_per_file_writes_onto_the_global_table_field_by_field(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[global.render]\nlatex_delimiters = { enabled = false, mode = "parse" }\n'
+            '[per-file."docs/*.md".render]\nlatex_delimiters = { enabled = true }\n',
+        )
+        docs = effective_render(config, "docs/a.md").latex_delimiters
+        other = effective_render(config, "other.md").latex_delimiters
+        assert (docs, other) == (LatexDelimiters(True, "parse"), LatexDelimiters(False, "parse"))
+
+    def test_a_later_per_file_table_writes_on_the_earlier_one(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[per-file."docs/*.md".render]\nlatex_delimiters = { mode = "parse" }\n'
+            '[per-file."docs/keep/*.md".render]\nlatex_delimiters = false\n',
+        )
+        assert effective_render(config, "docs/keep/a.md").latex_delimiters == LatexDelimiters(
+            False, "parse"
+        )
+        assert effective_render(config, "docs/other.md").latex_delimiters == LatexDelimiters(
+            True, "parse"
+        )
+        assert effective_render(config, "a.md").latex_delimiters == LatexDelimiters(True, "forbid")
+
+    @pytest.mark.parametrize("value", [3, '"forbid"', ["forbid"]])
+    def test_a_rule_takes_a_state_or_a_table(self, tmp_path, value):
+        # A rule with options: a value that is none of its three spellings.
+        with pytest.raises(ConfigError, match="must be true, false, or a table of enabled"):
+            load(tmp_path, f"[global.render]\nlatex_delimiters = {value}\n")
+        # A rule without options takes a state alone.
+        with pytest.raises(ConfigError, match=r"must be true or false, not "):
+            load(tmp_path, f"[global.render]\nmath_invalid = {value}\n")
+
+    def test_an_option_naming_nothing_is_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match=r"unknown keys \['mde'\] \(allowed: enabled, mode\)"):
+            load(tmp_path, '[global.render]\nlatex_delimiters = { mde = "parse" }\n')
+
+    def test_the_state_must_be_a_boolean(self, tmp_path):
+        with pytest.raises(ConfigError, match=r"latex_delimiters\.enabled must be a boolean"):
+            load(tmp_path, "[global.render]\nlatex_delimiters = { enabled = 1 }\n")
+
+    def test_an_option_outside_its_allowed_values_is_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match=r"'ignore' is not one of \['forbid', 'parse'\]"):
+            load(tmp_path, '[global.render]\nlatex_delimiters = { mode = "ignore" }\n')
+        with pytest.raises(ConfigError, match=r"latex_delimiters\.mode: 'ignore' is not one of"):
+            load(tmp_path, '[per-file."x.md".render]\nlatex_delimiters = { mode = "ignore" }\n')
+
+    def test_option_errors_name_the_key_and_the_option(self, tmp_path):
+        # An option's errors read like a plain key's, under the rule's key.
+        with pytest.raises(ConfigError, match=r"url_unreachable\.timeout_ms must be an integer"):
+            load(tmp_path, '[global.reference]\nurl_unreachable = { timeout_ms = "5" }\n')
+        with pytest.raises(ConfigError, match=r"url_unreachable\.methods must not be empty"):
+            load(tmp_path, "[global.reference]\nurl_unreachable = { methods = [] }\n")
+        with pytest.raises(
+            ConfigError, match=r"url_unreachable\.methods: unknown methods \['post'\]"
+        ):
+            load(tmp_path, "[global.reference]\nurl_unreachable = { methods = ['post'] }\n")
+        with pytest.raises(ConfigError, match=r"image_alt_short\.min_length must be >= 0"):
+            load(tmp_path, "[global.content]\nimage_alt_short = { min_length = -1 }\n")
+        with pytest.raises(ConfigError, match=r"per-file.\"x\.md\"\.content\.image_alt_short"):
+            load(tmp_path, '[per-file."x.md".content]\nimage_alt_short = { min_length = -1 }\n')
+
+
+class TestDollarMath:
+    """``dollar_math`` is a setting no rule owns: the inline ``$`` pairing
+    grammar, for every rule."""
+
+    def test_the_grammar_keys_round_trip(self, tmp_path):
+        config = load(
+            tmp_path,
+            "[global.render]\ndollar_math = { allow_space = true, allow_digits = true, "
+            'inline_double_dollar = "single" }\n',
+        )
+        assert config.render == {
+            "dollar_math": {
+                "allow_space": True,
+                "allow_digits": True,
+                "inline_double_dollar": "single",
+            }
+        }
+        assert effective_render(config, "a.md").dollar_math == DollarMath(
             allow_space=True, allow_digits=True, double_display=False
         )
 
     def test_inline_double_dollar_defaults_to_display(self, tmp_path):
         # No render section at all: $$x$$ is one display span, not a
         # literal-dollar sandwich around single-dollar math.
-        assert load(tmp_path, "").render.dollar_math() == DollarMath(double_display=True)
+        assert load(tmp_path, "").render == {}
+        assert effective_render(Config(), "a.md").dollar_math == DollarMath(double_display=True)
 
-    def test_math_inline_double_dollar_rejects_unknown_mode(self, tmp_path):
-        with pytest.raises(ConfigError, match=r"math_inline_double_dollar.*not one of"):
-            load(tmp_path, '[global.render]\nmath_inline_double_dollar = "both"\n')
+    def test_a_key_left_out_keeps_its_default(self, tmp_path):
+        config = load(tmp_path, "[global.render]\ndollar_math = { allow_digits = false }\n")
+        assert effective_render(config, "a.md").dollar_math == DollarMath(allow_digits=False)
 
     def test_pre_rename_spelling_is_a_plain_unknown_key(self, tmp_path):
         # No key was ever released, so no spelling gets a rename hint: the
         # old name is rejected as unknown like any typo, globally and per-file.
-        with pytest.raises(ConfigError, match=r"unknown keys \['math_double_dollar'\]"):
-            load(tmp_path, '[global.render]\nmath_double_dollar = "single"\n')
-        with pytest.raises(ConfigError, match=r"unknown keys \['math_double_dollar'\]"):
-            load(tmp_path, '[per-file."docs/*.md".render]\nmath_double_dollar = "single"\n')
+        for where in ("global", 'per-file."docs/*.md"'):
+            with pytest.raises(ConfigError, match=r"unknown keys \['math_double_dollar'\]"):
+                load(tmp_path, f'[{where}.render]\nmath_double_dollar = "single"\n')
 
-    def test_math_keys_must_be_bools(self, tmp_path):
-        with pytest.raises(ConfigError, match="math_allow_space must be a boolean"):
-            load(tmp_path, "[global.render]\nmath_allow_space = 1\n")
+    def test_inline_double_dollar_rejects_unknown_mode(self, tmp_path):
+        with pytest.raises(
+            ConfigError, match=r"dollar_math\.inline_double_dollar: 'both' is not one of"
+        ):
+            load(tmp_path, '[global.render]\ndollar_math = { inline_double_dollar = "both" }\n')
 
-    def test_math_grammar_keys_per_file(self, tmp_path):
+    def test_the_keys_must_be_of_their_kind(self, tmp_path):
+        with pytest.raises(ConfigError, match=r"dollar_math\.allow_space must be a boolean"):
+            load(tmp_path, "[global.render]\ndollar_math = { allow_space = 1 }\n")
+        with pytest.raises(ConfigError, match=r"dollar_math: must be a table, not a boolean"):
+            load(tmp_path, "[global.render]\ndollar_math = true\n")
+        with pytest.raises(ConfigError, match=r"dollar_math: unknown keys \['space'\] \(allowed: "):
+            load(tmp_path, "[global.render]\ndollar_math = { space = true }\n")
+
+    def test_grammar_keys_per_file(self, tmp_path):
         config = load(
             tmp_path,
-            '[per-file."docs/*.md".render]\nmath_inline_double_dollar = "single"\n'
-            "math_allow_digits = true\n",
+            '[per-file."docs/*.md".render]\ndollar_math = { inline_double_dollar = "single", '
+            "allow_digits = true }\n",
         )
-        effective = effective_render(config, "docs/a.md")
-        other = effective_render(config, "other.md")
-        assert effective.dollar_math() == DollarMath(allow_digits=True, double_display=False)
-        assert other.dollar_math() == DollarMath()
+        effective = effective_render(config, "docs/a.md").dollar_math
+        other = effective_render(config, "other.md").dollar_math
+        assert effective == DollarMath(allow_digits=True, double_display=False)
+        assert other == DollarMath()
 
 
 class TestContentSection:
-    def test_directive_misplaced_defaults_on(self, tmp_path):
-        config = load(tmp_path, "")
-        assert config.content.directive_misplaced is True
-        assert effective_content(config, "a.md").directive_misplaced is True
-
-    def test_directive_misplaced_global_and_per_file(self, tmp_path):
-        config = load(
-            tmp_path,
-            "[global.content]\ndirective_misplaced = false\n"
-            '[per-file."docs/*.md".content]\ndirective_misplaced = true\n',
-        )
-        assert config.content.directive_misplaced is False
-        assert effective_content(config, "docs/a.md").directive_misplaced is True
-        assert effective_content(config, "other.md").directive_misplaced is False
-
-    def test_directive_misplaced_must_be_bool(self, tmp_path):
-        with pytest.raises(ConfigError, match="directive_misplaced must be a boolean"):
-            load(tmp_path, "[global.content]\ndirective_misplaced = 1\n")
-
-    def test_paragraph_multiline_defaults_off(self, tmp_path):
-        config = load(tmp_path, "")
-        assert config.content.paragraph_multiline is False
-        assert effective_content(config, "a.md").paragraph_multiline is False
+    def test_every_content_rule_defaults_on_but_paragraph_multiline(self, tmp_path):
+        content = effective_content(Config(), "a.md")
+        states = {
+            rule_id: getattr(content, key_of(rule_id).name)
+            for rule_id in schema.OWN_RULES_BY_LAYER["content"]
+        }
+        off = [rule_id for rule_id, state in states.items() if state is False]
+        assert off == ["content.paragraph-multiline"]
+        assert all(state is not None for state in states.values())
 
     def test_paragraph_multiline_global_and_per_file(self, tmp_path):
         config = load(
@@ -154,52 +318,58 @@ class TestContentSection:
             "[global.content]\nparagraph_multiline = true\n"
             '[per-file."legacy/*.md".content]\nparagraph_multiline = false\n',
         )
+        assert config.content == {"paragraph_multiline": {"enabled": True}}
         assert effective_content(config, "docs/a.md").paragraph_multiline is True
         assert effective_content(config, "legacy/a.md").paragraph_multiline is False
 
-    def test_paragraph_multiline_must_be_bool(self, tmp_path):
-        with pytest.raises(ConfigError, match="paragraph_multiline must be a boolean"):
+    def test_a_rule_state_must_be_a_boolean(self, tmp_path):
+        with pytest.raises(
+            ConfigError, match=r"paragraph_multiline: must be true or false, not a string"
+        ):
             load(tmp_path, '[global.content]\nparagraph_multiline = "yes"\n')
+        with pytest.raises(
+            ConfigError, match=r"directive_misplaced: must be true or false, not an integer"
+        ):
+            load(tmp_path, "[global.content]\ndirective_misplaced = 1\n")
 
-    def test_storage_conventions_default_to_any(self, tmp_path):
-        # An absent key is the value "*": any encoding, any line ending.
-        config = load(tmp_path, "")
-        assert (config.content.encoding, config.content.line_ending) == ("*", "*")
-        effective = effective_content(config, "a.md")
-        assert (effective.encoding, effective.line_ending) == ("*", "*")
+    def test_forbidden_word_takes_its_ban_under_its_key(self, tmp_path):
+        config = load(tmp_path, '[global.content]\nforbidden_word = { ban = ["TODO"] }\n')
+        assert config.content == {"forbidden_word": {"ban": [ForbiddenWordGroup(words=("TODO",))]}}
+        assert effective_content(config, "a.md").forbidden_word == ForbiddenWord(
+            True, [ForbiddenWordGroup(words=("TODO",))]
+        )
+        # The rule off: the ban stays what it is and nothing is reported.
+        config = load(tmp_path, "[global.content]\nforbidden_word = false\n")
+        assert effective_content(config, "a.md").forbidden_word == ForbiddenWord(False, [])
 
-    def test_star_round_trips_as_the_any_convention(self, tmp_path):
-        config = load(tmp_path, '[global.content]\nencoding = "*"\nline_ending = "*"\n')
-        assert (config.content.encoding, config.content.line_ending) == ("*", "*")
+    def test_image_alt_short_takes_its_length_under_its_key(self, tmp_path):
+        config = load(tmp_path, "[global.content]\nimage_alt_short = { min_length = 4 }\n")
+        assert effective_content(config, "a.md").image_alt_short == ImageAltShort(True, 4)
 
-    def test_storage_conventions_round_trip_and_scope_per_file(self, tmp_path):
+    def test_frontmatter_missing_key_takes_its_keys_under_its_key(self, tmp_path):
+        config = load(
+            tmp_path, '[global.content]\nfrontmatter_missing_key = { required = ["title"] }\n'
+        )
+        assert effective_content(config, "a.md").frontmatter_missing_key == FrontmatterMissingKey(
+            True, ["title"]
+        )
+
+    def test_required_title_takes_its_headings_under_its_key(self, tmp_path):
         config = load(
             tmp_path,
-            '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
-            '[per-file."legacy/*.md".content]\nline_ending = "crlf"\n',
+            '[global.content]\nrequired_title = { headings = [{ title = "Usage", level = 2 }] }\n',
         )
-        assert (config.content.encoding, config.content.line_ending) == ("utf-8", "lf")
-        legacy = effective_content(config, "legacy/a.md")
-        assert (legacy.encoding, legacy.line_ending) == ("utf-8", "crlf")
-        assert effective_content(config, "other.md").line_ending == "lf"
-
-    @pytest.mark.parametrize(
-        "value",
-        [
-            "utf-8",
-            "utf-16-le",
-            "utf-16-be",
-            "utf-32-le",
-            "utf-32-be",
-            "utf-8-bom",
-            "utf-16-le-bom",
-            "utf-16-be-bom",
-            "utf-32-le-bom",
-            "utf-32-be-bom",
-        ],
-    )
-    def test_every_marked_and_mark_less_utf_spelling_is_a_convention(self, tmp_path, value):
-        assert load(tmp_path, f'[global.content]\nencoding = "{value}"\n').content.encoding == value
+        assert effective_content(config, "a.md").required_title == RequiredTitleRule(
+            True, [RequiredTitle("Usage", 2)]
+        )
+        config = load(
+            tmp_path,
+            '[[global.content.required_title.headings]]\ntitle = "Usage"\nlevel = 2\n'
+            'parent = "Guide"\n',
+        )
+        assert effective_content(config, "a.md").required_title == RequiredTitleRule(
+            True, [RequiredTitle("Usage", 2, "Guide")]
+        )
 
     @pytest.mark.parametrize(
         ("written", "canonical"),
@@ -217,20 +387,37 @@ class TestContentSection:
     def test_any_text_encoding_is_a_convention_under_its_canonical_name(
         self, tmp_path, written, canonical
     ):
-        config = load(tmp_path, f'[global.content]\nencoding = "{written}"\n')
-        assert config.content.encoding == canonical
-
-    @pytest.mark.parametrize("value", ["lf", "crlf", "cr", "*"])
-    def test_every_line_ending_is_a_valid_convention(self, tmp_path, value):
-        assert (
-            load(tmp_path, f'[global.content]\nline_ending = "{value}"\n').content.line_ending
-            == value
+        config = load(
+            tmp_path, f'[global.content]\nencoding_mismatch = {{ expected = "{written}" }}\n'
+        )
+        assert effective_content(config, "a.md").encoding_mismatch == EncodingMismatch(
+            True, canonical
         )
 
-    def test_read_encodings_default_to_utf8(self, tmp_path):
-        config = load(tmp_path, "")
-        assert config.content.read_encodings == ["utf-8"]
-        assert effective_content(config, "a.md").read_encodings == ["utf-8"]
+    @pytest.mark.parametrize("value", ["lf", "crlf", "cr", "git", "*"])
+    def test_every_line_ending_is_a_valid_convention(self, tmp_path, value):
+        config = load(
+            tmp_path, f'[global.content]\nline_ending_mismatch = {{ expected = "{value}" }}\n'
+        )
+        assert effective_content(config, "a.md").line_ending_mismatch == LineEndingMismatch(
+            True, value
+        )
+
+    def test_storage_conventions_round_trip_and_scope_per_file(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[global.content]\nencoding_mismatch = { expected = "utf-8" }\n'
+            'line_ending_mismatch = { expected = "lf" }\n'
+            '[per-file."legacy/*.md".content.line_ending_mismatch]\nexpected = "crlf"\n',
+        )
+        legacy = effective_content(config, "legacy/a.md")
+        assert (legacy.encoding_mismatch, legacy.line_ending_mismatch) == (
+            EncodingMismatch(True, "utf-8"),
+            LineEndingMismatch(True, "crlf"),
+        )
+        assert effective_content(config, "other.md").line_ending_mismatch == LineEndingMismatch(
+            True, "lf"
+        )
 
     def test_read_encodings_round_trip_canonicalized_and_per_file(self, tmp_path):
         config = load(
@@ -238,7 +425,7 @@ class TestContentSection:
             '[global.content]\nread_encodings = ["utf-8", "GBK"]\n'
             '[per-file."legacy/*.md".content]\nread_encodings = ["gbk"]\n',
         )
-        assert config.content.read_encodings == ["utf-8", "gbk"]
+        assert config.content == {"read_encodings": ["utf-8", "gbk"]}
         assert effective_content(config, "legacy/a.md").read_encodings == ["gbk"]
         assert effective_content(config, "other.md").read_encodings == ["utf-8", "gbk"]
 
@@ -275,35 +462,19 @@ class TestFormatSection:
             load(tmp_path, '[format]\nwould_format = ["all", "MD010"]\n')
 
 
-class TestFrontmatterFormatKey:
-    def test_declared_dialect_round_trips(self, tmp_path):
-        config = load(tmp_path, '[global.content.frontmatter]\nformat = "toml"\n')
-        assert config.content.frontmatter.format == "toml"
-
-    def test_unknown_dialect_is_rejected(self, tmp_path):
-        with pytest.raises(ConfigError, match=r"frontmatter\.format"):
-            load(tmp_path, '[global.content.frontmatter]\nformat = "xml"\n')
-
-    def test_per_file_override_scopes_the_dialect(self, tmp_path):
-        config = load(tmp_path, '[per-file."docs/*.md".content.frontmatter]\nformat = "json"\n')
-        assert effective_content(config, "docs/a.md").frontmatter.format == "json"
-        assert effective_content(config, "other.md").frontmatter.format == "yaml"
-
-
 class TestValidValues:
     def test_full_config_round_trips(self, tmp_path):
         config = load(
             tmp_path,
             """
 [global.render]
-math_engine = false
-mermaid_engine = false
+math_invalid = false
+mermaid_invalid = false
+latex_delimiters = { mode = "parse" }
+dollar_math = { allow_space = true }
 
 [global.reference]
-url_check = false
-[global.reference.url]
-timeout_ms = 5000
-methods = ["get"]
+url_unreachable = { timeout_ms = 5000, methods = ["get"] }
 
 [runtime]
 auto_download = false
@@ -314,16 +485,11 @@ proxy = "http://127.0.0.1:10800"
 exclude = ["inbox"]
 
 [global.content]
-forbidden_words = ["TODO", "FIXME"]
-alt_min_length = 4
-[global.content.frontmatter]
-required = ["title"]
-[[global.content.required_titles]]
-title = "Usage"
-level = 2
-parent = "Guide"
-[[global.content.required_titles]]
-title = "License"
+forbidden_word = { ban = ["TODO", "FIXME"] }
+image_alt_short = { min_length = 4 }
+frontmatter_dialect = { format = "toml" }
+frontmatter_missing_key = { required = ["title"] }
+required_title = { headings = [{ title = "Usage", level = 2, parent = "Guide" }, { title = "License" }] }
 
 [global.lint]
 select = ["all"]
@@ -339,29 +505,28 @@ ignore = ["MD013", "content.forbidden-word"]
 [per-file."CHANGELOG.md".markdownlint]
 MD013 = { line_length = 120 }
 [per-file."docs/guides/*.md".content]
-required_titles = [{ title = "Usage", level = 2 }]
-forbidden_words = ["WIP"]
+required_title = { headings = [{ title = "Usage", level = 2 }] }
+forbidden_word = { ban = ["WIP"] }
 [per-file."inbox/*.md".render]
-math_engine = false
+math_invalid = false
 [per-file."CHANGELOG.md".reference]
-url_check = false
+url_unreachable = false
 """,
         )
-        assert config.render.math_engine is False
+        assert config.render == {
+            "math_invalid": {"enabled": False},
+            "mermaid_invalid": {"enabled": False},
+            "latex_delimiters": {"mode": "parse"},
+            "dollar_math": {"allow_space": True},
+        }
+        assert config.reference == {"url_unreachable": {"timeout_ms": 5000, "methods": ["get"]}}
         assert config.markdownlint.config["extends"].endswith("rules.jsonc")
         assert config.markdownlint.custom_rules == [
             (tmp_path / "rules" / "own.mjs").resolve().as_posix()
         ]
         assert config.markdownlint.module_paths == []
-        assert config.reference.url.methods == ["get"]
         assert config.runtime.npm_registry == "https://registry.npmmirror.com"
         assert config.files.exclude == ["inbox"]
-        assert config.content.alt_min_length == 4
-        assert config.content.frontmatter.required == ["title"]
-        assert config.content.required_titles == [
-            RequiredTitle(title="Usage", level=2, parent="Guide"),
-            RequiredTitle(title="License"),
-        ]
         assert config.lint.select == ["all"]
         assert config.lint.ignore == ["MD013", "content.forbidden-word"]
         assert config.lint.severity == {"reference.anchor-missing": "error"}
@@ -371,24 +536,27 @@ url_check = false
             ),
             "CHANGELOG.md": PerFileRules(
                 markdownlint=MarkdownlintOverrides(config={"MD013": {"line_length": 120}}),
-                reference=ReferenceOverrides(url_check=False),
+                reference={"url_unreachable": {"enabled": False}},
             ),
             "docs/guides/*.md": PerFileRules(
-                content=ContentOverrides(
-                    required_titles=[RequiredTitle(title="Usage", level=2)],
-                    forbidden_words=[ForbiddenWordGroup(words=("WIP",))],
-                )
+                content={
+                    "required_title": {"headings": [RequiredTitle("Usage", 2)]},
+                    "forbidden_word": {"ban": [ForbiddenWordGroup(words=("WIP",))]},
+                }
             ),
-            "inbox/*.md": PerFileRules(render=RenderOverrides(math_engine=False)),
+            "inbox/*.md": PerFileRules(render={"math_invalid": {"enabled": False}}),
         }
+        guides = effective_content(config, "docs/guides/a.md")
+        assert guides.forbidden_word == ForbiddenWord(True, [ForbiddenWordGroup(words=("WIP",))])
+        assert guides.image_alt_short == ImageAltShort(True, 4)
+        assert guides.frontmatter_dialect == FrontmatterDialect(True, "toml")
 
 
 class TestLintSelection:
     def test_select_narrows_and_default_is_all(self, tmp_path):
         config = load(tmp_path, '[global.lint]\nselect = ["content", "render.fence-unclosed"]\n')
         assert config.lint.select == ["content", "render.fence-unclosed"]
-        default = load(tmp_path, "")
-        assert default.lint.select == ["all"]
+        assert load(tmp_path, "").lint.select == ["all"]
 
     def test_ignore_without_select_keeps_all(self, tmp_path):
         config = load(tmp_path, '[global.lint]\nignore = ["markdownlint"]\n')
@@ -419,24 +587,44 @@ class TestLintSelection:
 
 class TestExampleFile:
     def test_shipped_example_loads_and_covers_every_area(self):
-        example = Path(__file__).resolve().parents[1] / "docs" / "md-check.example.toml"
-        config = load_config(example)
+        config = load_config(EXAMPLE)
         assert config.runtime.auto_download is True
         assert config.files.exclude == ["inbox", "drafts/*.md"]
-        assert (config.render.math_engine, config.render.mermaid_engine) == (True, True)
-        assert config.render.latex_delimiters == "forbid"
-        assert config.reference.url_check is True
-        assert config.reference.url.methods == ["head", "get"]
-        assert config.content.forbidden_words == [
-            ForbiddenWordGroup(words=("TODO",)),
-            ForbiddenWordGroup(words=(), patterns=("WIP-\\d+",)),
-            ForbiddenWordGroup(words=("FIXME", "HACK"), title="Release notes"),
-            ForbiddenWordGroup(words=("XXX",), message="placeholder XXX must be resolved"),
-            ForbiddenWordGroup(languages=(LanguageEntry(("EN", "LA", "ZH"), True),)),
-            ForbiddenWordGroup(languages=(LanguageEntry(("EN",), False),), title="Glossary"),
-        ]
-        assert config.content.frontmatter.required == ["title"]
-        assert config.content.required_titles == [RequiredTitle(title="Usage", level=2)]
+        render = effective_render(config, "docs/generated/a.md")
+        assert (render.math_invalid, render.mermaid_invalid) == (False, False)
+        assert render.latex_delimiters == LatexDelimiters(True, "forbid")
+        assert effective_render(config, "a.md").math_invalid is True
+        assert effective_reference(config, "CHANGELOG.md").url_unreachable.enabled is False
+        assert effective_reference(config, "a.md").url_unreachable == UrlUnreachable(
+            True, 10000, ["head", "get"]
+        )
+        assert effective_reference(config, "docs/links/a.md").url_unreachable == UrlUnreachable(
+            True, 30000, ["get"]
+        )
+        content = effective_content(config, "a.md")
+        assert content.forbidden_word == ForbiddenWord(
+            True,
+            [
+                ForbiddenWordGroup(words=("TODO",)),
+                ForbiddenWordGroup(patterns=("WIP-\\d+",)),
+                ForbiddenWordGroup(words=("FIXME", "HACK"), title="Release notes"),
+                ForbiddenWordGroup(words=("XXX",), message="placeholder XXX must be resolved"),
+                ForbiddenWordGroup(languages=(LanguageEntry(("EN", "LA", "ZH"), True),)),
+                ForbiddenWordGroup(languages=(LanguageEntry(("EN",), False),), title="Glossary"),
+            ],
+        )
+        assert content.required_title == RequiredTitleRule(True, [RequiredTitle("Usage", 2)])
+        assert content.frontmatter_dialect == FrontmatterDialect(True, "yaml")
+        assert content.frontmatter_missing_key == FrontmatterMissingKey(True, ["title"])
+        assert content.image_alt_short == ImageAltShort(True, 0)
+        assert (content.encoding_mismatch.expected, content.line_ending_mismatch.expected) == (
+            "*",
+            "*",
+        )
+        assert content.read_encodings == ["utf-8"]
+        legacy = effective_content(config, "docs/legacy/a.md")
+        assert legacy.forbidden_word == ForbiddenWord(True, [ForbiddenWordGroup(words=("XXX",))])
+        assert legacy.encoding_mismatch == EncodingMismatch(True, "utf-8")
         assert config.lint.ignore == ["MD024"]
         assert config.lint.severity == {"reference.anchor-missing": "error"}
         assert config.markdownlint.config == {
@@ -453,52 +641,63 @@ class TestInvalidValues:
     @pytest.mark.parametrize(
         ("toml_text", "fragment"),
         [
-            ("[global.render]\nmath_engine = 3\n", "boolean"),
-            ('[global.render]\nmath_engine = "katex"\n', "boolean"),
-            ("[global.reference]\nurl_check = 3\n", "boolean"),
+            ("[global.render]\nmath_invalid = 3\n", "must be true or false, not an integer"),
+            ('[global.render]\nmath_invalid = "katex"\n', "must be true or false, not a string"),
+            ("[global.reference]\nurl_unreachable = 3\n", "must be true, false, or a table"),
             ("[nosuch]\nx = 1\n", "unknown config sections"),
             ("[severity]\nx = 1\n", "unknown config sections"),
             ("[global.nosuch]\nx = 1\n", "unknown [global] sections"),
-            ("[global.reference.url]\nmethods = []\n", "must not be empty"),
-            ('[global.reference.url]\nmethods = ["post"]\n', "unknown methods"),
-            ("[global.content]\nalt_min_length = -1\n", ">= 0"),
-            ('[global.content]\nrequired_titles = "Usage"\n', "array of tables"),
-            ("[[global.content.required_titles]]\nlevel = 2\n", "title"),
-            ('[[global.content.required_titles]]\ntitle = "Usage"\nlevel = 7\n', "1-6"),
-            ('[[global.content.required_titles]]\ntitle = "Usage"\nlevl = 2\n', "unknown keys"),
-            ('[global.content]\nforbiden_words = ["x"]\n', "unknown keys"),
-            ('[global.content]\nforbidden_words = [""]\n', "must not be empty"),
-            ("[global.content]\nforbidden_words = 3\n", "list of words"),
-            ("[global.content]\nforbidden_words = [3]\n", "must be a word or a table"),
+            ("[global.reference.url_unreachable]\nmethods = []\n", "must not be empty"),
+            ('[global.reference.url_unreachable]\nmethods = ["post"]\n', "unknown methods"),
+            ('[global.content.required_title]\nheadings = "Usage"\n', "array of tables"),
+            ("[[global.content.required_title.headings]]\nlevel = 2\n", "title"),
             (
-                '[global.content]\nforbidden_words = [{ title = "Notes" }]\n',
+                '[[global.content.required_title.headings]]\ntitle = "Usage"\nlevel = 7\n',
+                "1-6",
+            ),
+            (
+                '[[global.content.required_title.headings]]\ntitle = "Usage"\nlevl = 2\n',
+                "unknown keys",
+            ),
+            ('[global.content]\nforbiden_word = { ban = ["x"] }\n', "unknown keys"),
+            ('[global.content]\nforbidden_word = { ban = [""] }\n', "must not be empty"),
+            ("[global.content]\nforbidden_word = { ban = 3 }\n", "list of words"),
+            ("[global.content]\nforbidden_word = { ban = [3] }\n", "must be a word or a table"),
+            (
+                '[global.content]\nforbidden_word = { ban = [{ title = "Notes" }] }\n',
                 "at least one of words, re, or languages",
             ),
-            ("[global.content]\nforbidden_words = [{ words = [] }]\n", "must not be empty"),
-            ("[global.content]\nforbidden_words = [{ re = [] }]\n", "must not be empty"),
-            ("[global.content]\nforbidden_words = [{ re = 3 }]\n", "list of strings"),
-            ("[global.content]\nforbidden_words = [{ re = [3] }]\n", "list of strings"),
-            ('[global.content]\nforbidden_words = [{ re = [""] }]\n', "must not be empty"),
             (
-                '[global.content]\nforbidden_words = [{ re = ["a("] }]\n',
+                "[global.content]\nforbidden_word = { ban = [{ words = [] }] }\n",
+                "must not be empty",
+            ),
+            ("[global.content]\nforbidden_word = { ban = [{ re = [] }] }\n", "must not be empty"),
+            ("[global.content]\nforbidden_word = { ban = [{ re = 3 }] }\n", "list of strings"),
+            ("[global.content]\nforbidden_word = { ban = [{ re = [3] }] }\n", "list of strings"),
+            ('[global.content]\nforbidden_word = { ban = [{ re = [""] }] }\n', "must not be empty"),
+            (
+                '[global.content]\nforbidden_word = { ban = [{ re = ["a("] }] }\n',
                 "invalid regular expression",
             ),
             (
-                '[global.content]\nforbidden_words = [{ words = ["a"], re = ["b"] }, { title = "T" }]\n',
+                '[global.content]\nforbidden_word = { ban = [{ words = ["a"], re = ["b"] }, '
+                '{ title = "T" }] }\n',
                 "at least one of words, re, or languages",
             ),
-            ('[global.content]\nforbidden_words = [{ words = "a" }]\n', "list of strings"),
-            ('[global.content]\nforbidden_words = [{ words = [""] }]\n', "must not be empty"),
             (
-                '[global.content]\nforbidden_words = [{ words = ["a"], titel = "T" }]\n',
+                '[global.content]\nforbidden_word = { ban = [{ words = "a" }] }\n',
+                "list of strings",
+            ),
+            (
+                '[global.content]\nforbidden_word = { ban = [{ words = ["a"], titel = "T" }] }\n',
                 "unknown keys",
             ),
             (
-                '[global.content]\nforbidden_words = [{ words = ["a"], title = "" }]\n',
+                '[global.content]\nforbidden_word = { ban = [{ words = ["a"], title = "" }] }\n',
                 "non-empty string",
             ),
             (
-                '[global.content]\nforbidden_words = [{ words = ["a"], message = "" }]\n',
+                '[global.content]\nforbidden_word = { ban = [{ words = ["a"], message = "" }] }\n',
                 "non-empty string",
             ),
             ('[global.lint]\nselect = ["all", "content"]\n', "cannot be combined"),
@@ -532,16 +731,36 @@ class TestInvalidValues:
             ('[global.markdownlint]\ncustomRules = "./rule.mjs"\n', "must be a list"),
             ('[global.markdownlint]\nmodulePaths = "node_modules"\n', "must be a list"),
             ("[global.markdownlint.config]\nMD013 = false\n", "reserved by md-check"),
-            ('[per-file."x.md".content]\nforbidden = ["x"]\n', "unknown keys"),
-            ('[per-file."x.md".content]\nalt_min_length = -1\n', ">= 0"),
-            ('[per-file."x.md".content]\nrequired_titles = "Usage"\n', "array of tables"),
-            ('[global.content]\nencoding = "utf-8-sig"\n', "carries its byte-order mark inside"),
-            ('[global.content]\nencoding = "utf-16"\n', "carries its byte-order mark inside"),
-            ('[global.content]\nencoding = "utf-32"\n', "carries its byte-order mark inside"),
-            ('[global.content]\nencoding = "gbk-bom"\n', "take a -bom suffix"),
-            ('[global.content]\nencoding = "base64"\n', "not a text encoding Python knows"),
-            ('[global.content]\nencoding = "utf-8-bomm"\n', "not a text encoding Python knows"),
-            ("[global.content]\nencoding = 3\n", "must be a string"),
+            ('[per-file."x.md".content]\nforbidden = { ban = ["x"] }\n', "unknown keys"),
+            (
+                '[global.content]\nencoding_mismatch = { expected = "utf-8-sig" }\n',
+                "carries its byte-order mark inside",
+            ),
+            (
+                '[global.content]\nencoding_mismatch = { expected = "utf-16" }\n',
+                "carries its byte-order mark inside",
+            ),
+            (
+                '[global.content]\nencoding_mismatch = { expected = "utf-32" }\n',
+                "carries its byte-order mark inside",
+            ),
+            (
+                '[global.content]\nencoding_mismatch = { expected = "gbk-bom" }\n',
+                "take a -bom suffix",
+            ),
+            (
+                '[global.content]\nencoding_mismatch = { expected = "base64" }\n',
+                "not a text encoding Python knows",
+            ),
+            (
+                '[global.content]\nencoding_mismatch = { expected = "utf-8-bomm" }\n',
+                "not a text encoding Python knows",
+            ),
+            (
+                "[global.content]\nencoding_mismatch = 3\n",
+                "must be true, false, or a table of enabled and the rule's options, not an integer",
+            ),
+            ("[global.content]\nencoding_mismatch = { expected = 3 }\n", "must be a string"),
             ("[format]\nmax_rounds = 0\n", "must be >= 1"),
             ("[format]\nmax_rounds = -1\n", "must be >= 1"),
             ('[format]\nmax_rounds = "3"\n', "must be an integer"),
@@ -559,12 +778,28 @@ class TestInvalidValues:
                 "the byte-order mark is recognized on its own; name 'utf-16-le'",
             ),
             ('[global.content]\nread_encodings = ["base64"]\n', "not a text encoding"),
-            ('[global.content]\nline_ending = "LF"\n', "is not one of"),
-            ('[global.content]\nline_ending = "newline"\n', "is not one of"),
-            ("[global.content]\nline_ending = true\n", "must be a string"),
-            ('[per-file."x.md".content]\nline_ending = "lf\\n"\n', "is not one of"),
-            ('[per-file."x.md".render]\nmath_engine = "off"\n', "boolean"),
-            ('[per-file."x.md".reference]\nurl_check = "off"\n', "boolean"),
+            (
+                '[global.content]\nline_ending_mismatch = { expected = "LF" }\n',
+                "is not one of",
+            ),
+            (
+                '[global.content]\nline_ending_mismatch = { expected = "newline" }\n',
+                "is not one of",
+            ),
+            ('[global.content]\nline_ending_mismatch = "lf"\n', "must be true, false, or a table"),
+            (
+                "[global.content]\nline_ending_mismatch = { expected = true }\n",
+                "must be a string",
+            ),
+            (
+                '[per-file."x.md".content]\nline_ending_mismatch = { expected = "lf\\n" }\n',
+                "is not one of",
+            ),
+            ('[per-file."x.md".render]\nmath_invalid = "off"\n', "must be true or false"),
+            (
+                '[per-file."x.md".reference]\nurl_unreachable = "off"\n',
+                "must be true, false, or a table",
+            ),
             ('[per-file."x.md".nosuch]\nx = 1\n', "unknown keys"),
             ('[runtime]\nauto_download = "yes"\n', "boolean"),
             ('[runtime]\nregistry = "x"\n', "unknown keys"),
@@ -573,7 +808,7 @@ class TestInvalidValues:
     def test_invalid_config_raises(self, tmp_path, toml_text, fragment):
         with pytest.raises(ConfigError) as excinfo:
             load(tmp_path, toml_text)
-        assert fragment in str(excinfo.value)
+        assert fragment in str(excinfo.value), str(excinfo.value)
 
     def test_an_empty_exclude_list_is_the_written_default(self, tmp_path):
         # `[]` is what an absent `exclude` means, so the file takes it: every
@@ -588,17 +823,10 @@ class TestInvalidValues:
         # Every key the reader accepts is declared in one table; the error
         # for a typo lists that table, so the fix is in the message.
         with pytest.raises(ConfigError) as excinfo:
-            load(tmp_path, '[global.content]\nforbiden_words = ["x"]\n')
+            load(tmp_path, '[global.content]\nforbiden_word = { ban = ["x"] }\n')
         message = str(excinfo.value)
-        assert "global.content: unknown keys ['forbiden_words']" in message
-        assert (
-            "(allowed: alt_min_length, cjk_latin_spacing, directive_misplaced, encoding," in message
-        )
-        assert (
-            "forbidden_words, frontmatter, line_ending, paragraph_multiline, read_encodings,"
-            in message
-        )
-        assert "required_titles)" in message
+        allowed = ", ".join(sorted(key.name for key in schema.SECTIONS["content"].keys))
+        assert f"global.content: unknown keys ['forbiden_word'] (allowed: {allowed})" in message
 
     def test_a_retired_layer_pattern_is_dead_no_longer(self, tmp_path):
         # Before the layer was named markdownlint, ignore = ["lint"] matched
@@ -705,39 +933,55 @@ class TestForbiddenWordGroups:
     def test_plain_words_and_group_tables_parse(self, tmp_path):
         config = load(
             tmp_path,
-            '[global.content]\nforbidden_words = [\n  "plain",\n'
+            '[global.content]\nforbidden_word = { ban = [\n  "plain",\n'
             '  { words = ["TODO", "FIXME"], title = "Notes", message = "tracker words" },\n'
-            '  { words = ["WIP"] },\n]\n',
+            '  { words = ["WIP"] },\n] }\n',
         )
-        assert config.content.forbidden_words == [
-            ForbiddenWordGroup(words=("plain",)),
-            ForbiddenWordGroup(words=("TODO", "FIXME"), title="Notes", message="tracker words"),
-            ForbiddenWordGroup(words=("WIP",)),
-        ]
+        assert config.content == {
+            "forbidden_word": {
+                "ban": [
+                    ForbiddenWordGroup(words=("plain",)),
+                    ForbiddenWordGroup(
+                        words=("TODO", "FIXME"), title="Notes", message="tracker words"
+                    ),
+                    ForbiddenWordGroup(words=("WIP",)),
+                ]
+            }
+        }
 
     def test_pattern_groups_parse(self, tmp_path):
         config = load(
             tmp_path,
-            "[global.content]\nforbidden_words = [\n"
+            "[global.content]\nforbidden_word = { ban = [\n"
             "  { re = ['TODO-\\d+'] },\n"
-            "  { words = ['WIP'], re = ['x+'], title = 'Notes', message = 'tracker' },\n]\n",
+            "  { words = ['WIP'], re = ['x+'], title = 'Notes', message = 'tracker' },\n] }\n",
         )
-        assert config.content.forbidden_words == [
-            ForbiddenWordGroup(words=(), patterns=("TODO-\\d+",)),
-            ForbiddenWordGroup(words=("WIP",), patterns=("x+",), title="Notes", message="tracker"),
-        ]
+        assert effective_content(config, "a.md").forbidden_word == ForbiddenWord(
+            True,
+            [
+                ForbiddenWordGroup(words=(), patterns=("TODO-\\d+",)),
+                ForbiddenWordGroup(
+                    words=("WIP",), patterns=("x+",), title="Notes", message="tracker"
+                ),
+            ],
+        )
 
     def test_per_file_section_replaces_global_groups(self, tmp_path):
+        # A list is replaced as a whole: the matching files get the later
+        # writer's ban, not both.
         config = load(
             tmp_path,
-            '[global.content]\nforbidden_words = ["TODO"]\n'
+            '[global.content]\nforbidden_word = { ban = ["TODO"] }\n'
             '[per-file."notes/*.md".content]\n'
-            'forbidden_words = [{ words = ["WIP"], title = "Notes" }]\n',
+            'forbidden_word = { ban = [{ words = ["WIP"], title = "Notes" }] }\n',
         )
-        assert config.content.forbidden_words == [ForbiddenWordGroup(words=("TODO",))]
-        assert config.per_file["notes/*.md"].content.forbidden_words == [
-            ForbiddenWordGroup(words=("WIP",), title="Notes")
-        ]
+        assert config.content == {"forbidden_word": {"ban": [ForbiddenWordGroup(words=("TODO",))]}}
+        assert effective_content(config, "notes/a.md").forbidden_word == ForbiddenWord(
+            True, [ForbiddenWordGroup(words=("WIP",), title="Notes")]
+        )
+        assert effective_content(config, "other.md").forbidden_word == ForbiddenWord(
+            True, [ForbiddenWordGroup(words=("TODO",))]
+        )
 
 
 class TestMarkdownlintEmbed:
@@ -790,7 +1034,7 @@ class TestMarkdownlintEmbed:
             ("[global.markdownlint]\nextends = [3]\n", "must be a list of strings"),
             ('[global.markdownlint]\nmodulePaths = [""]\n', "modulePaths[0]: names no directory"),
             ('[global.markdownlint]\ncustomRules = [""]\n', "customRules[0]: names no module"),
-            ("[global.markdownlint]\ncustomRules = [3]\n", "must be a list of strings"),
+            ("[global.markdownlint]\ncustomRules = [3]\n", "must be a list"),
             (
                 '[per-file."x.md".markdownlint]\nmodulePaths = ["node_modules"]\n',
                 "modulePaths loads code for the whole run — declare it under [global.markdownlint]",
@@ -1245,34 +1489,35 @@ class TestApplyLintHandling:
 
 
 class TestEffectiveSettings:
-    def test_per_file_render_can_enable_a_globally_off_engine(self):
+    def test_per_file_render_can_enable_a_globally_off_rule(self):
         config = Config()
-        config.render = RenderConfig(math_engine=False, mermaid_engine=True)
-        config.per_file = {"docs/*.md": PerFileRules(render=RenderOverrides(math_engine=True))}
-        assert effective_render(config, "docs/a.md").math_engine is True
-        assert effective_render(config, "docs/a.md").mermaid_engine is True
-        assert effective_render(config, "other.md").math_engine is False
+        config.render = {"math_invalid": {"enabled": False}, "mermaid_invalid": {"enabled": False}}
+        config.per_file = {"docs/*.md": PerFileRules(render={"math_invalid": {"enabled": True}})}
+        docs, other = effective_render(config, "docs/a.md"), effective_render(config, "other.md")
+        assert (docs.math_invalid, docs.mermaid_invalid) == (True, False)
+        assert (other.math_invalid, other.mermaid_invalid) == (False, False)
 
-    def test_later_section_replaces_earlier_engine_setting(self):
+    def test_later_section_replaces_earlier_setting(self):
         config = Config()
         config.per_file = {
-            "docs/*.md": PerFileRules(render=RenderOverrides(math_engine=False)),
-            "docs/keep/*.md": PerFileRules(render=RenderOverrides(math_engine=True)),
+            "docs/*.md": PerFileRules(render={"math_invalid": {"enabled": False}}),
+            "docs/keep/*.md": PerFileRules(render={"math_invalid": {"enabled": True}}),
         }
-        assert effective_render(config, "docs/a.md").math_engine is False
-        assert effective_render(config, "docs/keep/a.md").math_engine is True
+        assert effective_render(config, "docs/a.md").math_invalid is False
+        assert effective_render(config, "docs/keep/a.md").math_invalid is True
 
     def test_per_file_reference_resolves_all_fields(self):
         config = Config()
         config.per_file = {
             "CHANGELOG.md": PerFileRules(
-                reference=ReferenceOverrides(url_check=False, url=UrlOverrides(timeout_ms=5))
+                reference={"url_unreachable": {"enabled": False, "timeout_ms": 5}}
             )
         }
         reference = effective_reference(config, "CHANGELOG.md")
-        assert reference.url_check is False
-        assert reference.url.timeout_ms == 5
-        assert effective_reference(config, "README.md").url_check is True
+        assert reference.url_unreachable == UrlUnreachable(False, 5, ["head", "get"])
+        assert effective_reference(config, "README.md").url_unreachable == UrlUnreachable(
+            True, 10000, ["head", "get"]
+        )
 
     def test_effective_lint_merges_all_channels(self):
         config = Config()

@@ -3,23 +3,28 @@
 Frontmatter content, forbidden words and patterns in prose, image alt
 length, required titles, misplaced suppression directives, and the two
 storage conventions (encoding, line endings) are content rules; markdownlint
-stops at conventions.
-required_titles covers what markdownlint's MD043 cannot express: MD043
-matches a document's whole heading sequence against a template, never an
-order-free "must contain this title" with level and nesting constraints.
+stops at conventions. Each is one rule with one key under
+``[global.content]`` — ``true``, ``false``, or a table of ``enabled`` and the
+rule's options — and runs for a document when the document's effective
+settings turn it on. ``required_title`` covers what markdownlint's MD043
+cannot express: MD043 matches a document's whole heading sequence against a
+template, never an order-free "must contain this title" with level and
+nesting constraints.
 
 Frontmatter runs under the project's declared dialect
-(``[global.content.frontmatter] format``, default YAML): a block written
-in another dialect — a TOML body under ``---``, a ``+++`` block in a YAML
-project — is detected (:func:`assess_frontmatter`) and flagged under
-``content.frontmatter-dialect``; ``mdc format`` rewrites it in the
-declared dialect (:func:`emit_frontmatter`).
+(``frontmatter_dialect.format``, default YAML), read by
+``frontmatter_invalid`` to judge a block and by ``frontmatter_dialect`` to
+compare it: a block written in another dialect — a TOML body under ``---``,
+an ``+++`` block in a YAML project — is detected (:func:`assess_frontmatter`)
+and flagged under ``content.frontmatter-dialect``; ``mdc format`` rewrites it
+in the declared dialect (:func:`emit_frontmatter`).
 
-A project declares how its documents are stored with ``[global.content]
-encoding`` and ``line_ending`` (``"*"``, the default, accepts any storage
-and the two rules report nothing); a document stored otherwise is flagged
-under ``content.encoding-mismatch`` or ``content.line-ending-mismatch``,
-and ``mdc format`` writes it the convention's way
+A project declares how its documents are stored with
+``encoding_mismatch.expected`` and ``line_ending_mismatch.expected``
+(``"*"``, the default, accepts any storage and the two rules report
+nothing); a document stored otherwise is flagged under
+``content.encoding-mismatch`` or ``content.line-ending-mismatch``, and
+``mdc format`` writes it the convention's way
 (:func:`md_check.format._target_storage`) unless ``[format] not_format``
 vetoes the conversion.
 """
@@ -39,8 +44,8 @@ import yaml
 from md_check.config import (
     ANY_VALUE,
     Config,
-    ContentConfig,
-    FrontmatterConfig,
+    ContentSettings,
+    FrontmatterDialect,
     RequiredTitle,
     effective_content,
 )
@@ -93,7 +98,7 @@ class FrontmatterAssessment:
     findings: list[Finding]
 
 
-def assess_frontmatter(doc: Document, frontmatter: FrontmatterConfig) -> FrontmatterAssessment:
+def assess_frontmatter(doc: Document, dialect: FrontmatterDialect) -> FrontmatterAssessment:
     """Parse a leading frontmatter block and classify it against the
     declared dialect: clean, wrong dialect (detected and named), or invalid.
 
@@ -101,7 +106,9 @@ def assess_frontmatter(doc: Document, frontmatter: FrontmatterConfig) -> Frontma
     wrong delimiters, or that parses only under another dialect, is a
     dialect finding carrying the parsed mapping — ``mdc format``
     re-emits it in the declared dialect. A body no dialect parses is an
-    invalid finding with the declared dialect's own error wording.
+    invalid finding with the declared dialect's own error wording. Every
+    finding is returned whatever the rules' states; which are reported is
+    the caller's decision (:func:`_check_frontmatter`).
     """
     if doc.frontmatter_range is None:
         return FrontmatterAssessment(dialect=None, data=None, findings=[])
@@ -121,7 +128,7 @@ def assess_frontmatter(doc: Document, frontmatter: FrontmatterConfig) -> Frontma
                 )
             ],
         )
-    declared = frontmatter.format
+    declared = dialect.format
     body = doc.frontmatter_body() or ""
     value, error = parse_frontmatter_body(body, declared)
     if value is None and error is None:
@@ -231,15 +238,21 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
 
 
 def git_line_endings(config: Config, docs: list[Document]) -> dict[Path, GitLineEnding]:
-    """The git line ending of every document whose effective ``line_ending``
-    is ``git`` — one lookup for the whole run; empty when none is."""
-    under_git = [doc for doc in docs if effective_content(config, str(doc.path)).line_ending == GIT]
+    """The git line ending of every document whose effective
+    ``line_ending_mismatch.expected`` is ``git``, the rule on — one lookup
+    for the whole run; empty when none is."""
+    under_git = [
+        doc
+        for doc in docs
+        if (rule := effective_content(config, str(doc.path)).line_ending_mismatch).enabled
+        and rule.expected == GIT
+    ]
     if not under_git:
         return {}
     return working_tree_line_endings([doc.absolute_path for doc in under_git])
 
 
-def _check_encoding(doc: Document, content: ContentConfig) -> list[Finding]:
+def _check_encoding(doc: Document, content: ContentSettings) -> list[Finding]:
     """Flag a document not stored in the project's encoding.
 
     A document conforms when its bytes are exactly the convention's mark
@@ -250,14 +263,15 @@ def _check_encoding(doc: Document, content: ContentConfig) -> list[Finding]:
     cleanly is flagged with the reason — whatever md-check guessed, the
     file is not readable text in the convention.
     """
-    if content.encoding == ANY_VALUE:
+    rule = content.encoding_mismatch
+    if not rule.enabled or rule.expected == ANY_VALUE:
         return []
-    if doc.stored_in(convention_encoding(content.encoding)):
+    if doc.stored_in(convention_encoding(rule.expected)):
         return []
     if doc.decodable:
-        message = f"file is {doc.encoding.name}; the project encoding is {content.encoding}"
+        message = f"file is {doc.encoding.name}; the project encoding is {rule.expected}"
     else:
-        message = f"{doc.decode_problem()}; the project encoding is {content.encoding}"
+        message = f"{doc.decode_problem()}; the project encoding is {rule.expected}"
     return [
         Finding(
             file=str(doc.path),
@@ -270,16 +284,18 @@ def _check_encoding(doc: Document, content: ContentConfig) -> list[Finding]:
 
 
 def _check_line_endings(
-    doc: Document, content: ContentConfig, git_ending: GitLineEnding | None
+    doc: Document, content: ContentSettings, git_ending: GitLineEnding | None
 ) -> list[Finding]:
     """Flag a document whose lines end in anything but the project's line
     ending; a mixed file is flagged too. A document with no line break at
-    all has none to judge. Under ``line_ending = "git"`` the convention is
-    the one git gives the file, its setting named in the message; where git
-    converts nothing (``git_ending`` None) any line ending is accepted."""
-    if content.line_ending == ANY_VALUE:
+    all has none to judge. Under ``line_ending_mismatch.expected = "git"``
+    the convention is the one git gives the file, its setting named in the
+    message; where git converts nothing (``git_ending`` None) any line
+    ending is accepted."""
+    rule = content.line_ending_mismatch
+    if not rule.enabled or rule.expected == ANY_VALUE:
         return []
-    expected, origin = content.line_ending, ""
+    expected, origin = rule.expected, ""
     if expected == GIT:
         if git_ending is None:
             return []
@@ -308,12 +324,18 @@ def _check_line_endings(
     ]
 
 
-def _check_frontmatter(doc: Document, content: ContentConfig) -> list[Finding]:
-    """Validate a leading frontmatter block and its required keys."""
-    assessment = assess_frontmatter(doc, content.frontmatter)
-    findings = list(assessment.findings)
-    if assessment.data is not None:
-        missing = [key for key in content.frontmatter.required if key not in assessment.data]
+def _check_frontmatter(doc: Document, content: ContentSettings) -> list[Finding]:
+    """Validate a leading frontmatter block and its required keys: each of
+    the three frontmatter rules reports only while it is on."""
+    assessment = assess_frontmatter(doc, content.frontmatter_dialect)
+    on = {
+        RULE_FRONTMATTER_INVALID: content.frontmatter_invalid,
+        RULE_FRONTMATTER_DIALECT: content.frontmatter_dialect.enabled,
+    }
+    findings = [finding for finding in assessment.findings if on[finding.rule]]
+    required = content.frontmatter_missing_key
+    if required.enabled and assessment.data is not None:
+        missing = [key for key in required.required if key not in assessment.data]
         findings.extend(
             Finding(
                 file=str(doc.path),
@@ -327,20 +349,21 @@ def _check_frontmatter(doc: Document, content: ContentConfig) -> list[Finding]:
     return findings
 
 
-def _check_required_titles(doc: Document, content: ContentConfig) -> list[Finding]:
+def _check_required_titles(doc: Document, content: ContentSettings) -> list[Finding]:
     """Flag required titles that are missing or break their shape rules.
 
     A requirement is met when any one heading with the required text
     satisfies every constraint; when none does, the first matching heading's
     first failing constraint is reported (level before parent).
     """
-    if not content.required_titles:
+    rule = content.required_title
+    if not rule.enabled or not rule.headings:
         return []
     headings = doc.headings()
     chains = _ancestor_chains(headings)
     file = str(doc.path)
     findings: list[Finding] = []
-    for req in content.required_titles:
+    for req in rule.headings:
         matches = [
             (index, heading) for index, heading in enumerate(headings) if heading.text == req.title
         ]
@@ -402,7 +425,7 @@ def _title_satisfies(heading: Heading, chain: list[Heading], req: RequiredTitle)
     return req.parent is None or req.parent in {ancestor.text for ancestor in chain}
 
 
-def _check_forbidden_words(doc: Document, content: ContentConfig) -> list[Finding]:
+def _check_forbidden_words(doc: Document, content: ContentSettings) -> list[Finding]:
     """Flag forbidden words, patterns, and language runs in prose (code,
     math excluded).
 
@@ -416,11 +439,12 @@ def _check_forbidden_words(doc: Document, content: ContentConfig) -> list[Findin
     heading sharing the text included; a group's ``message``, when set,
     replaces the default finding text for every match in it.
     """
-    if not content.forbidden_words:
+    rule = content.forbidden_word
+    if not rule.enabled:
         return []
     scopes = _title_scopes(doc)
     findings: list[Finding] = []
-    for group in content.forbidden_words:
+    for group in rule.ban:
         matchers: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
             *((re.compile(re.escape(word)), partial(_word_message, word)) for word in group.words),
             *((re.compile(source), partial(_pattern_message, source)) for source in group.patterns),
@@ -477,7 +501,7 @@ def _title_scopes(doc: Document) -> list[frozenset[str]]:
     walks the ``heading_open`` tokens): one heading's section starts at the
     heading's line and runs to the next heading of the same or smaller
     level, and a line nests under every heading whose section contains it
-    — transitive, the same nesting ``required_titles``' ``parent`` rule
+    — transitive, the same nesting ``required_title``'s ``parent`` rule
     uses. Headings sharing one text carry separate sections: a line under
     either is scoped by that text. Lines before the first heading nest
     under nothing.
@@ -495,7 +519,7 @@ def _title_scopes(doc: Document) -> list[frozenset[str]]:
     return [frozenset(texts) for texts in scopes]
 
 
-def _check_misplaced_directives(doc: Document, content: ContentConfig) -> list[Finding]:
+def _check_misplaced_directives(doc: Document, content: ContentSettings) -> list[Finding]:
     """Flag a rendered ``md-check-disable-file`` comment outside the body top.
 
     Such a comment suppresses nothing (the file verb counts only in the
@@ -520,14 +544,15 @@ def _check_misplaced_directives(doc: Document, content: ContentConfig) -> list[F
     ]
 
 
-def _check_alt_length(doc: Document, content: ContentConfig) -> list[Finding]:
+def _check_alt_length(doc: Document, content: ContentSettings) -> list[Finding]:
     """Flag image alt text shorter than the configured minimum."""
-    if content.alt_min_length <= 0:
+    rule = content.image_alt_short
+    if not rule.enabled or rule.min_length <= 0:
         return []
     findings: list[Finding] = []
     for image in doc.iter_images():
         alt = image.alt
-        if len(alt.strip()) < content.alt_min_length:
+        if len(alt.strip()) < rule.min_length:
             findings.append(
                 Finding(
                     file=str(doc.path),
@@ -536,7 +561,7 @@ def _check_alt_length(doc: Document, content: ContentConfig) -> list[Finding]:
                     rule=RULE_ALT_SHORT,
                     message=(
                         f"image alt text too short ({len(alt.strip())} < "
-                        f"{content.alt_min_length}): {alt!r}"
+                        f"{rule.min_length}): {alt!r}"
                     ),
                 )
             )
@@ -658,7 +683,7 @@ def _walk_spaces(text: str, start: int, step: int) -> int:
     return index
 
 
-def _check_cjk_spacing(doc: Document, content: ContentConfig) -> list[Finding]:
+def _check_cjk_spacing(doc: Document, content: ContentSettings) -> list[Finding]:
     """Flag CJK-Latin boundaries without exactly one space."""
     if not content.cjk_latin_spacing:
         return []
@@ -835,7 +860,7 @@ def _join_lines(raws: list[str], bases: list[int], breaks: list[str]) -> list[st
     return lines
 
 
-def _check_paragraph_multiline(doc: Document, content: ContentConfig) -> list[Finding]:
+def _check_paragraph_multiline(doc: Document, content: ContentSettings) -> list[Finding]:
     """Flag paragraphs written over more than one source line."""
     if not content.paragraph_multiline:
         return []

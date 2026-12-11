@@ -123,7 +123,7 @@ class FileEncoding:
 
 
 #: The line endings a document convention can name (``[global.content]
-#: line_ending``), as the style each spells.
+#: line_ending_mismatch.expected``), as the style each spells.
 LINE_ENDING_STYLES: dict[str, str] = {"lf": "\n", "crlf": "\r\n", "cr": "\r"}
 
 #: The reverse of :data:`LINE_ENDING_STYLES`, for finding messages.

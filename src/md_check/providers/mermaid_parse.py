@@ -20,7 +20,7 @@ from md_check.providers.base import CheckContext
 from md_check.runtime import run_node
 from md_check.util import scratch_dir
 
-RULE_MERMAID = "render.mermaid-syntax"
+RULE_MERMAID_INVALID = "render.mermaid-invalid"
 
 #: Diagrams per shim process.
 CHUNK_SIZE = 100
@@ -39,7 +39,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     ToolFailureError
         The mermaid shim failed to run; propagated from run_node.
     """
-    docs = [doc for doc in docs if effective_render(context.config, str(doc.path)).mermaid_engine]
+    docs = [doc for doc in docs if effective_render(context.config, str(doc.path)).mermaid_invalid]
     diagrams = [(doc, fence) for doc in docs for fence in doc.fences if fence.info == "mermaid"]
     if not diagrams:
         return []
@@ -63,7 +63,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
                 file=str(doc.path),
                 line=line,
                 severity=Severity.ERROR,
-                rule=RULE_MERMAID,
+                rule=RULE_MERMAID_INVALID,
                 message=f"mermaid parse error: {error[:200]}",
             )
         )

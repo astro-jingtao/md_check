@@ -9,18 +9,25 @@ part exported from markdownlint (its rules, their aliases and tags, and
 every option each rule takes — :mod:`md_check.schema.__main__` regenerates
 it from the library's own configuration schema at the pinned version), the
 vocabulary of the ``[global.markdownlint]`` section. Both are read with
-:func:`load_table`, which refuses a repeated key. This module parses no configuration:
-:mod:`md_check.config` reads a config file through the table — a key that is
-present is validated by the parser its ``kind`` names and used, a key that is
-absent takes the ``default`` the table states, and a key the table does not
-list is a configuration error — and ``docs/config.md`` carries the key entries
-rendered from it (:func:`render_keys`), so the documented default and allowed
-values are the ones the code applies.
+:func:`load_table`, which refuses a repeated key.
+
+In the own part every key of a section is one entry under the key's name. A
+rule key is named after the rule it configures (``rule`` is the id a finding
+carries) and takes ``true``, ``false``, or a table of ``enabled`` and the
+rule's options; md-check's own rule ids are thereby data — the rule keys of
+the file (:data:`OWN_RULES`) — and nothing lists them a second time. This
+module parses no configuration: :mod:`md_check.config` reads a config file
+through the table — a key that is present is validated by the parser its
+``kind`` names and used, a key that is absent takes the ``default`` the table
+states, and a key the table does not list is a configuration error — and
+``docs/config.md`` carries the key entries rendered from it
+(:func:`render_keys`), so the documented default and allowed values are the
+ones the code applies.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from importlib.resources import files
@@ -43,6 +50,7 @@ __all__ = [
     "MARKDOWNLINT_VOCABULARY",
     "OWN_RULES",
     "OWN_RULES_BY_LAYER",
+    "OWN_RULE_KEYS",
     "SECTIONS",
     "Key",
     "Option",
@@ -51,6 +59,7 @@ __all__ = [
     "Section",
     "Value",
     "default",
+    "defaults",
     "dump_table",
     "load_table",
     "render_block",
@@ -61,6 +70,7 @@ __all__ = [
     "sync_keys",
     "tag_named",
     "toml_literal",
+    "written_default",
 ]
 
 #: The any-value of the storage conventions ``encoding`` and ``line_ending``:
@@ -149,38 +159,47 @@ def P(spelling: str, meaning: str) -> Value:
 
 @dataclass(frozen=True)
 class Key:
-    """One configuration key.
+    """One configuration key of a section.
 
-    ``kind`` names the parser that validates a present value (the ``PARSERS``
-    table of :mod:`md_check.config`); ``default`` is what an absent key means,
-    in the dataclass the section reads into as in the document; ``allowed``
-    lists what the key accepts, each spelling with its meaning; ``notes``
-    carries what is true of the key beyond its values; ``minimum`` bounds an
-    integer; ``global_only`` marks a key that cannot appear under
-    ``[per-file]``.
+    A rule key (``rule`` set) configures one rule of md-check's own and takes
+    ``true``, ``false``, or a table of ``enabled`` and the rule's options:
+    ``enabled`` is the state an absent key leaves the rule in, ``description``
+    says what the rule flags, and ``options`` lists each option as a key of its
+    own. A key of kind ``table`` is a setting no rule owns and lists its own
+    keys under ``options`` the same way. Every other key carries ``kind`` — the
+    parser that validates a present value (the ``PARSERS`` table of
+    :mod:`md_check.config`). Every key carries ``default``, what an absent key
+    means, as the tree the effective settings of a file start from (a rule's:
+    ``enabled`` and each option's default); ``allowed`` lists what a plain key
+    accepts, each spelling with its meaning; ``notes`` carries what is true of
+    the key beyond its values; ``minimum`` bounds an integer; ``global_only``
+    marks a key that cannot appear under ``[per-file]``.
     """
 
     name: str
     kind: str
     default: Any
-    allowed: tuple[Value, ...]
+    allowed: tuple[Value, ...] = ()
     notes: tuple[str, ...] = ()
     minimum: int | None = None
     global_only: bool = False
+    rule: str | None = None
+    description: str = ""
+    enabled: bool = True
+    options: tuple[Key, ...] = ()
 
 
 @dataclass(frozen=True)
 class Section:
     """One table of the configuration file.
 
-    ``path`` is the TOML path under ``[global]`` spelling (``render``,
-    ``reference.url``); the ``[global.]`` prefix and a ``[per-file."<glob>".]``
-    prefix both address it. A section with ``per_file`` false cannot appear
-    under ``[per-file]``; one with ``top_level`` true sits at the top level of
-    the file (``[runtime]``) instead of under ``[global]``. ``open`` names a
-    key space beyond the section's own keys — every further key of the file's
-    table is read against it (``markdownlint``: the rule set the exported part
-    of the table holds).
+    ``path`` is the TOML path under ``[global]`` spelling (``render``); the
+    ``[global.]`` prefix and a ``[per-file."<glob>".]`` prefix both address it.
+    A section with ``per_file`` false cannot appear under ``[per-file]``; one
+    with ``top_level`` true sits at the top level of the file (``[runtime]``)
+    instead of under ``[global]``. ``open`` names a key space beyond the
+    section's own keys — every further key of the file's table is read against
+    it (``markdownlint``: the rule set the exported part of the table holds).
     """
 
     path: str
@@ -263,29 +282,134 @@ def _load_values(rows: list[dict], where: str) -> tuple[Value, ...]:
 
 
 def _load_key(row: dict, shared: dict[str, tuple[Value, ...]], where: str) -> Key:
-    fields = _fields(
-        row,
-        ("name", "kind", "default", "allowed", "notes", "minimum", "global_only"),
-        f"{where}.{row.get('name')}",
+    """One key entry, its options (a rule's, or a table key's own keys) read
+    the same way; the entry's default is assembled from what it states — a
+    rule's from ``enabled`` and its options' defaults."""
+    shaped = isinstance(row, dict) and isinstance(row.get("name"), str)
+    if not shaped:
+        msg = f"{KEYS_FILE}: {where}: a key entry is a table with a name"
+        raise ValueError(msg)
+    at = f"{where}.{row['name']}"
+    fields = _fields(row, _KEY_FIELDS, at)
+    name = row["name"]
+    kind, rule = _key_kind(fields, name, at)
+    options = tuple(
+        _load_key(option, shared, f"{at}.options") for option in fields.get("options", ())
     )
-    allowed = fields.get("allowed", [])
-    if isinstance(allowed, str):
-        where_allowed = f"{where}.{fields['name']}.allowed"
-        if allowed not in shared:
-            msg = f"{KEYS_FILE}: {where_allowed}: no shared value list named {allowed!r}"
+    for option in options:
+        nested = option.options or option.rule is not None
+        if nested:
+            msg = f"{KEYS_FILE}: {at}.options.{option.name}: an option is a plain key"
             raise ValueError(msg)
-        allowed = shared[allowed]
-    else:
-        allowed = _load_values(allowed, f"{where}.{fields['name']}.allowed")
+    default = _key_default(fields, kind, rule, options, at)
     return Key(
-        name=fields["name"],
-        kind=fields["kind"],
-        default=fields.get("default"),
-        allowed=allowed,
-        notes=tuple(fields.get("notes", ())),
+        name=name,
+        kind=kind,
+        default=default,
+        allowed=_key_allowed(fields, shared, at),
+        notes=_notes(fields, at),
         minimum=fields.get("minimum"),
         global_only=fields.get("global_only", False),
+        rule=rule,
+        description=_typed(fields, "description", str, at) if "description" in fields else "",
+        enabled=default.get("enabled", True) if isinstance(default, dict) else True,
+        options=options,
     )
+
+
+def _key_kind(fields: dict, name: str, at: str) -> tuple[str, str | None]:
+    """The kind of a key entry and the rule it configures: a rule key carries
+    ``rule`` and no kind of its own, a table key lists keys, a plain key
+    carries its parser's kind."""
+    kind = fields.get("kind", "rule")
+    rule = fields.get("rule")
+    if rule is None:
+        if kind == "rule":
+            msg = f"{KEYS_FILE}: {at}: kind rule names no rule — a plain key carries its own kind"
+            raise ValueError(msg)
+        if kind == "table" and not fields.get("options"):
+            msg = f"{KEYS_FILE}: {at}: a table key lists its keys under options"
+            raise ValueError(msg)
+        return kind, None
+    _typed(fields, "rule", str, at)
+    if kind != "rule":
+        msg = f"{KEYS_FILE}: {at}: a rule key has no kind — its parser is the rule's"
+        raise ValueError(msg)
+    if key_name(rule.split(".", 1)[1]) != name:
+        expected = key_name(rule.split(".", 1)[1])
+        msg = (
+            f"{KEYS_FILE}: {at}: a rule key is named after its rule, in snake_case — "
+            f"{rule} is configured by {expected!r}"
+        )
+        raise ValueError(msg)
+    return kind, rule
+
+
+def _key_default(
+    fields: dict, kind: str, rule: str | None, options: tuple[Key, ...], at: str
+) -> Any:
+    """What an absent key means: a rule's state with each option at its
+    default (assembled, never written), a table key's keys likewise, a plain
+    key's written ``default``."""
+    structured = rule is not None or kind == "table"
+    if structured and "default" in fields:
+        msg = f"{KEYS_FILE}: {at}: the default is not written — it follows from enabled and the options"
+        raise ValueError(msg)
+    if rule is not None:
+        return {
+            "enabled": _typed(fields, "enabled", bool, at),
+            **{o.name: o.default for o in options},
+        }
+    if kind == "table":
+        return {option.name: option.default for option in options}
+    return fields.get("default")
+
+
+def _key_allowed(fields: dict, shared: dict[str, tuple[Value, ...]], at: str) -> tuple[Value, ...]:
+    """The allowed spellings a key lists, or the shared list it names."""
+    allowed = fields.get("allowed", [])
+    if isinstance(allowed, str):
+        if allowed not in shared:
+            msg = f"{KEYS_FILE}: {at}.allowed: no shared value list named {allowed!r}"
+            raise ValueError(msg)
+        return shared[allowed]
+    return _load_values(allowed, f"{at}.allowed")
+
+
+def key_name(rule_name: str) -> str:
+    """The configuration key that configures a rule: its name in snake_case."""
+    return rule_name.replace("-", "_")
+
+
+def _typed(row: dict, field: str, kind: type, where: str) -> object:
+    """One field of an entry, checked to be of its kind — a hand edit that
+    writes a string where a boolean belongs is named, not carried (a boolean
+    is no integer)."""
+    value = row[field]
+    wrong = not isinstance(value, kind) or (kind is not bool and isinstance(value, bool))
+    if wrong:
+        msg = (
+            f"{KEYS_FILE}: {where}.{field}: must be {with_article(_kind_name(kind))}, "
+            f"not {with_article(_kind_name(type(value)))}"
+        )
+        raise ValueError(msg)
+    return value
+
+
+_KIND_NAMES = {bool: "boolean", int: "integer", str: "string"}
+
+
+def _kind_name(kind: type) -> str:
+    """A Python type as the message words it: ``bool`` is a boolean."""
+    return _KIND_NAMES.get(kind, kind.__name__)
+
+
+def _notes(fields: dict, where: str) -> tuple[str, ...]:
+    notes = fields.get("notes", [])
+    if not isinstance(notes, list) or not all(isinstance(note, str) for note in notes):
+        msg = f"{KEYS_FILE}: {where}.notes: must be a list of strings"
+        raise ValueError(msg)
+    return tuple(notes)
 
 
 def _load_section(row: dict, shared: dict[str, tuple[Value, ...]]) -> Section:
@@ -305,14 +429,31 @@ def _load_section(row: dict, shared: dict[str, tuple[Value, ...]]) -> Section:
     )
 
 
+#: The fields a key entry of the own part may carry.
+_KEY_FIELDS = (
+    "name",
+    "kind",
+    "rule",
+    "description",
+    "enabled",
+    "default",
+    "allowed",
+    "notes",
+    "minimum",
+    "global_only",
+    "options",
+)
+
+
 def _load_own() -> tuple[dict[str, Section], tuple[str, ...], tuple[str, ...]]:
     """The table's own part, read from its data file: the sections, the
-    layers, and md-check's own rule ids. A rule id whose layer is not listed
-    is a hand edit to name."""
+    layers, and md-check's own rule ids — the rule keys of the sections, in
+    the file's order. A rule id whose layer is not listed, or one two keys
+    configure, is a hand edit to name."""
     raw = _read_table(KEYS_FILE)
-    unknown = sorted(set(raw) - {"sections", "shared", "layers", "rules"})
+    unknown = sorted(set(raw) - {"sections", "shared", "layers"})
     if unknown:
-        msg = f"{KEYS_FILE}: unknown tables {unknown} (allowed: layers, rules, sections, shared)"
+        msg = f"{KEYS_FILE}: unknown tables {unknown} (allowed: layers, sections, shared)"
         raise ValueError(msg)
     shared = {
         name: _load_values(
@@ -322,16 +463,21 @@ def _load_own() -> tuple[dict[str, Section], tuple[str, ...], tuple[str, ...]]:
     }
     sections = [_load_section(row, shared) for row in raw["sections"]]
     layers = tuple(raw.get("layers", ()))
-    rules = []
-    for row in raw.get("rules", ()):
-        rule_id = _fields(row, ("id",), f"rule {row.get('id')}")["id"]
-        if not isinstance(rule_id, str) or rule_id.split(".", 1)[0] not in layers:
-            msg = f"{KEYS_FILE}: rule {rule_id!r} opens with no listed layer (layers: {', '.join(layers)})"
-            raise ValueError(msg)
-        if rule_id in rules:
-            msg = f"{KEYS_FILE}: rule {rule_id!r} is listed twice"
-            raise ValueError(msg)
-        rules.append(rule_id)
+    rules: list[str] = []
+    for section in sections:
+        for key in section.keys:
+            if key.rule is None:
+                continue
+            if key.rule.split(".", 1)[0] not in layers:
+                msg = (
+                    f"{KEYS_FILE}: rule {key.rule!r} opens with no listed layer "
+                    f"(layers: {', '.join(layers)})"
+                )
+                raise ValueError(msg)
+            if key.rule in rules:
+                msg = f"{KEYS_FILE}: rule {key.rule!r} is configured by two keys"
+                raise ValueError(msg)
+            rules.append(key.rule)
     return {section.path: section for section in sections}, layers, tuple(rules)
 
 
@@ -341,6 +487,15 @@ SECTIONS, LAYERS, OWN_RULES = _load_own()
 OWN_RULES_BY_LAYER: dict[str, tuple[str, ...]] = {
     layer: tuple(rule_id for rule_id in OWN_RULES if rule_id.split(".", 1)[0] == layer)
     for layer in LAYERS
+}
+
+#: Where each own rule is configured: its rule id mapped to the section and
+#: the key that carry it.
+OWN_RULE_KEYS: dict[str, tuple[str, str]] = {
+    key.rule: (section.path, key.name)
+    for section in SECTIONS.values()
+    for key in section.keys
+    if key.rule is not None
 }
 
 
@@ -445,25 +600,70 @@ def rules_named(key: str) -> tuple[str, ...]:
 
 
 def default(section: str, key: str) -> object:
-    """The default the table gives ``key`` of ``section`` — a fresh copy."""
+    """The default the table gives ``key`` of ``section`` — a fresh copy of
+    the tree an absent key means."""
     return _copy(_key(section, key).default)
+
+
+def defaults(section: str) -> dict:
+    """Every key of ``section`` at the default the table states: the tree the
+    effective settings of a file start from — a fresh copy."""
+    return {key.name: _copy(key.default) for key in SECTIONS[section].keys}
 
 
 def render_keys(section: str) -> str:
     """The document entries of ``section``'s keys, one list item per key.
 
-    A key is a bullet carrying its name — a sub-table's keys under their
-    dotted name; nested under it are its default, its allowed values — one
-    bullet per spelling, with its meaning — and its notes.
+    A key is a bullet carrying its name — a rule key with the id a finding
+    carries and what the rule flags. Nested under it are its default, its
+    allowed values — one bullet per spelling, with its meaning — and its
+    notes; a rule's options and a table key's own keys follow, each an entry
+    of its own.
     """
     lines: list[str] = []
-    for path, key in _flatten(section):
-        lines.append(f"- **`{path}`**")
-        lines.append(f"  - default: `{toml_literal(key.default)}`")
-        lines.append("  - allowed values")
-        lines.extend(f"    - `{_shown(value)}` — {value.meaning}" for value in key.allowed)
-        lines.extend(f"  - {note}" for note in key.notes)
+    for key in SECTIONS[section].keys:
+        lines.append(f"- **`{key.name}`**")
+        if key.rule is not None:
+            lines[-1] += f" — `{key.rule}`: {key.description}"
+            written = key.enabled if not key.options else key.default
+            lines.append(f"  - default: `{toml_literal(written)}`")
+            lines.append("  - allowed values")
+            lines.append("    - `true` — the rule runs")
+            lines.append("    - `false` — the rule does not run")
+            if key.options:
+                spelled = ", ".join(f"{option.name} = …" for option in key.options)
+                lines.append(
+                    f"    - `{{ enabled = true | false, {spelled} }}` — the state next to the "
+                    "rule's options; an option left out keeps its default"
+                )
+            lines.extend(f"  - {note}" for note in key.notes)
+            if key.options:
+                lines.append("  - options")
+                for option in key.options:
+                    lines.extend(_entry_lines(option, 4))
+        elif key.options:
+            lines[-1] += f" — {key.description}"
+            for option in key.options:
+                lines.extend(_entry_lines(option, 2))
+        else:
+            lines.append(f"  - default: `{toml_literal(key.default)}`")
+            lines.append("  - allowed values")
+            lines.extend(f"    - `{_shown(value)}` — {value.meaning}" for value in key.allowed)
+            lines.extend(f"  - {note}" for note in key.notes)
     return "\n".join(lines) + "\n"
+
+
+def _entry_lines(key: Key, indent: int) -> list[str]:
+    """The document entry of one nested key — a rule's option or a table
+    key's own key — indented under its parent."""
+    pad = " " * indent
+    return [
+        f"{pad}- **`{key.name}`**",
+        f"{pad}  - default: `{toml_literal(key.default)}`",
+        f"{pad}  - allowed values",
+        *(f"{pad}    - `{_shown(value)}` — {value.meaning}" for value in key.allowed),
+        *(f"{pad}  - {note}" for note in key.notes),
+    ]
 
 
 def _shown(value: Value) -> str:
@@ -494,15 +694,19 @@ def render_defaults() -> str:
     lines = [DEFAULTS_HEADER]
     for path, section in SECTIONS.items():
         lines.append(f"[{path if section.top_level else f'global.{path}'}]")
-        lines.extend(
-            f"{key.name} = {toml_literal(key.default)}"
-            for key in section.keys
-            if key.kind != "table"
-        )
+        lines.extend(f"{key.name} = {toml_literal(written_default(key))}" for key in section.keys)
         if section.open:
             lines.extend(_rule_line(rule) for rule in MARKDOWNLINT_RULES.values())
         lines.append("")
     return "\n".join(lines)
+
+
+def written_default(key: Key) -> object:
+    """A key's default as the defaults file writes it: a rule without options
+    as its state alone, everything else as the tree an absent key means."""
+    if key.rule is not None and not key.options:
+        return key.enabled
+    return key.default
 
 
 def _rule_line(rule: Rule) -> str:
@@ -513,16 +717,6 @@ def _rule_line(rule: Rule) -> str:
         return f"{rule.id} = true"
     spelled = ", ".join(f"{name} = {toml_literal(value)}" for name, value in options.items())
     return f"{rule.id} = {{ enabled = true, {spelled} }}"
-
-
-def _flatten(section: str, prefix: str = "") -> Iterator[tuple[str, Key]]:
-    """The value-carrying keys of ``section``, a sub-table's under dotted names."""
-    for key in SECTIONS[section].keys:
-        path = prefix + key.name
-        if key.kind == "table":
-            yield from _flatten(f"{section}.{key.name}", f"{path}.")
-        else:
-            yield path, key
 
 
 def toml_literal(value: object) -> str:
@@ -539,11 +733,19 @@ def toml_literal(value: object) -> str:
         if not value:
             return "{}"
         return (
-            "{ "
-            + ", ".join(f"{toml_literal(k)} = {toml_literal(v)}" for k, v in value.items())
-            + " }"
+            "{ " + ", ".join(f"{_toml_key(k)} = {toml_literal(v)}" for k, v in value.items()) + " }"
         )
     raise TypeError(f"no TOML spelling for {value!r}")
+
+
+_BARE_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _toml_key(name: object) -> str:
+    """A table's key as TOML spells it: bare where TOML allows, quoted else."""
+    if isinstance(name, str) and _BARE_KEY_RE.fullmatch(name):
+        return name
+    return toml_literal(name)
 
 
 def _key(section: str, key: str) -> Key:

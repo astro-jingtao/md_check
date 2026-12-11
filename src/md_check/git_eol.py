@@ -1,7 +1,8 @@
 """What git's configuration says about a file's line endings.
 
-``[global.content] line_ending = "git"`` takes the project's line-ending
-convention from the repository a file sits in, decided the way git itself
+``[global.content] line_ending_mismatch.expected = "git"`` takes the
+project's line-ending convention from the repository a file sits in,
+decided the way git itself
 decides what to write on checkout (:func:`working_tree_line_endings`): the
 file's ``eol`` attribute; else, for a file git treats as text, ``core.eol``;
 else ``core.autocrlf``. Where none of these decides — nothing configured,
@@ -170,9 +171,10 @@ def _git(directory: Path, *args: str, stdin: str | None = None) -> tuple[int, st
 def _unavailable(err: Exception) -> RuntimeUnavailableError:
     return RuntimeUnavailableError(
         "git",
-        f'line_ending = "git" reads the repository\'s git configuration, but git '
-        f"cannot be run: {err}",
-        'install git, or declare the line ending directly (line_ending = "lf" or "crlf")',
+        'line_ending_mismatch.expected = "git" reads the repository\'s git '
+        f"configuration, but git cannot be run: {err}",
+        "install git, or declare the line ending directly "
+        '(line_ending_mismatch.expected = "lf" or "crlf")',
     )
 
 

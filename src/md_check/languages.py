@@ -1,6 +1,6 @@
-"""Language presets for ``forbidden_words``: which characters a language's writing uses.
+"""Language presets for the ``ban`` option of ``forbidden_word``: which characters a language's writing uses.
 
-A ``languages`` entry of a ``forbidden_words`` group names one or more
+A ``languages`` entry of a ``forbidden_word.ban`` group names one or more
 presets. ``EN`` bans the preset's characters. ``!(EN+ZH)`` bans every
 non-whitespace character *outside* the presets named — the way to say
 "only these languages" under a key whose meaning is "forbidden" — so a

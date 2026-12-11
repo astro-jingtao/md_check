@@ -1,4 +1,4 @@
-"""The ``languages`` entries of a ``forbidden_words`` group."""
+"""The ``languages`` entries of a ``forbidden_word.ban`` group."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from md_check.config import Config, ConfigError, ContentConfig, ForbiddenWordGroup, load_config
+from md_check.config import Config, ConfigError, ForbiddenWordGroup, load_config
 from md_check.languages import PRESETS, LanguageEntry, parse_entry
 from md_check.providers import content
 from tests.conftest import make_context, write_doc
@@ -50,7 +50,7 @@ def ban(word: str) -> list[ForbiddenWordGroup]:
 
 def write_config(tmp_path: Path, group: str) -> Path:
     path = tmp_path / ".md-check.toml"
-    path.write_text(f"[global.content]\nforbidden_words = [{group}]\n", encoding="utf-8")
+    path.write_text(f"[global.content]\nforbidden_word = {{ ban = [{group}] }}\n", encoding="utf-8")
     return path
 
 
@@ -205,7 +205,7 @@ class TestConfig:
         config = load_config(
             write_config(tmp_path, '{ languages = ["!(EN+ZH)"], title = "Notes" }')
         )
-        (group,) = config.content.forbidden_words
+        (group,) = config.content["forbidden_word"]["ban"]
         assert group == ForbiddenWordGroup(
             words=(), languages=(LanguageEntry(("EN", "ZH"), True),), title="Notes"
         )
@@ -236,7 +236,7 @@ class TestFindings:
     def findings(self, tmp_path, text: str, groups) -> list[tuple[int, int, str]]:
         doc = write_doc(tmp_path, "a.md", text)
         config = Config()
-        config.content = ContentConfig(forbidden_words=groups)
+        config.content = {"forbidden_word": {"ban": groups}}
         return [
             (finding.line, finding.col, finding.message)
             for finding in content.check_documents([doc], make_context(tmp_path, config=config))

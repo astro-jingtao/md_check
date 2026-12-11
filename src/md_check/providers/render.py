@@ -10,9 +10,13 @@ Four checks live here, each with a verified coverage gap behind it:
 - ``$$`` delimiter shape — an unclosed delimiter produces no math token at
   all, so nothing reaches KaTeX;
 - ``\\(`/`\\[`` delimiter handling — governed by
-  ``[global.render] latex_delimiters``: parsed as math, ignored as plain
-  text, or forbidden (most Markdown readers outside LaTeX-land do not
-  render ``\\(…\\)`` as math at all).
+  ``[global.render] latex_delimiters``: parsed as math or forbidden (most
+  Markdown readers outside LaTeX-land do not render ``\\(…\\)`` as math at
+  all).
+
+Each of the four is one rule, switched by its own key under
+``[global.render]`` — ``fence_unclosed``, ``math_adjacency``,
+``math_delimiters``, ``latex_delimiters`` — globally or per file.
 
 There is deliberately no built-in substitute for any external engine: when
 an engine is enabled but unavailable, md-check fails loudly instead.
@@ -42,14 +46,18 @@ _DISPLAY_DELIM_RE = re.compile(r"\${2}")
 
 
 def check_documents(docs: list[Document], context: CheckContext) -> list[Finding]:
-    """Run fence, adjacency, and delimiter-shape checks over all documents."""
+    """Run the render rules that are on over all documents."""
     findings: list[Finding] = []
     for doc in docs:
         render = effective_render(context.config, str(doc.path))
-        findings.extend(_check_fences(doc))
-        findings.extend(_check_math_adjacency(doc))
-        findings.extend(_check_math_delimiters(doc))
-        findings.extend(_check_latex_delimiters(doc, render.latex_delimiters))
+        if render.fence_unclosed:
+            findings.extend(_check_fences(doc))
+        if render.math_adjacency:
+            findings.extend(_check_math_adjacency(doc))
+        if render.math_delimiters:
+            findings.extend(_check_math_delimiters(doc))
+        if render.latex_delimiters.enabled:
+            findings.extend(_check_latex_delimiters(doc, render.latex_delimiters.mode))
     return findings
 
 
@@ -140,17 +148,14 @@ def _check_math_delimiters(doc: Document) -> list[Finding]:
 
 
 def _check_latex_delimiters(doc: Document, mode: str) -> list[Finding]:
-    """Handle ``\\(`/`\\[`` delimiters according to the configured mode.
+    """Report on ``\\(`/`\\[`` delimiters according to ``mode``.
 
     ``parse`` — pair the delimiters stack-wise and flag the unbalanced end
     (a double-backslash prefix keeps a literal ``\\(`` out of the scan, as
-    everywhere). ``ignore`` — plain text, nothing to report. ``forbid`` —
-    every real occurrence is an error: most Markdown readers do not render
-    ``\\(…\\)`` as math, so a project can ban the syntax outright and point
-    writers at ``$…$`` / ``$$…$$``.
+    everywhere). ``forbid`` — every real occurrence is an error: most
+    Markdown readers do not render ``\\(…\\)`` as math, so a project can ban
+    the syntax outright and point writers at ``$…$`` / ``$$…$$``.
     """
-    if mode == "ignore":
-        return []
     positions = latex_delimiter_positions(doc)
     if mode == "forbid":
         return [
@@ -161,7 +166,7 @@ def _check_latex_delimiters(doc: Document, mode: str) -> list[Finding]:
                 rule=RULE_LATEX_DELIMITERS,
                 message=(
                     f"LaTeX delimiter \\{char} is forbidden "
-                    '(latex_delimiters = "forbid"); use $…$ or $$…$$ instead'
+                    '(latex_delimiters.mode = "forbid"); use $…$ or $$…$$ instead'
                 ),
                 col=col + 1,
             )

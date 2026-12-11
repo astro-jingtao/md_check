@@ -985,40 +985,40 @@ class TestExtendsFiles:
 class TestMathEngine:
     def test_broken_formula_reported(self, run):
         code, out = run("bad $\\frac{$ here\n")
-        assert "render.math-katex" in out
+        assert "render.math-invalid" in out
         assert "KaTeX parse error" in out
         assert code == 1
 
     def test_good_formula_passes(self, run):
         _, out = run("good $\\frac{1}{2}$ here\n")
-        assert "math-katex" not in out
+        assert "math-invalid" not in out
 
     def test_inline_double_dollar_compiles_whole_by_default(self, run):
-        # Default math_inline_double_dollar = "display": the whole $$…$$
-        # span is one formula handed to KaTeX. Under the legacy single
+        # Default dollar_math.inline_double_dollar = "display": the whole
+        # $$…$$ span is one formula handed to KaTeX. Under the legacy single
         # decode the dollars paired singly and no broken span reached
         # the engine.
         code, out = run("broken $$\\frac{$$ here\n")
-        assert "render.math-katex" in out
+        assert "render.math-invalid" in out
         assert code == 1
         _, out = run("good $$\\frac{1}{2}$$ here\n")
-        assert "math-katex" not in out
+        assert "math-invalid" not in out
 
     def test_display_block_and_math_fence_checked(self, run):
         code, out = run("$$\n\\sqrt{\n$$\n\n```math\n\\begin{nope}\n```\n")
-        assert out.count("render.math-katex") == 2
+        assert out.count("render.math-invalid") == 2
         assert code == 1
 
     def test_latex_delimiter_span_compiles(self, run):
         # \(…\) spans are extracted with their math content and compiled.
         _, out = run("inline \\(\\frac{1}{2}\\) math\n")
-        assert "math-katex" not in out
+        assert "math-invalid" not in out
 
-    def test_latex_ignore_mode_skips_latex_spans(
+    def test_an_off_latex_rule_leaves_the_delimiters_plain_text(
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
         config = tmp_path / "latex.toml"
-        config.write_text('[global.render]\nlatex_delimiters = "ignore"\n', encoding="utf-8")
+        config.write_text("[global.render]\nlatex_delimiters = false\n", encoding="utf-8")
         doc = tmp_path / "doc.md"
         doc.write_text("broken \\(\\frac{\\) math\n", encoding="utf-8")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
@@ -1030,13 +1030,13 @@ class TestMathEngine:
 class TestMermaidEngine:
     def test_broken_diagram_reported(self, run):
         code, out = run("```mermaid\nflowchart TD\n  A[Hi --> B\n```\n")
-        assert "render.mermaid-syntax" in out
+        assert "render.mermaid-invalid" in out
         assert "Parse error" in out
         assert code == 1
 
     def test_good_diagram_passes(self, run):
         _, out = run("```mermaid\nflowchart TD\n  A --> B\n```\n")
-        assert "mermaid-syntax" not in out
+        assert "mermaid-invalid" not in out
 
 
 class TestFullPipeline:
@@ -1050,8 +1050,8 @@ class TestFullPipeline:
     def test_engine_off_via_config(self, run, tmp_path, monkeypatch):
         config = tmp_path / "off.toml"
         config.write_text(
-            "[global.render]\nmath_engine = false\nmermaid_engine = false\n"
-            '[global.lint]\nignore = ["markdownlint"]\n[global.reference]\nurl_check = false\n',
+            "[global.render]\nmath_invalid = false\nmermaid_invalid = false\n"
+            '[global.lint]\nignore = ["markdownlint"]\n[global.reference]\nurl_unreachable = false\n',
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"
@@ -1258,7 +1258,10 @@ class TestDiffAppliesWithGit:
             ("中文a\r\n", ""),
             ("# Title\n\nsome text   ", ""),
             ("# Title\r\n\r\nsome text   ", ""),
-            ("# Title\r\n\r\nbody\r\n", '[global.content]\nline_ending = "lf"\n'),
+            (
+                "# Title\r\n\r\nbody\r\n",
+                '[global.content]\nline_ending_mismatch = { expected = "lf" }\n',
+            ),
         ],
     )
     def test_patch_applies_and_matches_the_write(
@@ -1267,7 +1270,7 @@ class TestDiffAppliesWithGit:
         doc = tmp_path / "doc.md"
         doc.write_bytes(data.encode("utf-8"))
         (tmp_path / "mdc.toml").write_text(
-            "[global.reference]\nurl_check = false\n" + config, encoding="utf-8"
+            "[global.reference]\nurl_unreachable = false\n" + config, encoding="utf-8"
         )
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         monkeypatch.chdir(tmp_path)
@@ -1454,7 +1457,7 @@ class TestDiscoveredConfigPolicy:
         capsys.readouterr()
         assert doc.read_text(encoding="utf-8") == original
         assert main(["check", "--no-color", "--config", str(config), str(doc)]) == 0
-        assert "render.math-katex" not in capsys.readouterr().out
+        assert "render.math-invalid" not in capsys.readouterr().out
 
     def test_paragraph_format_with_markdownlint_preserves_hard_breaks(
         self, monkeypatch, runtime_cache, tmp_path, capsys
@@ -1553,7 +1556,7 @@ class TestDiscoveredConfigPolicy:
         )
         assert main(["check", "--no-color", "--config", str(config), str(doc)]) == 0
         out = capsys.readouterr().out
-        assert "render.math-katex" not in out
+        assert "render.math-invalid" not in out
         assert "content.paragraph-multiline" not in out
 
     def test_would_format_enables_content_rewriting_rule(self, run_format, tmp_path):

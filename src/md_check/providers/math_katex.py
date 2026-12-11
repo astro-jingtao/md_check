@@ -1,11 +1,12 @@
 """KaTeX render backend: compile every extracted formula with real KaTeX.
 
 GitHub renders math with KaTeX, so KaTeX's verdict is the renderer's
-verdict. Formulas arrive from the document scan (inline ``$…$`` spans,
-``$$`` display blocks, ``math`` fences) plus the balanced
-``\\(...\\)``/``\\[...\\]`` spans located on prose lines — the latter
-only while ``[global.render] latex_delimiters = "parse"``. One shim
-process handles a whole batch.
+verdict. This is the rule ``render.math-invalid``, run for the documents
+whose effective settings turn the rule on. Formulas arrive from the
+document scan (inline ``$…$`` spans, ``$$`` display blocks, ``math``
+fences) plus the balanced ``\\(...\\)``/``\\[...\\]`` spans located on
+prose lines — the latter only under ``latex_delimiters.mode = "parse"``.
+One shim process handles a whole batch.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from md_check.providers.base import CheckContext
 from md_check.runtime import run_node
 from md_check.util import scratch_dir
 
-RULE_MATH_KATEX = "render.math-katex"
+RULE_MATH_INVALID = "render.math-invalid"
 
 #: Items per shim process (keeps batches small and timeouts meaningful).
 CHUNK_SIZE = 500
@@ -49,7 +50,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     ToolFailureError
         The KaTeX shim failed to run (crash, timeout, bad output).
     """
-    docs = [doc for doc in docs if effective_render(context.config, str(doc.path)).math_engine]
+    docs = [doc for doc in docs if effective_render(context.config, str(doc.path)).math_invalid]
     items = _collect(docs, context.config)
     if not items:
         return []
@@ -68,7 +69,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
                 file=str(item.doc.path),
                 line=item.line,
                 severity=Severity.ERROR,
-                rule=RULE_MATH_KATEX,
+                rule=RULE_MATH_INVALID,
                 message=f"KaTeX compile error: {error[:200]}",
             )
         )
@@ -93,7 +94,9 @@ def _collect(docs: list[Document], config: Config) -> list[MathItem]:
             for fence in doc.fences
             if fence.info == "math"
         )
-        if render.latex_delimiters == "parse":
+        # The mode decides what the delimiters are for every rule, whether or
+        # not render.latex-delimiters itself reports on them.
+        if render.latex_delimiters.mode == "parse":
             items.extend(_latex_spans(doc))
     return items
 

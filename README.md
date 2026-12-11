@@ -51,9 +51,9 @@ The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's Ma
 | Render | `render.fence-unclosed` | built-in | a fenced code block whose closing fence never appears |
 | Render | `render.math-adjacency` | built-in | an inline `$…$` span whose opening `$` directly follows a word character — math-aware renderers (GitHub, Pandoc, Obsidian) swallow the span into math |
 | Render | `render.math-delimiters` | built-in | an unpaired `$$` display-math delimiter |
-| Render | `render.latex-delimiters` | built-in | `\(`/`\[` delimiters — parsed as math, ignored, or forbidden, per `latex_delimiters` (most Markdown readers do not render `\(…\)` as math) |
-| Render | `render.math-katex` | KaTeX | every `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and ```math fence compiled by real KaTeX |
-| Render | `render.mermaid-syntax` | Mermaid | every ```mermaid fence parsed by real Mermaid (`mermaid.parse`, headless) |
+| Render | `render.latex-delimiters` | built-in | `\(`/`\[` delimiters — every occurrence under `latex_delimiters.mode = "forbid"` (the default), an unbalanced one under `"parse"` (most Markdown readers do not render `\(…\)` as math) |
+| Render | `render.math-invalid` | KaTeX | every `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and ```math fence compiled by real KaTeX |
+| Render | `render.mermaid-invalid` | Mermaid | every ```mermaid fence parsed by real Mermaid (`mermaid.parse`, headless) |
 | Reference | `reference.link-missing` | built-in | a project-relative link or image target that does not resolve on disk |
 | Reference | `reference.anchor-missing` | built-in | a fragment that is not a GitHub-style anchor of its target document, same-file or cross-file |
 | Reference | `reference.slug-collision` | built-in | textually different headings in one document whose GitHub slugs collide (`A-B` vs `A B`) |
@@ -67,8 +67,8 @@ The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's Ma
 | Content | `content.directive-misplaced` | built-in | a rendered `md-check-disable-file` comment below the top of the document body, where it suppresses nothing |
 | Content | `content.cjk-latin-spacing` | built-in | CJK text (Han, kana, Hangul) meeting Latin letters or digits without exactly one space between them; `mdc format` inserts or collapses the space |
 | Content | `content.paragraph-multiline` | built-in | a paragraph written over more than one source line (off by default); `mdc format` joins the lines, an intentional hard line break keeping its line |
-| Content | `content.image-alt-short` | built-in | image alt text shorter than `alt_min_length` (markdownlint's MD045 covers only an absent alt) |
-| Content | `content.encoding-mismatch` / `content.line-ending-mismatch` | built-in | a file not stored in the project's declared encoding / line ending (`encoding`, `line_ending`); `mdc format` writes it the declared way |
+| Content | `content.image-alt-short` | built-in | image alt text shorter than `image_alt_short.min_length` (markdownlint's MD045 covers only an absent alt) |
+| Content | `content.encoding-mismatch` / `content.line-ending-mismatch` | built-in | a file not stored in the project's declared encoding / line ending (`encoding_mismatch.expected`, `line_ending_mismatch.expected`); `mdc format` writes it the declared way |
 
 Every rule carries an example, its default severity, its configuration switches, and its format story (whether `mdc format` fixes it, and whether that fix is on by default) in **[docs/rules.md](docs/rules.md)** — including the markdownlint MD051 / `reference.anchor-missing` overlap on same-file fragments. Required headings take either tool: markdownlint's MD043 for a document's whole heading sequence, `content.required-title` for one heading that must be present, at a given level or under a given parent. markdownlint runs at its own defaults (for example MD013 line length 80) until tuned under `[global.markdownlint]`.
 
@@ -80,12 +80,16 @@ md-check reads `.md-check.toml` from the working directory or any ancestor (`--c
 [global.files]
 exclude = ["inbox"]            # fnmatch patterns; * crosses directories
 
+[global.render]
+math_invalid = true            # every own rule is one key of its layer: true | false | { enabled, options }
+latex_delimiters = { mode = "parse" }
+
 [global.markdownlint]          # markdownlint's own settings, embedded here
 MD047 = false                  # rule ids at this level, options nested
 
 [global.content]
-forbidden_words = ["TODO", "FIXME"]
-line_ending = "lf"             # a storage convention ("*" accepts any); `encoding` works the same way
+forbidden_word = { ban = ["TODO", "FIXME"] }
+line_ending_mismatch = { expected = "lf" }   # a storage convention ("*" accepts any); encoding_mismatch works the same way
 read_encodings = ["utf-8"]     # codecs a file without a byte-order mark is tried with, in order
 
 [global.lint]                  # rule handling for every rule, md-check's and markdownlint's
@@ -95,16 +99,16 @@ ignore = ["MD013"]             # rule patterns: ids, MD names, layer prefixes
 ignore = ["MD013"]
 
 [per-file."docs/legacy/*.md".content]
-read_encodings = ["utf-8", "gbk"]   # read the legacy tree; the project's `encoding` converts it
+read_encodings = ["utf-8", "gbk"]   # read the legacy tree; the project's declared encoding converts it
 
 [per-file."CHANGELOG.md".markdownlint]
 MD013 = { line_length = 120 }  # markdownlint settings, only for these files
 
 [per-file."docs/guides/*.md".content]
-required_titles = [{ title = "Usage", level = 2 }]
+required_title = { headings = [{ title = "Usage", level = 2 }] }
 ```
 
-The complete reference — every section and key, the per-file model, and the markdownlint settings surface — is **[docs/config.md](docs/config.md)**; a fully commented **[docs/md-check.example.toml](docs/md-check.example.toml)** shows every allowed entry, and **[docs/md-check.defaults.toml](docs/md-check.defaults.toml)** spells every default as a value — an absent key always means a value the file takes. Per-rule examples and every disabling switch: **[docs/rules.md](docs/rules.md)**.
+The complete reference — every section and key, the per-file model, and the markdownlint settings surface — is **[docs/config.md](docs/config.md)**; a fully commented **[docs/md-check.example.toml](docs/md-check.example.toml)** shows every allowed entry, and **[docs/md-check.defaults.toml](docs/md-check.defaults.toml)** spells every default as a value — an absent key always means a value the file takes. Every rule of md-check's own is one key of its layer's table, named after the defect it reports, and takes `true`, `false`, or a table of `enabled` and the rule's options — the shape a markdownlint rule's setting has. Per-rule examples and every disabling switch: **[docs/rules.md](docs/rules.md)**.
 
 md-check reads markdownlint's configuration itself, table by table in reading order — `[global.markdownlint]`, then the matching `[per-file]` tables, plus the files they `extends` — and hands the library one resolved entry per rule; the library never receives a table of the user's. A rule runs only when something turned it on: a settings table without `enabled` (`MD009 = { br_spaces = 2 }`) carries options and leaves the rule's state as it is, and options given to a rule that is off are reported as a warning.
 

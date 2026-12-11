@@ -22,11 +22,11 @@ from md_check.providers.content import paragraph_joins
 
 ENGINES_OFF = """
 [global.render]
-math_engine = false
-mermaid_engine = false
+math_invalid = false
+mermaid_invalid = false
 
 [global.reference]
-url_check = false
+url_unreachable = false
 
 [global.lint]
 ignore = ["markdownlint"]
@@ -288,10 +288,15 @@ class TestStorageConventions:
     every file the convention's rule reports is written the convention's
     way, storage alone included; an ignored rule keeps the file as written."""
 
-    UTF8_LF = ENGINES_OFF + '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
-    UTF16_BOM = ENGINES_OFF + '[global.content]\nencoding = "utf-16-le-bom"\n'
-    UTF16 = ENGINES_OFF + '[global.content]\nencoding = "utf-16-le"\n'
-    CRLF = ENGINES_OFF + '[global.content]\nline_ending = "crlf"\n'
+    UTF8_LF = (
+        ENGINES_OFF
+        + '[global.content]\nencoding_mismatch = { expected = "utf-8" }\nline_ending_mismatch = { expected = "lf" }\n'
+    )
+    UTF16_BOM = (
+        ENGINES_OFF + '[global.content]\nencoding_mismatch = { expected = "utf-16-le-bom" }\n'
+    )
+    UTF16 = ENGINES_OFF + '[global.content]\nencoding_mismatch = { expected = "utf-16-le" }\n'
+    CRLF = ENGINES_OFF + '[global.content]\nline_ending_mismatch = { expected = "crlf" }\n'
     GBK_READ = '[global.content]\nread_encodings = ["utf-8", "gbk"]\n'
 
     def format_bytes(
@@ -329,14 +334,14 @@ class TestStorageConventions:
 
     def test_marked_utf8_file_conforms_to_utf8_bom_and_is_untouched(self, tmp_path, capsys):
         data = b"\xef\xbb\xbf# T\r\n"
-        config = ENGINES_OFF + '[global.content]\nencoding = "utf-8-bom"\n'
+        config = ENGINES_OFF + '[global.content]\nencoding_mismatch = { expected = "utf-8-bom" }\n'
         code, _, err, after = self.format_bytes(tmp_path, capsys, data, config)
         assert (code, err, after) == (0, "", data)
 
     def test_ascii_file_under_an_ascii_superset_convention_is_not_rewritten(self, tmp_path, capsys):
         # Pure ASCII is the same bytes in gbk as in utf-8: nothing to convert.
         data = b"# T\r\n\r\nbody\r\n"
-        config = ENGINES_OFF + '[global.content]\nencoding = "gbk"\n'
+        config = ENGINES_OFF + '[global.content]\nencoding_mismatch = { expected = "gbk" }\n'
         code, out, err, after = self.format_bytes(tmp_path, capsys, data, config, "--check")
         assert (code, out, err, after) == (0, "", "", data)
 
@@ -344,7 +349,7 @@ class TestStorageConventions:
         # The emoji has no gbk spelling: the file is flagged by check, and
         # format refuses the conversion it cannot spell, saying why.
         data = "# T\r\n\r\ntitle \U0001f600\r\n".encode()
-        config = ENGINES_OFF + '[global.content]\nencoding = "gbk"\n'
+        config = ENGINES_OFF + '[global.content]\nencoding_mismatch = { expected = "gbk" }\n'
         code, _, err, after = self.format_bytes(tmp_path, capsys, data, config)
         assert (code, after) == (0, data)
         assert err == (
@@ -356,7 +361,10 @@ class TestStorageConventions:
 
     def test_any_convention_converts_nothing(self, tmp_path, capsys):
         data = b"\xff\xfe" + "# T\r\n".encode("utf-16-le")
-        config = ENGINES_OFF + '[global.content]\nencoding = "*"\nline_ending = "*"\n'
+        config = (
+            ENGINES_OFF
+            + '[global.content]\nencoding_mismatch = { expected = "*" }\nline_ending_mismatch = { expected = "*" }\n'
+        )
         code, out, err, after = self.format_bytes(tmp_path, capsys, data, config, "--check")
         assert (code, out, err, after) == (0, "", "", data)
 
@@ -445,12 +453,12 @@ class TestStorageConventions:
 
     def test_ignored_rules_keep_the_file_as_written(self, tmp_path, capsys):
         config = (
-            "[global.render]\nmath_engine = false\nmermaid_engine = false\n"
-            "[global.reference]\nurl_check = false\n"
+            "[global.render]\nmath_invalid = false\nmermaid_invalid = false\n"
+            "[global.reference]\nurl_unreachable = false\n"
             "[global.lint]\n"
             'ignore = ["markdownlint", "content.encoding-mismatch", "content.line-ending-mismatch"]\n'
             '[format]\nnot_format = ["markdownlint"]\n'
-            '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
+            '[global.content]\nencoding_mismatch = { expected = "utf-8" }\nline_ending_mismatch = { expected = "lf" }\n'
         )
         data = b"\xff\xfe" + "# T\r\n".encode("utf-16-le")
         code, _, err, after = self.format_bytes(tmp_path, capsys, data, config)
@@ -459,7 +467,7 @@ class TestStorageConventions:
     def test_not_format_vetoes_the_conversion_while_check_reports(self, tmp_path, capsys):
         config = (
             CHECKS_OFF + '[format]\nnot_format = ["markdownlint", "content.encoding-mismatch"]\n'
-            '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
+            '[global.content]\nencoding_mismatch = { expected = "utf-8" }\nline_ending_mismatch = { expected = "lf" }\n'
         )
         data = b"\xff\xfe" + "# T\r\n".encode("utf-16-le")
         # The encoding veto keeps codec and mark; the line ending still converts.
@@ -479,7 +487,7 @@ class TestStorageConventions:
                 'not_format = ["markdownlint"]',
                 'not_format = ["markdownlint", "content.line-ending-mismatch"]',
             )
-            + '[global.content]\nline_ending = "lf"\n'
+            + '[global.content]\nline_ending_mismatch = { expected = "lf" }\n'
         )
         (tmp_path / "test.toml").write_text(config, encoding="utf-8")
         doc = tmp_path / "doc.md"
@@ -493,7 +501,7 @@ class TestStorageConventions:
         # Told how to read the legacy file, format converts it to utf-8:
         # the own formatters' text fix rides along, the line ending stays.
         data = "# 标题\r\n\r\n正文a\r\n".encode("gbk")
-        config = ENGINES_OFF + self.GBK_READ + 'encoding = "utf-8"\n'
+        config = ENGINES_OFF + self.GBK_READ + 'encoding_mismatch = { expected = "utf-8" }\n'
         code, _, err, after = self.format_bytes(tmp_path, capsys, data, config)
         assert (code, after) == (0, "# 标题\r\n\r\n正文 a\r\n".encode())
         assert "reformatted 1 file" in err
@@ -505,7 +513,7 @@ class TestStorageConventions:
     def test_transcoding_needs_the_read_encoding(self, tmp_path, capsys):
         # Without read_encodings the GBK file is undecodable: flagged, never converted.
         data = "中文a\r\n".encode("gbk")
-        config = ENGINES_OFF + '[global.content]\nencoding = "utf-8"\n'
+        config = ENGINES_OFF + '[global.content]\nencoding_mismatch = { expected = "utf-8" }\n'
         code, _, err, after = self.format_bytes(tmp_path, capsys, data, config)
         assert (code, after) == (0, data)
         assert err.startswith(
@@ -522,7 +530,7 @@ class TestStorageConventions:
                 'not_format = ["markdownlint", "content.encoding-mismatch"]',
             )
             + self.GBK_READ
-            + 'encoding = "utf-8"\n'
+            + 'encoding_mismatch = { expected = "utf-8" }\n'
         )
         code, _, _, after = self.format_bytes(tmp_path, capsys, data, config)
         assert (code, after) == (0, "中文 a\r\n".encode("gbk"))
@@ -530,7 +538,11 @@ class TestStorageConventions:
         assert "content.encoding-mismatch" in capsys.readouterr().out
 
     def test_a_legacy_directory_conforms_to_its_own_convention(self, tmp_path, capsys):
-        config = ENGINES_OFF + self.GBK_READ + '[per-file."*legacy.md".content]\nencoding = "gbk"\n'
+        config = (
+            ENGINES_OFF
+            + self.GBK_READ
+            + '[per-file."*legacy.md".content]\nencoding_mismatch = { expected = "gbk" }\n'
+        )
         legacy = tmp_path / "legacy.md"
         legacy.write_bytes("中文a\r\n".encode("gbk"))
         config_path = tmp_path / "test.toml"
@@ -546,7 +558,11 @@ class TestStorageConventions:
         # gbk wants a second byte. A paragraph join is pending, but the
         # text is not the file's — no write, and the warning names the chain.
         data = "one\ntwo\nｱ\n".encode("shift_jis")
-        config = ENGINES_OFF + self.GBK_READ + 'encoding = "utf-8"\nparagraph_multiline = true\n'
+        config = (
+            ENGINES_OFF
+            + self.GBK_READ
+            + 'encoding_mismatch = { expected = "utf-8" }\nparagraph_multiline = true\n'
+        )
         code, out, err, after = self.format_bytes(tmp_path, capsys, data, config, "--check")
         assert (code, out, after) == (0, "", data)
         assert err == (
@@ -555,7 +571,10 @@ class TestStorageConventions:
         )
 
     def test_per_file_convention_leaves_the_legacy_directory_its_own(self, tmp_path, capsys):
-        config = self.UTF8_LF + '[per-file."*legacy.md".content]\nline_ending = "crlf"\n'
+        config = (
+            self.UTF8_LF
+            + '[per-file."*legacy.md".content]\nline_ending_mismatch = { expected = "crlf" }\n'
+        )
         legacy = tmp_path / "legacy.md"
         legacy.write_bytes(b"\xff\xfe" + "# L\r\n".encode("utf-16-le"))
         main_doc = tmp_path / "main.md"
@@ -757,7 +776,11 @@ class TestJsonReport:
 
     def test_storage_note_names_a_transcoding(self, tmp_path, capsys):
         data = "# 标题\r\n\r\n正文a\r\n".encode("gbk")
-        config = ENGINES_OFF + TestStorageConventions.GBK_READ + 'encoding = "utf-8"\n'
+        config = (
+            ENGINES_OFF
+            + TestStorageConventions.GBK_READ
+            + 'encoding_mismatch = { expected = "utf-8" }\n'
+        )
         code, payload, _, after = self.run_json(tmp_path, capsys, data, config, "--check")
         assert (code, after) == (1, data)
         assert payload["changed"] == [
@@ -857,7 +880,7 @@ class TestFrontmatterRepair:
             tmp_path,
             capsys,
             "---\ntitle: T\n---\nbody\n",
-            config_extra='[global.content.frontmatter]\nformat = "toml"\n',
+            config_extra='[global.content.frontmatter_dialect]\nformat = "toml"\n',
         )
         assert code == 0
         assert text == '+++\ntitle = "T"\n+++\nbody\n'
@@ -867,7 +890,7 @@ class TestFrontmatterRepair:
             tmp_path,
             capsys,
             "---\ntitle: T\n---\nbody\n",
-            config_extra='[global.content.frontmatter]\nformat = "json"\n',
+            config_extra='[global.content.frontmatter_dialect]\nformat = "json"\n',
         )
         assert code == 0
         assert text == '---\n{\n  "title": "T"\n}\n---\nbody\n'
@@ -932,11 +955,11 @@ class TestCjkSpacingFormat:
 
 CHECKS_OFF = """
 [global.render]
-math_engine = false
-mermaid_engine = false
+math_invalid = false
+mermaid_invalid = false
 
 [global.reference]
-url_check = false
+url_unreachable = false
 
 [global.lint]
 ignore = ["markdownlint"]
@@ -1610,7 +1633,7 @@ class TestParagraphFormatEdgeCases:
     def test_inline_directive_keeps_forbidden_word_suppressed_after_format(self, tmp_path, capsys):
         config = tmp_path / "cfg.toml"
         config.write_text(
-            PARAGRAPHS_ON + 'forbidden_words = ["TODO"]\n',
+            PARAGRAPHS_ON + 'forbidden_word = { ban = ["TODO"] }\n',
             encoding="utf-8",
         )
         doc = tmp_path / "doc.md"

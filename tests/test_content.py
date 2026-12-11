@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from md_check.config import (
     Config,
-    ContentConfig,
-    ContentOverrides,
     ForbiddenWordGroup,
-    FrontmatterConfig,
     PerFileRules,
     RequiredTitle,
+    effective_content,
 )
 from md_check.document import Document
 from md_check.finding import Finding, Severity
@@ -29,16 +27,18 @@ def ban_re(
     return [ForbiddenWordGroup(words=(), patterns=patterns, title=title, message=message)]
 
 
-def check(tmp_path, text: str, content_cfg: ContentConfig | None = None) -> list[tuple[str, str]]:
-    """Run the content provider over one document; return (rule, message)."""
-    return [(f.rule, f.message) for f in check_findings(tmp_path, text, content_cfg)]
+def check(tmp_path, text: str, written: dict | None = None) -> list[tuple[str, str]]:
+    """Run the content provider over one document under a configuration whose
+    ``[global.content]`` table wrote ``written``; return (rule, message)."""
+    return [(f.rule, f.message) for f in check_findings(tmp_path, text, written)]
 
 
-def check_findings(tmp_path, text: str, content_cfg: ContentConfig | None = None) -> list[Finding]:
-    """Run the content provider over one document; return the findings."""
+def check_findings(tmp_path, text: str, written: dict | None = None) -> list[Finding]:
+    """Run the content provider over one document under a configuration whose
+    ``[global.content]`` table wrote ``written``; return the findings."""
     config = Config()
-    if content_cfg is not None:
-        config.content = content_cfg
+    if written is not None:
+        config.content = written
     doc = write_doc(tmp_path, "a.md", text)
     return content.check_documents([doc], make_context(tmp_path, config=config))
 
@@ -49,7 +49,7 @@ class TestFrontmatter:
         assert result == []
 
     def test_missing_required_key_warns(self, tmp_path):
-        cfg = ContentConfig(frontmatter=FrontmatterConfig(required=["title", "order"]))
+        cfg = {"frontmatter_missing_key": {"required": ["title", "order"]}}
         result = check(tmp_path, "---\ntitle: T\n---\n", cfg)
         assert [r for r, _ in result] == ["content.frontmatter-missing-key"]
         assert "order" in result[0][1]
@@ -74,13 +74,13 @@ class TestFrontmatter:
         assert "mapping" in result[0][1]
 
     def test_empty_frontmatter_reports_all_required(self, tmp_path):
-        cfg = ContentConfig(frontmatter=FrontmatterConfig(required=["title"]))
+        cfg = {"frontmatter_missing_key": {"required": ["title"]}}
         assert [r for r, _ in check(tmp_path, "---\n---\n", cfg)] == [
             "content.frontmatter-missing-key"
         ]
 
     def test_no_frontmatter_no_required_error(self, tmp_path):
-        cfg = ContentConfig(frontmatter=FrontmatterConfig(required=["title"]))
+        cfg = {"frontmatter_missing_key": {"required": ["title"]}}
         assert check(tmp_path, "# Plain\n", cfg) == []
 
 
@@ -89,48 +89,48 @@ class TestRequiredTitles:
         assert check(tmp_path, "# Guide\n") == []
 
     def test_missing_title_flagged(self, tmp_path):
-        cfg = ContentConfig(required_titles=[RequiredTitle(title="Installation")])
+        cfg = {"required_title": {"headings": [RequiredTitle(title="Installation")]}}
         result = check(tmp_path, "# Guide\n", cfg)
         assert result == [("content.required-title", "required title 'Installation' is missing")]
 
     def test_present_title_passes(self, tmp_path):
-        cfg = ContentConfig(required_titles=[RequiredTitle(title="Usage")])
+        cfg = {"required_title": {"headings": [RequiredTitle(title="Usage")]}}
         assert check(tmp_path, "# Guide\n\n## Usage\n", cfg) == []
 
     def test_level_constraint_passes(self, tmp_path):
-        cfg = ContentConfig(required_titles=[RequiredTitle(title="Usage", level=2)])
+        cfg = {"required_title": {"headings": [RequiredTitle(title="Usage", level=2)]}}
         assert check(tmp_path, "# Guide\n\n## Usage\n", cfg) == []
 
     def test_wrong_level_flagged_at_heading_line(self, tmp_path):
-        cfg = ContentConfig(required_titles=[RequiredTitle(title="Usage", level=2)])
+        cfg = {"required_title": {"headings": [RequiredTitle(title="Usage", level=2)]}}
         findings = check_findings(tmp_path, "# Guide\n\n### Usage\n", cfg)
         assert findings[0].rule == "content.required-title"
         assert findings[0].line == 3
         assert "must be at level 2" in findings[0].message
 
     def test_parent_constraint_passes(self, tmp_path):
-        cfg = ContentConfig(required_titles=[RequiredTitle(title="Usage", parent="Guide")])
+        cfg = {"required_title": {"headings": [RequiredTitle(title="Usage", parent="Guide")]}}
         assert check(tmp_path, "# Guide\n\n## Usage\n", cfg) == []
 
     def test_parent_is_transitive(self, tmp_path):
-        cfg = ContentConfig(required_titles=[RequiredTitle(title="Install", parent="Guide")])
+        cfg = {"required_title": {"headings": [RequiredTitle(title="Install", parent="Guide")]}}
         assert check(tmp_path, "# Guide\n\n## Setup\n\n### Install\n", cfg) == []
 
     def test_missing_parent_flagged(self, tmp_path):
-        cfg = ContentConfig(required_titles=[RequiredTitle(title="Usage", parent="Guide")])
+        cfg = {"required_title": {"headings": [RequiredTitle(title="Usage", parent="Guide")]}}
         result = check(tmp_path, "# Other\n\n## Usage\n", cfg)
         assert result == [
             ("content.required-title", "required title 'Usage' is not nested under 'Guide'")
         ]
 
     def test_any_occurrence_satisfies(self, tmp_path):
-        cfg = ContentConfig(required_titles=[RequiredTitle(title="Setup", level=3)])
+        cfg = {"required_title": {"headings": [RequiredTitle(title="Setup", level=3)]}}
         assert check(tmp_path, "## Setup\n\n# Other\n\n### Setup\n", cfg) == []
 
     def test_title_with_brackets_that_are_no_link(self, tmp_path):
         # The heading text keeps the brackets the link syntax did not
         # consume, so the exact match sees them too.
-        cfg = ContentConfig(required_titles=[RequiredTitle(title="[not a link] x")])
+        cfg = {"required_title": {"headings": [RequiredTitle(title="[not a link] x")]}}
         assert check(tmp_path, "# [not a link] x\n", cfg) == []
         assert [r for r, _ in check(tmp_path, "# not a link] x\n", cfg)] == [
             "content.required-title"
@@ -139,38 +139,38 @@ class TestRequiredTitles:
 
 class TestForbiddenWords:
     def test_word_in_prose_flagged_with_position(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("TODO"))
+        cfg = {"forbidden_word": {"ban": ban("TODO")}}
         result = check(tmp_path, "some TODO here\n", cfg)
         assert [r for r, _ in result] == ["content.forbidden-word"]
         assert "TODO" in result[0][1]
 
     def test_word_in_code_block_ignored(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("TODO"))
+        cfg = {"forbidden_word": {"ban": ban("TODO")}}
         assert check(tmp_path, "```\nTODO\n```\n", cfg) == []
 
     def test_word_in_inline_code_ignored(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("TODO"))
+        cfg = {"forbidden_word": {"ban": ban("TODO")}}
         assert check(tmp_path, "use `TODO` macro\n", cfg) == []
 
     def test_word_in_inline_math_ignored(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("TODO"))
+        cfg = {"forbidden_word": {"ban": ban("TODO")}}
         assert check(tmp_path, "fix $TODO x$ now\n", cfg) == []
 
     def test_word_in_frontmatter_ignored(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("title"))
+        cfg = {"forbidden_word": {"ban": ban("title")}}
         assert check(tmp_path, "---\ntitle: T\n---\n", cfg) == []
 
     def test_word_in_visible_html_block_flagged(self, tmp_path):
         # A <div>-wrapped body is visible authored text; content rules
         # read it (CommonMark does not parse it, but the reader sees it).
-        cfg = ContentConfig(forbidden_words=ban("TODO"))
+        cfg = {"forbidden_word": {"ban": ban("TODO")}}
         findings = check_findings(tmp_path, "<div>\nTODO inside\n</div>\n", cfg)
         assert [(f.rule, f.line) for f in findings] == [("content.forbidden-word", 2)]
 
     def test_word_in_opaque_html_block_ignored(self, tmp_path):
         # script/style/textarea bodies, comments, declarations, PI, CDATA:
         # invisible or preformatted content no rule reads.
-        cfg = ContentConfig(forbidden_words=ban("TODO"))
+        cfg = {"forbidden_word": {"ban": ban("TODO")}}
         assert (
             check(
                 tmp_path,
@@ -182,7 +182,7 @@ class TestForbiddenWords:
         )
 
     def test_multiple_occurrences_each_flagged(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("FIXME"))
+        cfg = {"forbidden_word": {"ban": ban("FIXME")}}
         assert len(check(tmp_path, "a FIXME b\n\nc FIXME d\n", cfg)) == 2
 
     def test_cjk_boundary_in_visible_html_block_flagged(self, tmp_path):
@@ -190,11 +190,11 @@ class TestForbiddenWords:
         assert [(f.rule, f.line) for f in findings] == [("content.cjk-latin-spacing", 2)]
 
     def test_matching_is_case_sensitive(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("TODO"))
+        cfg = {"forbidden_word": {"ban": ban("TODO")}}
         assert check(tmp_path, "a todo b\n", cfg) == []
 
     def test_title_scoped_group_flags_only_under_the_heading(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("TODO", title="Notes"))
+        cfg = {"forbidden_word": {"ban": ban("TODO", title="Notes")}}
         findings = check_findings(
             tmp_path,
             "intro TODO\n\n# Notes\n\na TODO b\n\n# Other\n\nTODO c\n",
@@ -203,40 +203,44 @@ class TestForbiddenWords:
         assert [(f.rule, f.line) for f in findings] == [("content.forbidden-word", 5)]
 
     def test_title_scope_covers_nested_sections(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("TODO", title="Guide"))
+        cfg = {"forbidden_word": {"ban": ban("TODO", title="Guide")}}
         result = check(tmp_path, "# Guide\n\n## Deep\n\nTODO here\n", cfg)
         assert len(result) == 1
 
     def test_title_scope_ends_with_the_section(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("TODO", title="Notes"))
+        cfg = {"forbidden_word": {"ban": ban("TODO", title="Notes")}}
         result = check(tmp_path, "# Notes\n\nTODO\n\n# Elsewhere\n\nTODO\n", cfg)
         assert len(result) == 1
 
     def test_title_scoped_group_ignores_text_before_any_heading(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("TODO", title="Notes"))
+        cfg = {"forbidden_word": {"ban": ban("TODO", title="Notes")}}
         assert check(tmp_path, "TODO preamble\n", cfg) == []
 
     def test_custom_message_replaces_the_default(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("TODO", message="write XXX, never TODO"))
+        cfg = {"forbidden_word": {"ban": ban("TODO", message="write XXX, never TODO")}}
         result = check(tmp_path, "a TODO b\n", cfg)
         assert [m for _, m in result] == ["write XXX, never TODO"]
 
     def test_group_words_share_scope_and_message(self, tmp_path):
-        cfg = ContentConfig(
-            forbidden_words=[
-                ForbiddenWordGroup(words=("TODO", "FIXME"), title="Notes", message="tracker words")
-            ]
-        )
+        cfg = {
+            "forbidden_word": {
+                "ban": [
+                    ForbiddenWordGroup(
+                        words=("TODO", "FIXME"), title="Notes", message="tracker words"
+                    )
+                ]
+            }
+        }
         result = check(tmp_path, "# Notes\n\nTODO and FIXME\n", cfg)
         assert [m for _, m in result] == ["tracker words", "tracker words"]
 
     def test_global_and_scoped_groups_both_fire(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=[*ban("TODO"), *ban("WIP", title="Notes")])
+        cfg = {"forbidden_word": {"ban": [*ban("TODO"), *ban("WIP", title="Notes")]}}
         result = check(tmp_path, "# Notes\n\nTODO WIP\n", cfg)
         assert len(result) == 2
 
     def test_duplicate_titles_scope_both_sections(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("TODO", title="Notes"))
+        cfg = {"forbidden_word": {"ban": ban("TODO", title="Notes")}}
         findings = check_findings(
             tmp_path,
             "intro\n\n# Notes\n\nTODO a\n\n# Other\n\nmid\n\n# Notes\n\nTODO b\n",
@@ -245,53 +249,55 @@ class TestForbiddenWords:
         assert [f.line for f in findings] == [5, 13]  # each Notes section scans
 
     def test_scope_includes_nested_heading_lines(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("tracker", title="Notes"))
+        cfg = {"forbidden_word": {"ban": ban("tracker", title="Notes")}}
         findings = check_findings(tmp_path, "# Notes\n\n## Sub tracker\n", cfg)
         assert [f.line for f in findings] == [3]  # a heading line is in its ancestors' sections
 
     def test_pattern_matches_and_names_the_match(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban_re(r"TODO-\d+"))
+        cfg = {"forbidden_word": {"ban": ban_re(r"TODO-\d+")}}
         result = check(tmp_path, "track TODO-42 now\n", cfg)
         assert [m for _, m in result] == ["forbidden pattern 'TODO-\\d+' matched 'TODO-42'"]
 
     def test_pattern_inline_flags_apply(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban_re("(?i)todo"))
+        cfg = {"forbidden_word": {"ban": ban_re("(?i)todo")}}
         assert len(check(tmp_path, "a todo b\n", cfg)) == 1
 
     def test_pattern_in_inline_code_ignored(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban_re(r"TODO-\d+"))
+        cfg = {"forbidden_word": {"ban": ban_re(r"TODO-\d+")}}
         assert check(tmp_path, "use `TODO-1` macro\n", cfg) == []
 
     def test_zero_width_match_not_reported(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban_re("x*"))
+        cfg = {"forbidden_word": {"ban": ban_re("x*")}}
         assert check(tmp_path, "abc def\n", cfg) == []
 
     def test_words_and_patterns_share_scope_and_message(self, tmp_path):
-        cfg = ContentConfig(
-            forbidden_words=[
-                ForbiddenWordGroup(
-                    words=("WIP",), patterns=(r"TODO-\d+",), title="Notes", message="tracker"
-                )
-            ]
-        )
+        cfg = {
+            "forbidden_word": {
+                "ban": [
+                    ForbiddenWordGroup(
+                        words=("WIP",), patterns=(r"TODO-\d+",), title="Notes", message="tracker"
+                    )
+                ]
+            }
+        }
         result = check(tmp_path, "# Notes\n\nWIP and TODO-7\n", cfg)
         assert [m for _, m in result] == ["tracker", "tracker"]
 
 
 class TestAltLength:
     def test_short_alt_flagged(self, tmp_path):
-        cfg = ContentConfig(alt_min_length=5)
+        cfg = {"image_alt_short": {"min_length": 5}}
         assert [r for r, _ in check(tmp_path, "![ab](x.png)\n", cfg)] == ["content.image-alt-short"]
 
     def test_long_enough_alt_passes(self, tmp_path):
-        cfg = ContentConfig(alt_min_length=5)
+        cfg = {"image_alt_short": {"min_length": 5}}
         assert check(tmp_path, "![a diagram](x.png)\n", cfg) == []
 
     def test_disabled_by_default(self, tmp_path):
         assert check(tmp_path, "![x](y.png)\n") == []
 
     def test_zero_disables(self, tmp_path):
-        cfg = ContentConfig(alt_min_length=0)
+        cfg = {"image_alt_short": {"min_length": 0}}
         assert check(tmp_path, "![x](y.png)\n", cfg) == []
 
 
@@ -307,7 +313,7 @@ class TestMisplacedDirective:
             check(
                 tmp_path,
                 "# T\n<!-- md-check-disable-file -->\n",
-                ContentConfig(directive_misplaced=False),
+                {"directive_misplaced": {"enabled": False}},
             )
             == []
         )
@@ -315,7 +321,7 @@ class TestMisplacedDirective:
     def test_per_file_switch(self, tmp_path):
         config = Config()
         config.per_file = {
-            "*a.md": PerFileRules(content=ContentOverrides(directive_misplaced=False))
+            "*a.md": PerFileRules(content={"directive_misplaced": {"enabled": False}})
         }
         doc = write_doc(tmp_path, "a.md", "# T\n<!-- md-check-disable-file -->\n")
         assert content.check_documents([doc], make_context(tmp_path, config=config)) == []
@@ -324,7 +330,7 @@ class TestMisplacedDirective:
 class TestParagraphMultiline:
     """One paragraph per line: a paragraph over several source lines is flagged."""
 
-    ON = ContentConfig(paragraph_multiline=True)
+    ON = {"paragraph_multiline": {"enabled": True}}
 
     def wrapped(self, tmp_path, text: str) -> list[Finding]:
         return check_findings(tmp_path, text, self.ON)
@@ -399,7 +405,7 @@ class TestParagraphMultiline:
         config = Config()
         config.content = self.ON
         config.per_file = {
-            "*a.md": PerFileRules(content=ContentOverrides(paragraph_multiline=False))
+            "*a.md": PerFileRules(content={"paragraph_multiline": {"enabled": False}})
         }
         doc = write_doc(tmp_path, "a.md", "one\ntwo\n")
         assert content.check_documents([doc], make_context(tmp_path, config=config)) == []
@@ -484,28 +490,28 @@ class TestPerFileContent:
         doc = write_doc(tmp_path, name, text)
         return content.check_documents([doc], make_context(tmp_path, config=config))
 
-    def test_per_file_required_titles_apply_to_matching_file(self, tmp_path):
+    def test_per_file_required_title_applies_to_matching_file(self, tmp_path):
         per_file = {
             "*guides/*.md": PerFileRules(
-                content=ContentOverrides(required_titles=[RequiredTitle(title="Usage")])
+                content={"required_title": {"headings": [RequiredTitle(title="Usage")]}}
             )
         }
         findings = self._run(tmp_path, "guides/a.md", "# Guide\n", per_file)
         assert [f.rule for f in findings] == ["content.required-title"]
 
-    def test_per_file_required_titles_leave_other_files(self, tmp_path):
+    def test_per_file_required_title_leaves_other_files(self, tmp_path):
         per_file = {
             "*guides/*.md": PerFileRules(
-                content=ContentOverrides(required_titles=[RequiredTitle(title="Usage")])
+                content={"required_title": {"headings": [RequiredTitle(title="Usage")]}}
             )
         }
         assert self._run(tmp_path, "other.md", "# Guide\n", per_file) == []
 
     def test_per_file_replaces_global_list_not_extends(self, tmp_path):
-        config_glob = ContentConfig(required_titles=[RequiredTitle(title="Global Only")])
+        config_glob = {"required_title": {"headings": [RequiredTitle(title="Global Only")]}}
         per_file = {
             "*guides/*.md": PerFileRules(
-                content=ContentOverrides(required_titles=[RequiredTitle(title="Usage")])
+                content={"required_title": {"headings": [RequiredTitle(title="Usage")]}}
             )
         }
         doc = write_doc(tmp_path, "guides/a.md", "## Usage\n")
@@ -516,36 +522,36 @@ class TestPerFileContent:
         # "Global Only" no longer applies to this file; "Usage" is satisfied.
         assert findings == []
 
-    def test_per_file_forbidden_words_replace_global(self, tmp_path):
+    def test_per_file_forbidden_word_replaces_global(self, tmp_path):
         config = Config()
-        config.content = ContentConfig(forbidden_words=ban("TODO"))
+        config.content = {"forbidden_word": {"ban": ban("TODO")}}
         config.per_file = {
-            "*notes/*.md": PerFileRules(content=ContentOverrides(forbidden_words=ban("FIXME")))
+            "*notes/*.md": PerFileRules(content={"forbidden_word": {"ban": ban("FIXME")}})
         }
         notes = write_doc(tmp_path, "notes/a.md", "a TODO b\n")
         other = write_doc(tmp_path, "main.md", "a TODO b\n")
         findings = content.check_documents([notes, other], make_context(tmp_path, config=config))
         assert [(f.file, f.rule) for f in findings] == [(str(other.path), "content.forbidden-word")]
 
-    def test_per_file_alt_min_zero_overrides_global(self, tmp_path):
-        # alt_min_length = 0 is a valid override, not an unset field.
+    def test_per_file_min_length_zero_overrides_global(self, tmp_path):
+        # min_length = 0 is a valid override, not an unset field.
         config = Config()
-        config.content = ContentConfig(alt_min_length=10)
-        config.per_file = {"*.md": PerFileRules(content=ContentOverrides(alt_min_length=0))}
+        config.content = {"image_alt_short": {"min_length": 10}}
+        config.per_file = {"*.md": PerFileRules(content={"image_alt_short": {"min_length": 0}})}
         doc = write_doc(tmp_path, "a.md", "![x](y.png)\n")
         assert content.check_documents([doc], make_context(tmp_path, config=config)) == []
 
     def test_sections_overlay_in_config_order(self, tmp_path):
         per_file = {
-            "*.md": PerFileRules(content=ContentOverrides(forbidden_words=ban("TODO"))),
-            "*a.md": PerFileRules(content=ContentOverrides(forbidden_words=ban("FIXME"))),
+            "*.md": PerFileRules(content={"forbidden_word": {"ban": ban("TODO")}}),
+            "*a.md": PerFileRules(content={"forbidden_word": {"ban": ban("FIXME")}}),
         }
         findings = self._run(tmp_path, "a.md", "a TODO b FIXME c\n", per_file)
         assert [f.message for f in findings] == ["forbidden word 'FIXME'"]
 
     def test_per_file_frontmatter_required(self, tmp_path):
         per_file = {
-            "*docs/*.md": PerFileRules(content=ContentOverrides(frontmatter_required=["title"]))
+            "*docs/*.md": PerFileRules(content={"frontmatter_missing_key": {"required": ["title"]}})
         }
         findings = self._run(tmp_path, "docs/a.md", "---\nauthor: X\n---\n", per_file)
         assert [f.rule for f in findings] == ["content.frontmatter-missing-key"]
@@ -570,35 +576,41 @@ class TestFrontmatterDialects:
         assert "mapping" in result[0][1]
 
     def test_declared_toml_block_passes(self, tmp_path):
-        cfg = ContentConfig(frontmatter=FrontmatterConfig(format="toml", required=["title"]))
+        cfg = {
+            "frontmatter_dialect": {"format": "toml"},
+            "frontmatter_missing_key": {"required": ["title"]},
+        }
         result = check(tmp_path, '+++\ntitle = "T"\n+++\n', cfg)
         assert result == []
 
     def test_yaml_body_in_toml_project_is_dialect_finding(self, tmp_path):
-        cfg = ContentConfig(frontmatter=FrontmatterConfig(format="toml"))
+        cfg = {"frontmatter_dialect": {"format": "toml"}}
         result = check(tmp_path, "---\ntitle: T\n---\n", cfg)
         assert [r for r, _ in result] == ["content.frontmatter-dialect"]
         assert "yaml" in result[0][1]
         assert "toml" in result[0][1]
 
     def test_json_block_passes_under_declared_json(self, tmp_path):
-        cfg = ContentConfig(frontmatter=FrontmatterConfig(format="json", required=["title"]))
+        cfg = {
+            "frontmatter_dialect": {"format": "json"},
+            "frontmatter_missing_key": {"required": ["title"]},
+        }
         result = check(tmp_path, '---\n{"title": "T"}\n---\n', cfg)
         assert result == []
 
     def test_yaml_body_in_json_project_is_dialect_finding(self, tmp_path):
-        cfg = ContentConfig(frontmatter=FrontmatterConfig(format="json"))
+        cfg = {"frontmatter_dialect": {"format": "json"}}
         result = check(tmp_path, "---\ntitle: T\n---\n", cfg)
         assert [r for r, _ in result] == ["content.frontmatter-dialect"]
 
     def test_json_list_body_is_invalid(self, tmp_path):
-        cfg = ContentConfig(frontmatter=FrontmatterConfig(format="json"))
+        cfg = {"frontmatter_dialect": {"format": "json"}}
         result = check(tmp_path, "---\n[1, 2]\n---\n", cfg)
         assert [r for r, _ in result] == ["content.frontmatter-invalid"]
         assert "mapping" in result[0][1]
 
     def test_invalid_toml_reports_declared_error(self, tmp_path):
-        cfg = ContentConfig(frontmatter=FrontmatterConfig(format="toml"))
+        cfg = {"frontmatter_dialect": {"format": "toml"}}
         # A leading unterminated quote fails every dialect, so the declared
         # dialect's own wording is reported.
         result = check(tmp_path, '+++\n"title\n+++\n', cfg)
@@ -606,13 +618,13 @@ class TestFrontmatterDialects:
         assert "TOML" in result[0][1]
 
     def test_toml_garbage_that_is_a_yaml_scalar_reports_mapping(self, tmp_path):
-        cfg = ContentConfig(frontmatter=FrontmatterConfig(format="toml"))
+        cfg = {"frontmatter_dialect": {"format": "toml"}}
         result = check(tmp_path, "+++\ntitle =\n+++\n", cfg)
         assert [r for r, _ in result] == ["content.frontmatter-invalid"]
         assert "mapping" in result[0][1]
 
     def test_required_keys_checked_in_toml_block(self, tmp_path):
-        cfg = ContentConfig(frontmatter=FrontmatterConfig(required=["title"]))
+        cfg = {"frontmatter_missing_key": {"required": ["title"]}}
         result = check(tmp_path, '+++\nauthor = "X"\n+++\n', cfg)
         assert [r for r, _ in result] == [
             "content.frontmatter-dialect",
@@ -620,7 +632,7 @@ class TestFrontmatterDialects:
         ]
 
     def test_toml_block_body_excluded_from_prose_scan(self, tmp_path):
-        cfg = ContentConfig(forbidden_words=ban("TODO"))
+        cfg = {"forbidden_word": {"ban": ban("TODO")}}
         result = check(tmp_path, '+++\nnote = "TODO"\n+++\n\nprose\n', cfg)
         # Only the dialect finding fires — the block's body is not prose.
         assert [r for r, _ in result] == ["content.frontmatter-dialect"]
@@ -674,7 +686,7 @@ class TestCjkLatinSpacing:
         assert check(tmp_path, "plain english text\n") == []
 
     def test_disabled_by_config(self, tmp_path):
-        cfg = ContentConfig(cjk_latin_spacing=False)
+        cfg = {"cjk_latin_spacing": {"enabled": False}}
         assert check(tmp_path, "中文english\n", cfg) == []
 
 
@@ -686,33 +698,34 @@ def write_doc_bytes(tmp_path, name: str, data: bytes) -> Document:
     return Document(path)
 
 
-def check_bytes(tmp_path, data: bytes, content_cfg: ContentConfig) -> list[tuple[str, str]]:
-    """Run the content provider over a document's bytes; return (rule, message)."""
+def check_bytes(tmp_path, data: bytes, written: dict) -> list[tuple[str, str]]:
+    """Run the content provider over a document's bytes under a configuration
+    whose ``[global.content]`` table wrote ``written``; return (rule, message)."""
     path = tmp_path / "a.md"
     path.write_bytes(data)
-    doc = Document(path, read_encodings=content_cfg.read_encodings)
     config = Config()
-    config.content = content_cfg
+    config.content = written
+    doc = Document(path, read_encodings=effective_content(config, "a.md").read_encodings)
     return [
         (finding.rule, finding.message)
         for finding in content.check_documents([doc], make_context(tmp_path, config=config))
     ]
 
 
-UTF8 = ContentConfig(encoding="utf-8")
-UTF16_LE = ContentConfig(encoding="utf-16-le")
-UTF16_LE_BOM = ContentConfig(encoding="utf-16-le-bom")
-LF = ContentConfig(line_ending="lf")
-CRLF = ContentConfig(line_ending="crlf")
+UTF8 = {"encoding_mismatch": {"expected": "utf-8"}}
+UTF16_LE = {"encoding_mismatch": {"expected": "utf-16-le"}}
+UTF16_LE_BOM = {"encoding_mismatch": {"expected": "utf-16-le-bom"}}
+LF = {"line_ending_mismatch": {"expected": "lf"}}
+CRLF = {"line_ending_mismatch": {"expected": "crlf"}}
 
 
 class TestEncodingConvention:
     def test_any_convention_reports_nothing(self, tmp_path):
         # "*" is the default: any storage passes, a mixed or undecodable file included.
         data = b"\xff\xfe" + "# T\n".encode("utf-16-le")
-        assert check_bytes(tmp_path, data, ContentConfig()) == []
-        assert check_bytes(tmp_path, "标题\n".encode("gbk"), ContentConfig()) == []
-        assert check_bytes(tmp_path, data, ContentConfig(encoding="*")) == []
+        assert check_bytes(tmp_path, data, {}) == []
+        assert check_bytes(tmp_path, "标题\n".encode("gbk"), {}) == []
+        assert check_bytes(tmp_path, data, {"encoding_mismatch": {"expected": "*"}}) == []
 
     def test_utf16_file_under_utf8_is_flagged_naming_both(self, tmp_path):
         data = b"\xfe\xff" + "# T\n".encode("utf-16-be")
@@ -758,21 +771,24 @@ class TestEncodingConvention:
                 "file is utf-16-le with a byte-order mark; the project encoding is utf-16-le",
             )
         ]
-        assert check_bytes(tmp_path, b"# T\n", ContentConfig(encoding="utf-8-bom")) == [
-            ("content.encoding-mismatch", "file is utf-8; the project encoding is utf-8-bom")
-        ]
+        assert check_bytes(
+            tmp_path, b"# T\n", {"encoding_mismatch": {"expected": "utf-8-bom"}}
+        ) == [("content.encoding-mismatch", "file is utf-8; the project encoding is utf-8-bom")]
         assert (
-            check_bytes(tmp_path, b"\xef\xbb\xbf# T\n", ContentConfig(encoding="utf-8-bom")) == []
+            check_bytes(
+                tmp_path, b"\xef\xbb\xbf# T\n", {"encoding_mismatch": {"expected": "utf-8-bom"}}
+            )
+            == []
         )
 
     def test_conformance_is_byte_exact(self, tmp_path):
         # A pure-ASCII file is stored in every ASCII-superset encoding at
         # once: it conforms to gbk as much as to utf-8 and is never flagged.
-        assert check_bytes(tmp_path, b"# T\n", ContentConfig(encoding="gbk")) == []
+        assert check_bytes(tmp_path, b"# T\n", {"encoding_mismatch": {"expected": "gbk"}}) == []
         # A character the codec cannot carry is a mismatch like any other.
-        assert check_bytes(tmp_path, "标题\n".encode(), ContentConfig(encoding="gbk")) == [
-            ("content.encoding-mismatch", "file is utf-8; the project encoding is gbk")
-        ]
+        assert check_bytes(
+            tmp_path, "标题\n".encode(), {"encoding_mismatch": {"expected": "gbk"}}
+        ) == [("content.encoding-mismatch", "file is utf-8; the project encoding is gbk")]
         # The line endings are not the encoding rule's to judge.
         assert check_bytes(tmp_path, b"# T\r\n", UTF8) == []
 
@@ -780,11 +796,11 @@ class TestEncodingConvention:
         # Told to try gbk after utf-8, md-check reads the GBK file as GBK:
         # it is a clean gbk file, and under a utf-8 convention a mismatch
         # naming both — the file md-check can convert.
-        read_gbk = ContentConfig(encoding="utf-8", read_encodings=["utf-8", "gbk"])
+        read_gbk = {"encoding_mismatch": {"expected": "utf-8"}, "read_encodings": ["utf-8", "gbk"]}
         assert check_bytes(tmp_path, "标题\n".encode("gbk"), read_gbk) == [
             ("content.encoding-mismatch", "file is gbk; the project encoding is utf-8")
         ]
-        stays_gbk = ContentConfig(encoding="gbk", read_encodings=["utf-8", "gbk"])
+        stays_gbk = {"encoding_mismatch": {"expected": "gbk"}, "read_encodings": ["utf-8", "gbk"]}
         assert check_bytes(tmp_path, "标题\n".encode("gbk"), stays_gbk) == []
         assert check_bytes(tmp_path, "标题\n".encode(), stays_gbk) == [
             ("content.encoding-mismatch", "file is utf-8; the project encoding is gbk")
@@ -805,7 +821,7 @@ class TestEncodingConvention:
         # under gbk, as mojibake: the chain is the project's declaration,
         # not a detector.)
         shift_jis = "ｱ\n".encode("shift_jis")
-        chain = ContentConfig(encoding="utf-8", read_encodings=["utf-8", "gbk"])
+        chain = {"encoding_mismatch": {"expected": "utf-8"}, "read_encodings": ["utf-8", "gbk"]}
         assert check_bytes(tmp_path, shift_jis, chain) == [
             (
                 "content.encoding-mismatch",
@@ -846,7 +862,7 @@ class TestEncodingConvention:
         config = Config()
         config.content = UTF8
         config.per_file = {
-            "*legacy.md": PerFileRules(content=ContentOverrides(encoding="utf-16-le-bom"))
+            "*legacy.md": PerFileRules(content={"encoding_mismatch": {"expected": "utf-16-le-bom"}})
         }
         legacy = write_doc_bytes(tmp_path, "legacy.md", b"\xff\xfe" + "# T\n".encode("utf-16-le"))
         main = write_doc_bytes(tmp_path, "main.md", b"\xff\xfe" + "# T\n".encode("utf-16-le"))
@@ -857,8 +873,8 @@ class TestEncodingConvention:
 class TestLineEndingConvention:
     def test_any_convention_reports_nothing(self, tmp_path):
         # "*" is the default: every style passes, a mixed file included.
-        assert check_bytes(tmp_path, b"a\r\nb\r\n", ContentConfig()) == []
-        assert check_bytes(tmp_path, b"a\r\nb\n", ContentConfig(line_ending="*")) == []
+        assert check_bytes(tmp_path, b"a\r\nb\r\n", {}) == []
+        assert check_bytes(tmp_path, b"a\r\nb\n", {"line_ending_mismatch": {"expected": "*"}}) == []
 
     def test_lf_convention_flags_crlf_and_cr(self, tmp_path):
         assert check_bytes(tmp_path, b"# T\r\n\r\nbody\r\n", LF) == [
@@ -895,14 +911,18 @@ class TestLineEndingConvention:
         ]
 
     def test_cr_convention_flags_a_lone_cr_among_lf_lines(self, tmp_path):
-        assert check_bytes(tmp_path, b"a\rb\nc\n", ContentConfig(line_ending="cr")) == [
+        assert check_bytes(
+            tmp_path, b"a\rb\nc\n", {"line_ending_mismatch": {"expected": "cr"}}
+        ) == [
             (
                 "content.line-ending-mismatch",
                 "file holds mixed line endings (lf and cr); the project line ending is cr",
             )
         ]
-        assert check_bytes(tmp_path, b"a\rb\r", ContentConfig(line_ending="cr")) == []
-        assert check_bytes(tmp_path, b"a\r\nb\nc\r", ContentConfig(line_ending="lf")) == [
+        assert check_bytes(tmp_path, b"a\rb\r", {"line_ending_mismatch": {"expected": "cr"}}) == []
+        assert check_bytes(
+            tmp_path, b"a\r\nb\nc\r", {"line_ending_mismatch": {"expected": "lf"}}
+        ) == [
             (
                 "content.line-ending-mismatch",
                 "file holds mixed line endings (lf, crlf, and cr); the project line ending is lf",
@@ -912,7 +932,9 @@ class TestLineEndingConvention:
     def test_convention_scopes_per_file(self, tmp_path):
         config = Config()
         config.content = LF
-        config.per_file = {"*win.md": PerFileRules(content=ContentOverrides(line_ending="crlf"))}
+        config.per_file = {
+            "*win.md": PerFileRules(content={"line_ending_mismatch": {"expected": "crlf"}})
+        }
         win = write_doc_bytes(tmp_path, "win.md", b"a\r\nb\r\n")
         unix = write_doc_bytes(tmp_path, "unix.md", b"a\r\nb\r\n")
         findings = content.check_documents([win, unix], make_context(tmp_path, config=config))

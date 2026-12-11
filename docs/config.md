@@ -4,7 +4,9 @@ Everything `.md-check.toml` can carry. md-check looks for the file in the workin
 
 The schema has four top-level sections. `[runtime]` configures the npm tool cache; `[format]` configures `mdc format`; `[global]` holds the check settings every document runs under — one sub-table per rule family (`render`, `reference`, `content`, `markdownlint`), `files` for document discovery, and `lint` for the rule handling every family's findings pass through; `[per-file."<glob>"]` re-scopes those settings to the files a glob selects.
 
-Each key below is listed with its default, its allowed values — one line per spelling, with what it means — and its notes. These entries are generated from the configuration table the reader validates against (`md_check.schema`): a documented default is the value an absent key takes, and a documented spelling is one the file accepts. The table is data, not code — `src/md_check/schema/keys.yaml` in the package, next to `markdownlint.yaml`, the rule set exported from the markdownlint library at its pinned version; regenerate the entries with `python -m md_check.schema` after editing it. md-check's own rule ids are listed in the same file, so a rule pattern and a severity key are checked against the rules that exist. `[global.markdownlint]` is read through that rule set: its four keys of its own are listed like every other key, and its remaining keys — markdownlint's rules — in the tables of its section.
+Each key below is listed with its default, its allowed values — one line per spelling, with what it means — and its notes. These entries are generated from the configuration table the reader validates against (`md_check.schema`): a documented default is the value an absent key takes, and a documented spelling is one the file accepts. The table is data, not code — `src/md_check/schema/keys.yaml` in the package, next to `markdownlint.yaml`, the rule set exported from the markdownlint library at its pinned version; regenerate the entries with `python -m md_check.schema` after editing it.
+
+Every rule of md-check's own is one key of its layer's table, named after the defect it reports — `content.paragraph-multiline` is configured by `paragraph_multiline` — and takes `true`, `false`, or a table of `enabled` and the rule's options: the shape a markdownlint rule's setting has under `[global.markdownlint]`. The table lists each rule once, with its default state, its options, and what it flags; a rule pattern and a severity key are checked against the rules it lists, so a misspelled id is a configuration error. The own rules default to on, `content.paragraph-multiline` alone to off. `[global.markdownlint]` is read through the exported part of the table: its four keys of its own are listed like every other key, and its remaining keys — markdownlint's rules — in the tables of its section.
 
 A complete, commented example lives in [md-check.example.toml](md-check.example.toml). Every default is also written out as a value in [md-check.defaults.toml](md-check.defaults.toml), generated from the table with the entries above: an absent key means exactly the value written there, and writing that value is the same as leaving the key out — loading that whole file is loading no configuration at all, over `mdc check` and `mdc format` alike.
 
@@ -23,32 +25,23 @@ max_rounds = 10              # cap on the fixer/own-formatter alternation per ru
 exclude = ["inbox"]
 
 [global.render]
-math_engine = true           # false stops the KaTeX engine only
-mermaid_engine = true        # false stops the Mermaid engine only
-math_inline_double_dollar = "display" # how an inline $$…$$ decodes: display | single
+math_invalid = true          # false stops the KaTeX rule only
+mermaid_invalid = true       # false stops the Mermaid rule only
+latex_delimiters = { enabled = true, mode = "forbid" }   # a rule with options: the state next to them
+dollar_math = { inline_double_dollar = "display" }       # how an inline $$…$$ decodes: display | single
 
 [global.reference]
-url_check = true             # false stops URL reachability checks
-
-[global.reference.url]
-timeout_ms = 10000
-methods = ["head", "get"]
+url_unreachable = { enabled = true, timeout_ms = 10000, methods = ["head", "get"] }
 
 [global.content]
-forbidden_words = ["TODO", "FIXME"]
-alt_min_length = 0
-encoding = "*"                 # any encoding; "utf-8" or "utf-16-le-bom" flags (and format stores) files not in it
-line_ending = "*"              # any line ending; "lf", "crlf", or "cr" flags (and format writes) files not that way
-read_encodings = ["utf-8"]     # the default read chain itself: a mark-less file is strict UTF-8
-
-[global.content.frontmatter]
-format = "yaml"              # yaml | toml | json
-required = ["title"]
-
-[[global.content.required_titles]]
-title = "Usage"
-level = 2
-parent = "Guide"
+forbidden_word = { ban = ["TODO", "FIXME"] }
+image_alt_short = { min_length = 0 }
+encoding_mismatch = { expected = "*" }      # any encoding; "utf-8" or "utf-16-le-bom" flags (and format stores) files not in it
+line_ending_mismatch = { expected = "*" }   # any line ending; "lf", "crlf", or "cr" flags (and format writes) files not that way
+read_encodings = ["utf-8"]                  # the default read chain itself: a mark-less file is strict UTF-8
+frontmatter_dialect = { format = "yaml" }   # yaml | toml | json
+frontmatter_missing_key = { required = ["title"] }
+required_title = { headings = [{ title = "Usage", level = 2, parent = "Guide" }] }
 
 [global.lint]
 select = ["all"]             # rule handling for every rule, md-check's and markdownlint's
@@ -67,7 +60,7 @@ ignore = ["MD013", "content.forbidden-word"]
 MD013 = { line_length = 120 }
 
 [per-file."docs/guides/*.md".content]
-required_titles = [{ title = "Usage", level = 2 }]
+required_title = { headings = [{ title = "Usage", level = 2 }] }
 ```
 
 ## `[runtime]` — npm tool cache
@@ -107,7 +100,7 @@ Format is the write side of check: what it fixes is a subset of what check repor
     - `"all"` — every rule; it stands alone in a list
     - `<layer>` — every rule of one layer, named with or without the trailing dot: `render`, `reference`, `markdownlint`, `content`
     - `<layer>.<name>` — one rule by its id, for example `content.forbidden-word`
-    - `MD###` — a bare markdownlint rule name: `MD013` is `markdownlint.MD013`
+    - `MD###` — a bare markdownlint rule name; `MD013` is `markdownlint.MD013`
   - Re-enables fixes that are off by default: the markdownlint fixers that rewrite content by design — MD010 (hard tabs become spaces), MD014 (`$` command prompts are stripped), MD044 (proper names are re-spelled).
   - An entry whose fix is off anyway — `not_format` vetoes every markdownlint fix, or the global check selection never reports the rule — prints one warning when `mdc format` starts: the re-enable is dead weight.
 - **`not_format`**
@@ -116,7 +109,7 @@ Format is the write side of check: what it fixes is a subset of what check repor
     - `"all"` — every rule; it stands alone in a list
     - `<layer>` — every rule of one layer, named with or without the trailing dot: `render`, `reference`, `markdownlint`, `content`
     - `<layer>.<name>` — one rule by its id, for example `content.forbidden-word`
-    - `MD###` — a bare markdownlint rule name: `MD013` is `markdownlint.MD013`
+    - `MD###` — a bare markdownlint rule name; `MD013` is `markdownlint.MD013`
   - Vetoes the fix of each named rule; the check keeps reporting it.
   - `markdownlint` (or `all`) vetoes markdownlint's whole fix phase, `content` the own formatters and the two storage conversions, an exact id one fixer.
 - **`max_rounds`**
@@ -142,150 +135,258 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
 
 <!-- /md-check:keys -->
 
-## `[global.render]` — render engines
+## `[global.render]` — render rules
 
 <!-- md-check:keys render -->
 
-- **`math_engine`**
+- **`fence_unclosed`** — `render.fence-unclosed`: a fenced code block whose closing fence never appears
   - default: `true`
   - allowed values
-    - `true` — the KaTeX engine runs: `render.math-katex` compiles every formula
-    - `false` — the engine stops; the render layer's built-in rules keep running
-  - An engine that is enabled but cannot be made available aborts the run with exit code 2 — never a silent skip.
-- **`mermaid_engine`**
+    - `true` — the rule runs
+    - `false` — the rule does not run
+- **`math_adjacency`** — `render.math-adjacency`: an inline math span `$…$` whose opening `$` directly follows a word character — every math-aware renderer swallows the span into math
   - default: `true`
   - allowed values
-    - `true` — the Mermaid engine runs: `render.mermaid-syntax` parses every `mermaid` fence
-    - `false` — the engine stops; the render layer's built-in rules keep running
-  - An engine that is enabled but cannot be made available aborts the run with exit code 2 — never a silent skip.
-- **`latex_delimiters`**
-  - default: `"forbid"`
+    - `true` — the rule runs
+    - `false` — the rule does not run
+  - Which `$` pairs are math at all is the pairing grammar, `dollar_math`.
+- **`math_delimiters`** — `render.math-delimiters`: an unpaired `$$` display-math delimiter
+  - default: `true`
   - allowed values
-    - `"parse"` — the delimiters are math: shape-checked by `render.latex-delimiters`, compiled by KaTeX
-    - `"ignore"` — the delimiters are plain text: no shape check, no compilation
-    - `"forbid"` — every real occurrence of `\(`, `\)`, `\[`, `\]` is an error; write `$…$` or `$$…$$` instead
+    - `true` — the rule runs
+    - `false` — the rule does not run
+- **`latex_delimiters`** — `render.latex-delimiters`: LaTeX delimiters `\(…\)` and `\[…\]`: under `mode = "forbid"` every real occurrence, under `mode = "parse"` an unbalanced one
+  - default: `{ enabled = true, mode = "forbid" }`
+  - allowed values
+    - `true` — the rule runs
+    - `false` — the rule does not run
+    - `{ enabled = true | false, mode = … }` — the state next to the rule's options; an option left out keeps its default
+  - `mode` decides what the delimiters are for every rule, this one included when it is off: under `parse` they are math and KaTeX compiles them (`math_invalid`), under `forbid` they are plain text.
   - Most Markdown readers do not render `\(…\)` as math, which is why the default forbids the delimiters.
-- **`math_allow_space`**
-  - default: `false`
+  - options
+    - **`mode`**
+      - default: `"forbid"`
+      - allowed values
+        - `"parse"` — the delimiters are math: shape-checked by `render.latex-delimiters`, compiled by KaTeX
+        - `"forbid"` — every real occurrence of `\(`, `\)`, `\[`, `\]` is an error; write `$…$` or `$$…$$` instead
+- **`math_invalid`** — `render.math-invalid`: a formula KaTeX cannot compile — every `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and `math` fence
+  - default: `true`
   - allowed values
-    - `false` — whitespace right after an opening `$` or right before a closing `$` fails the pair — it renders as literal dollars
-    - `true` — space-padded `$` pairs are math
-- **`math_allow_digits`**
-  - default: `false`
+    - `true` — the rule runs
+    - `false` — the rule does not run
+  - The rule is KaTeX's: its npm packages are ensured before any checking starts, and a package that cannot be made available aborts the run with exit code 2 — never a silent skip.
+- **`mermaid_invalid`** — `render.mermaid-invalid`: a `mermaid` fence Mermaid cannot parse
+  - default: `true`
   - allowed values
-    - `false` — a digit touching either delimiter fails the pair — currency like `5$` and `$3` never starts math
-    - `true` — digit-adjacent `$` pairs are math
-- **`math_inline_double_dollar`**
-  - default: `"display"`
-  - allowed values
-    - `"display"` — an inline `$$…$$` is one display-math formula: compiled by KaTeX in display mode, masked whole, invisible to the `$$` delimiter count
-    - `"single"` — single dollars are paired instead, so `$$x$$` is a literal `$`, the math `x`, and another literal `$`
-  - Under either mode a double pair that fails the grammar falls back to the single-dollar attempt.
+    - `true` — the rule runs
+    - `false` — the rule does not run
+  - The rule is Mermaid's: its npm packages are ensured before any checking starts, and a package that cannot be made available aborts the run with exit code 2 — never a silent skip.
+- **`dollar_math`** — the inline `$` pairing grammar: which `$` pairs are math, for every rule
+  - **`allow_space`**
+    - default: `false`
+    - allowed values
+      - `false` — whitespace right after an opening `$` or right before a closing `$` fails the pair — it renders as literal dollars
+      - `true` — space-padded `$` pairs are math
+  - **`allow_digits`**
+    - default: `false`
+    - allowed values
+      - `false` — a digit touching either delimiter fails the pair — currency like `5$` and `$3` never starts math
+      - `true` — digit-adjacent `$` pairs are math
+  - **`inline_double_dollar`**
+    - default: `"display"`
+    - allowed values
+      - `"display"` — an inline `$$…$$` is one display-math formula: compiled by KaTeX in display mode, masked whole, invisible to the `$$` delimiter count
+      - `"single"` — single dollars are paired instead, so `$$x$$` is a literal `$`, the math `x`, and another literal `$`
+    - Under either mode a double pair that fails the grammar falls back to the single-dollar attempt.
 
 <!-- /md-check:keys -->
 
-## `[global.reference]` — URL checks
+## `[global.reference]` — reference rules
 
 <!-- md-check:keys reference -->
 
-- **`url_check`**
+- **`link_missing`** — `reference.link-missing`: a project-relative link or image target that does not resolve on disk
   - default: `true`
   - allowed values
-    - `true` — http(s) links are fetched: `reference.url-unreachable` runs
-    - `false` — no link is fetched; the built-in reference rules keep running
-- **`url.timeout_ms`**
-  - default: `10000`
+    - `true` — the rule runs
+    - `false` — the rule does not run
+- **`anchor_missing`** — `reference.anchor-missing`: a fragment that is not a GitHub-style anchor of its target document, same-file or cross-file
+  - default: `true`
   - allowed values
-    - `<integer>` — each request's bound, in milliseconds
-- **`url.methods`**
-  - default: `["head", "get"]`
+    - `true` — the rule runs
+    - `false` — the rule does not run
+  - markdownlint's MD051 covers same-file fragments too; see rules.md.
+- **`slug_collision`** — `reference.slug-collision`: textually different headings in one document whose GitHub slugs collide (`A-B` vs `A B`)
+  - default: `true`
   - allowed values
-    - `"head"` — an HTTP HEAD request
-    - `"get"` — an HTTP GET request
-  - The methods are tried in order; a HEAD answered 404, 405, or 501 falls through to the next. The list is not empty.
+    - `true` — the rule runs
+    - `false` — the rule does not run
+- **`path_case_mismatch`** — `reference.path-case-mismatch`: a link path segment differing from the real filesystem entry only by letter case
+  - default: `true`
+  - allowed values
+    - `true` — the rule runs
+    - `false` — the rule does not run
+- **`url_unreachable`** — `reference.url-unreachable`: an http(s) link that answers >= 400 or fails transport
+  - default: `{ enabled = true, timeout_ms = 10000, methods = ["head", "get"] }`
+  - allowed values
+    - `true` — the rule runs
+    - `false` — the rule does not run
+    - `{ enabled = true | false, timeout_ms = …, methods = … }` — the state next to the rule's options; an option left out keeps its default
+  - options
+    - **`timeout_ms`**
+      - default: `10000`
+      - allowed values
+        - `<integer>` — each request's bound, in milliseconds
+    - **`methods`**
+      - default: `["head", "get"]`
+      - allowed values
+        - `"head"` — an HTTP HEAD request
+        - `"get"` — an HTTP GET request
+      - The methods are tried in order; a HEAD answered 404, 405, or 501 falls through to the next. The list is not empty.
+- **`mailto_invalid`** — `reference.mailto-invalid`: a `mailto:` address that is not `local@domain`
+  - default: `true`
+  - allowed values
+    - `true` — the rule runs
+    - `false` — the rule does not run
 
 <!-- /md-check:keys -->
 
 ## `[global.content]` — project content rules
 
-The storage keys govern one stage of the flow each. `read_encodings` says how md-check **reads** a file; `encoding` and `line_ending` say what every document is **expected** to be stored in; whether `mdc format` **fixes** a flagged file is `[format]`'s decision — on by default, `not_format` vetoes it. A conversion a convention asks for gets its own line in the preview: `would reformat` under `--check`; under `--diff` the change in words (`<file>: gbk, crlf line endings -> utf-8, lf line endings`) above the patch; its `storage` field under `--json` ([cli.md](cli.md)).
+The storage keys govern one stage of the flow each. `read_encodings` says how md-check **reads** a file; `encoding_mismatch.expected` and `line_ending_mismatch.expected` say what every document is **expected** to be stored in; whether `mdc format` **fixes** a flagged file is `[format]`'s decision — on by default, `not_format` vetoes it. A conversion a convention asks for gets its own line in the preview: `would reformat` under `--check`; under `--diff` the change in words (`<file>: gbk, crlf line endings -> utf-8, lf line endings`) above the patch; its `storage` field under `--json` ([cli.md](cli.md)).
 
 <!-- md-check:keys content -->
 
-- **`forbidden_words`**
-  - default: `[]`
+- **`forbidden_word`** — `content.forbidden-word`: configured words, patterns, and language runs in prose
+  - default: `{ enabled = true, ban = [] }`
   - allowed values
-    - `<word>` — one literal word, banned everywhere, default finding text
-    - `{ words = […] }` — a group of literal words, sharing the scope and the message below
-    - `{ re = […] }` — a group of Python `re` sources — TOML literal strings recommended: `['TODO-\d+']`; validated at config load
-    - `{ languages = […] }` — a group of language entries — `EN`, `!EN`, `(EN+ZH)`, `!(EN+ZH)`: the characters a language's writing uses, banned, or with a leading `!` everything outside the presets named; presets: EN, LA, ZH
+    - `true` — the rule runs
+    - `false` — the rule does not run
+    - `{ enabled = true | false, ban = … }` — the state next to the rule's options; an option left out keeps its default
   - A group table carries at least one of `words`, `re`, and `languages`; its other keys are `title` — bans the group only inside the sections under headings with that exact text, nested sections included — and `message` — replaces the default finding text for the group's matches.
   - Words match case-sensitively and unanchored (`TODO` also matches `TODOS`); a pattern opts out inline with `(?i)`. A language entry matches a run of adjacent characters — one finding per run — and never bans a space or a tab; a character that prints as blank is named by its code point (`<U+00A0>`).
-  - Scanned: prose lines and the visible HTML block lines. Excluded: fenced and indented code, code spans, math (display and inline), a closed frontmatter block, and opaque HTML blocks (script/style/textarea bodies, comments, declarations, processing instructions, CDATA). The rule is `content.forbidden-word`.
+  - Scanned: prose lines and the visible HTML block lines. Excluded: fenced and indented code, code spans, math (display and inline), a closed frontmatter block, and opaque HTML blocks (script, style, and textarea bodies, comments, declarations, processing instructions, CDATA).
   - Presets: `EN` is the printable ASCII keyboard and nothing else; `LA` is the Latin script's accented letters, with the combining marks that spell one as a base letter plus an accent; `ZH` is Han, the CJK punctuation, the full-width forms Chinese writing uses, and what a Chinese input method produces. `!(EN+LA+ZH)` admits English that quotes a foreign name, and Chinese.
-- **`alt_min_length`**
-  - default: `0`
+  - options
+    - **`ban`**
+      - default: `[]`
+      - allowed values
+        - `<word>` — one literal word, banned everywhere, default finding text
+        - `{ words = […] }` — a group of literal words, sharing the scope and the message below
+        - `{ re = […] }` — a group of Python `re` sources — TOML literal strings recommended: `['TODO-\d+']`; validated at config load
+        - `{ languages = […] }` — a group of language entries — `EN`, `!EN`, `(EN+ZH)`, `!(EN+ZH)`: the characters a language's writing uses, banned, or with a leading `!` everything outside the presets named; presets: EN, LA, ZH
+- **`image_alt_short`** — `content.image-alt-short`: image alt text shorter than `min_length`
+  - default: `{ enabled = true, min_length = 0 }`
   - allowed values
-    - `<integer>` — the fewest characters an image's alt text may hold, at least 0
-  - `0` disables the alt-length check (`content.image-alt-short`); markdownlint's MD045 covers only an absent alt.
-- **`cjk_latin_spacing`**
+    - `true` — the rule runs
+    - `false` — the rule does not run
+    - `{ enabled = true | false, min_length = … }` — the state next to the rule's options; an option left out keeps its default
+  - markdownlint's MD045 covers only an absent alt.
+  - options
+    - **`min_length`**
+      - default: `0`
+      - allowed values
+        - `<integer>` — the fewest characters an image's alt text may hold, at least 0
+- **`cjk_latin_spacing`** — `content.cjk-latin-spacing`: CJK text meeting Latin letters or digits without exactly one space between them — `mdc format` applies the fixes
   - default: `true`
   - allowed values
-    - `true` — CJK text meeting Latin letters or digits without exactly one space between them is flagged (`content.cjk-latin-spacing`) and `mdc format` applies the fixes
-    - `false` — the spacing rule does not run
+    - `true` — the rule runs
+    - `false` — the rule does not run
   - Documents without CJK text are never touched.
-- **`directive_misplaced`**
+- **`directive_misplaced`** — `content.directive-misplaced`: a rendered `md-check-disable-file` comment below the top of the document body, where it suppresses nothing
   - default: `true`
   - allowed values
-    - `true` — a rendered `md-check-disable-file` comment below the top of the document body, where it suppresses nothing, is flagged (`content.directive-misplaced`)
-    - `false` — the misplaced-directive rule does not run
-- **`paragraph_multiline`**
+    - `true` — the rule runs
+    - `false` — the rule does not run
+- **`paragraph_multiline`** — `content.paragraph-multiline`: a paragraph written over more than one source line — `mdc format` puts it on one line, a hard line break keeping its line
   - default: `false`
   - allowed values
-    - `true` — a paragraph written over more than one source line is flagged (`content.paragraph-multiline`) and `mdc format` puts it on one line, a hard line break keeping its line
-    - `false` — wrapped paragraphs are not flagged
-  - It contradicts markdownlint's MD013: turn MD013 off when this is on.
-- **`frontmatter.format`**
-  - default: `"yaml"`
+    - `true` — the rule runs
+    - `false` — the rule does not run
+  - It contradicts markdownlint's MD013; turn MD013 off when this is on.
+- **`frontmatter_invalid`** — `content.frontmatter-invalid`: a leading frontmatter block that never closes, does not parse in the declared dialect, or is not a mapping
+  - default: `true`
   - allowed values
-    - `"yaml"` — blocks open and close with `---`
-    - `"toml"` — blocks open and close with `+++`
-    - `"json"` — blocks open and close with `---` around a JSON body
-  - A block in another dialect is flagged under `content.frontmatter-dialect` and `mdc format` rewrites it in the declared one; a block already valid in it is never rewritten.
-- **`frontmatter.required`**
-  - default: `[]`
+    - `true` — the rule runs
+    - `false` — the rule does not run
+  - The declared dialect is `frontmatter_dialect.format`, read by this rule too whatever that rule's state.
+- **`frontmatter_dialect`** — `content.frontmatter-dialect`: a frontmatter block written in another dialect than the declared one
+  - default: `{ enabled = true, format = "yaml" }`
   - allowed values
-    - `["<key>", …]` — keys a frontmatter block must carry
-  - Checked only when the document has frontmatter.
-- **`required_titles`**
-  - default: `[]`
+    - `true` — the rule runs
+    - `false` — the rule does not run
+    - `{ enabled = true | false, format = … }` — the state next to the rule's options; an option left out keeps its default
+  - `mdc format` rewrites a block in another dialect in the declared one; a block already valid in it is never rewritten.
+  - options
+    - **`format`**
+      - default: `"yaml"`
+      - allowed values
+        - `"yaml"` — blocks open and close with `---`
+        - `"toml"` — blocks open and close with `+++`
+        - `"json"` — blocks open and close with `---` around a JSON body
+- **`frontmatter_missing_key`** — `content.frontmatter-missing-key`: a valid frontmatter block lacking a required key
+  - default: `{ enabled = true, required = [] }`
   - allowed values
-    - `{ title = "…", level = N, parent = "…" }` — one heading every document must carry: `title` is the heading text, `level` (optional) the exact heading level 1-6, `parent` (optional) the text of a heading this one must nest under, transitively
-  - An array of tables: `[[global.content.required_titles]]`. A requirement is met when any one heading with the text satisfies every constraint; the empty list runs no check. The rule is `content.required-title`.
-- **`encoding`**
-  - default: `"*"`
+    - `true` — the rule runs
+    - `false` — the rule does not run
+    - `{ enabled = true | false, required = … }` — the state next to the rule's options; an option left out keeps its default
+  - options
+    - **`required`**
+      - default: `[]`
+      - allowed values
+        - `["<key>", …]` — keys a frontmatter block must carry
+      - Checked only when the document has frontmatter.
+- **`required_title`** — `content.required-title`: a required heading no heading satisfies — absent, at the wrong level, or not nested under the required parent
+  - default: `{ enabled = true, headings = [] }`
   - allowed values
-    - `"*"` — any encoding; each file keeps the encoding it was read with and the rule reports nothing
-    - `<codec>` — the encoding every document is stored in, by Python codec name: `utf-8`, `gbk`, `shift_jis`, `cp1252`, … — the plain name is the mark-less spelling
-    - `<codec>-bom` — the marked form of a UTF codec: `utf-8-bom`, `utf-16-le-bom`, `utf-32-be-bom` — a convention of its own next to the plain name
+    - `true` — the rule runs
+    - `false` — the rule does not run
+    - `{ enabled = true | false, headings = … }` — the state next to the rule's options; an option left out keeps its default
+  - A requirement is met when any one heading with the text satisfies every constraint; the empty list runs no check.
+  - options
+    - **`headings`**
+      - default: `[]`
+      - allowed values
+        - `{ title = "…", level = N, parent = "…" }` — one heading every document must carry: `title` is the heading text, `level` (optional) the exact heading level 1-6, `parent` (optional) the text of a heading this one must nest under, transitively
+      - An array of tables: `[[global.content.required_title.headings]]`.
+- **`encoding_mismatch`** — `content.encoding-mismatch`: a file not stored in the declared encoding
+  - default: `{ enabled = true, expected = "*" }`
+  - allowed values
+    - `true` — the rule runs
+    - `false` — the rule does not run
+    - `{ enabled = true | false, expected = … }` — the state next to the rule's options; an option left out keeps its default
   - A document conforms when md-check can read it as that encoding — its bytes decode in the codec without error, carrying the mark the spelling names — judged byte-exactly: the file's bytes are that mark plus its text re-encoded in the codec. A pure-ASCII file conforms to every ASCII-superset encoding.
-  - Anything else is flagged under `content.encoding-mismatch` and `mdc format` writes it the declared way — a file `read_encodings` read in another codec is transcoded — unless `not_format` vetoes the fix.
+  - Anything else is flagged, and `mdc format` writes it the declared way — a file `read_encodings` read in another codec is transcoded — unless `not_format` vetoes the fix.
   - Codecs carrying the mark inside themselves (`utf-8-sig`, `utf-16`, `utf-32`) are rejected: name the byte order and the mark. Aliases are normalized (`GBK` is `gbk`).
-- **`line_ending`**
-  - default: `"*"`
+  - options
+    - **`expected`**
+      - default: `"*"`
+      - allowed values
+        - `"*"` — any encoding; each file keeps the encoding it was read with and the rule reports nothing
+        - `<codec>` — the encoding every document is stored in, by Python codec name: `utf-8`, `gbk`, `shift_jis`, `cp1252`, … — the plain name is the mark-less spelling
+        - `<codec>-bom` — the marked form of a UTF codec: `utf-8-bom`, `utf-16-le-bom`, `utf-32-be-bom` — a convention of its own next to the plain name
+- **`line_ending_mismatch`** — `content.line-ending-mismatch`: a file whose lines end in anything but the declared line ending, a mixed file included
+  - default: `{ enabled = true, expected = "*" }`
   - allowed values
-    - `"*"` — any line ending; each file keeps its own and the rule reports nothing
-    - `"lf"` — every line ends with `\n`
-    - `"crlf"` — every line ends with `\r\n`
-    - `"cr"` — every line ends with `\r`
-    - `"git"` — the line ending git gives the file in the working tree: the file's `eol` attribute, else its `text` attribute with `core.eol`, else `core.autocrlf` — where git converts nothing, any line ending is accepted, as under `"*"`
-  - A document whose lines end in anything else, a mixed file included, is flagged under `content.line-ending-mismatch`, and `mdc format` writes every line of it this way unless `not_format` vetoes the fix. A document with no line break at all has none to judge.
+    - `true` — the rule runs
+    - `false` — the rule does not run
+    - `{ enabled = true | false, expected = … }` — the state next to the rule's options; an option left out keeps its default
+  - `mdc format` writes every line of a flagged file this way unless `not_format` vetoes the fix. A document with no line break at all has none to judge.
+  - options
+    - **`expected`**
+      - default: `"*"`
+      - allowed values
+        - `"*"` — any line ending; each file keeps its own and the rule reports nothing
+        - `"lf"` — every line ends with `\n`
+        - `"crlf"` — every line ends with `\r\n`
+        - `"cr"` — every line ends with `\r`
+        - `"git"` — the line ending git gives the file in the working tree: the file's `eol` attribute, else its `text` attribute with `core.eol`, else `core.autocrlf` — where git converts nothing, any line ending is accepted, as under `"*"`
 - **`read_encodings`**
   - default: `["utf-8"]`
   - allowed values
     - `["<codec>", …]` — the codecs a file without a byte-order mark is tried with, in order; the first strict decode that yields no NUL character reads it
-  - The byte-order mark comes first under every configuration and is not part of this list: a file opening with one is read under its mark's codec alone (`EF BB BF` UTF-8, `FF FE` UTF-16 LE, `FE FF` UTF-16 BE, `FF FE 00 00` UTF-32 LE, `00 00 FE FF` UTF-32 BE). The default list is exactly the configuration `read_encodings = ["utf-8"]`: a mark-less file is strict UTF-8 unless the list says otherwise.
-  - A file no listed codec reads is undecodable — one warning on stderr as it is read, never rewritten; under a declared `encoding` it is flagged too.
+  - How md-check reads, independent of what it expects (`encoding_mismatch.expected`). The byte-order mark comes first under every configuration and is not part of this list: a file opening with one is read under its mark's codec alone (`EF BB BF` UTF-8, `FF FE` UTF-16 LE, `FE FF` UTF-16 BE, `FF FE 00 00` UTF-32 LE, `00 00 FE FF` UTF-32 BE). The default list is exactly the configuration `read_encodings = ["utf-8"]`: a mark-less file is strict UTF-8 unless the list says otherwise.
+  - A file no listed codec reads is undecodable — one warning on stderr as it is read, never rewritten; under a declared encoding it is flagged too.
   - A legacy encoding carries no mark, so md-check cannot recognize it: declare it — `["utf-8", "gbk"]` reads a GBK tree, `["utf-8", "utf-16-le"]` mark-less UTF-16, which the default list deliberately does not guess. The list is a declaration, not a detector: order decides where codecs overlap (`latin-1` never fails, so it belongs last).
   - The list is not empty; entries are text-encoding names. `utf-8-sig`, `utf-16`, `utf-32`, and `-bom` spellings are rejected here — the mark is recognized before the list is consulted.
 
@@ -303,7 +404,7 @@ Lint is md-check's whole check, so this section handles every rule — md-check'
     - `"all"` — every rule; it stands alone in a list
     - `<layer>` — every rule of one layer, named with or without the trailing dot: `render`, `reference`, `markdownlint`, `content`
     - `<layer>.<name>` — one rule by its id, for example `content.forbidden-word`
-    - `MD###` — a bare markdownlint rule name: `MD013` is `markdownlint.MD013`
+    - `MD###` — a bare markdownlint rule name; `MD013` is `markdownlint.MD013`
   - A rule runs only when a select pattern admits it.
   - When the selection cannot admit any markdownlint rule, markdownlint is not run at all: `ignore = ["markdownlint"]` or `select = ["content"]` never starts it.
 - **`ignore`**
@@ -312,12 +413,12 @@ Lint is md-check's whole check, so this section handles every rule — md-check'
     - `"all"` — every rule; it stands alone in a list
     - `<layer>` — every rule of one layer, named with or without the trailing dot: `render`, `reference`, `markdownlint`, `content`
     - `<layer>.<name>` — one rule by its id, for example `content.forbidden-word`
-    - `MD###` — a bare markdownlint rule name: `MD013` is `markdownlint.MD013`
+    - `MD###` — a bare markdownlint rule name; `MD013` is `markdownlint.MD013`
   - A rule the selection admits and an ignore pattern matches does not run. Disabling a rule is `ignore`, never a severity value.
 - **`severity`**
   - default: `{}`
   - allowed values
-    - `"<rule id>" = "error"` — the rule's findings fail the run: any error finding makes the exit code 1
+    - `"<rule id>" = "error"` — the rule's findings fail the run; any error finding makes the exit code 1
     - `"<rule id>" = "warn"` — the rule's findings are worth a look; the run still exits 0
     - `"<rule id>" = "info"` — the rule's findings are informational
   - A table: each key is a rule id, md-check's own or markdownlint's; there is no `off` value.
@@ -351,7 +452,7 @@ markdownlint is one rule set next to md-check's own, and this is its section, pa
   - default: `[]`
   - allowed values
     - `[]` — no file is extended
-    - `"<file>"` — one configuration file, for example `markdownlint.jsonc`
+    - `<file>` — one configuration file, for example `markdownlint.jsonc`
     - `["<file>", …]` — several configuration files, read in order
   - The files' entries are read before this table's own, in the order written; a file may `extends` files of its own, which are read the same way. A file reached again along its own extends chain stops the run.
   - Each file is JSON or JSONC, is read by md-check, and has every entry judged as this table's are, before anything is linted; a file that cannot be read stops the run naming it. A relative path resolves against the directory of the file naming it.
@@ -367,7 +468,7 @@ markdownlint is one rule set next to md-check's own, and this is its section, pa
 
 <!-- /md-check:keys -->
 
-Front matter needs no key: markdownlint's built-in default strips the `---`, `+++`, and `{`…`}` block shapes md-check itself detects (driven by `[global.content.frontmatter] format`), so front matter is never linted as Markdown.
+Front matter needs no key: markdownlint's built-in default strips the `---`, `+++`, and `{`…`}` block shapes md-check itself detects (driven by `frontmatter_dialect.format` under `[global.content]`), so front matter is never linted as Markdown.
 
 Keys steering file discovery, fixing, per-file patching, inline comments, or front-matter matching are rejected with the md-check job that owns them: `fix` (fixing belongs to `mdc format`), `globs` and `ignores` (file selection belongs to `[global.files]`), `overrides` (per-glob rule settings belong in `[per-file."<glob>".markdownlint]`), `noInlineConfig` (md-check always runs inline comments off — suppression is the `md-check-` directive family, and markdownlint's own comments are inert), `frontMatter` (the built-in default already covers the block shapes md-check detects). So is `config` — nothing nests under it, the rule settings sit directly in the table. Values must be JSON-representable (TOML dates are not).
 
@@ -509,21 +610,20 @@ ignore = ["MD013", "content.forbidden-word"]     # silence these rules here
 MD013 = { line_length = 120 }                    # markdownlint checks line length at 120 here
 
 [per-file."docs/guides/*.md".content]            # content rules for these files
-required_titles = [{ title = "Usage", level = 2 }]
-forbidden_words = ["WIP"]
+required_title = { headings = [{ title = "Usage", level = 2 }] }
+forbidden_word = { ban = ["WIP"] }
 
 [per-file."CHANGELOG.md".reference]
-url_check = false                                # skip URL checks for old releases
+url_unreachable = false                          # skip URL checks for old releases
 
 [per-file."inbox/*.md".render]
-math_engine = false                              # skip KaTeX for these files
+math_invalid = false                             # skip KaTeX for these files
 ```
 
 Semantics, area by area:
 
-- **`render` / `reference`** — a key set here replaces the global value for the matching files, so an engine can be off everywhere except one subtree, or on everywhere except one. A per-file enabled engine still obeys the no-degradation contract: its npm packages are ensured before checking starts.
-- **`content`** — each key set here replaces the global value for the matching files, so `required_titles` can demand headings only these files need, a legacy directory can keep its own storage convention (`[per-file."docs/legacy/*.md".content] line_ending = "crlf"`), and it can be read its own way (`read_encodings = ["utf-8", "gbk"]`).
+- **`render` / `reference` / `content`** — a rule's setting written here acts on what `[global.<area>]` left, key by key: `latex_delimiters = { mode = "parse" }` changes the mode and keeps the state it finds, `latex_delimiters = false` turns the rule off and keeps the mode. So a rule can be off everywhere except one subtree, a legacy directory can keep its own storage convention (`line_ending_mismatch = { expected = "crlf" }`), and it can be read its own way (`read_encodings = ["utf-8", "gbk"]`). A per-file rule that needs an npm package still obeys the no-degradation contract: the packages are ensured before checking starts.
 - **`lint`** — `select` and severity rule ids set here replace the global value for the matching files; `ignore` patterns add to the global list (`ignore = ["markdownlint"]` keeps the files out of the markdownlint run entirely).
 - **`markdownlint`** — a rule-settings table carrying the keys `[global.markdownlint]` configures rules with — `default`, `extends`, rule ids, aliases, tags — read with the same checks (`customRules` and `modulePaths` load code for the whole run and exist only there). The table is read after the global one, not flattened onto it: an entry naming a rule replaces that rule's options and switches its state when it is explicit (`MD013 = false`, `enabled = true`), so the table can change a rule's parameters, enable a rule the global table disabled (`MD013 = true`), or disable one it enabled. A settings table without `enabled` leaves the state it finds: given to a rule the global table turned off, its options stay unused and are reported (the warning described under `[global.markdownlint]`). There is no replace mode — the global table always applies underneath.
 
-Every section whose glob matches a file contributes — there is no first-match rule. For scalar keys and tables, a later section's setting replaces an earlier one's; `ignore` patterns accumulate; each `markdownlint` table is read after the earlier ones, entry by entry. A glob matches a finding's file when it fnmatches any spelling of the path: as md-check displays it (POSIX-normalized), absolute, or relative to the working directory. `*` crosses `/`, as in `[global.files] exclude` — `docs/*.md` also matches `docs/deep/a.md`.
+Every section whose glob matches a file contributes — there is no first-match rule. The global table is the earliest writer; each matching `[per-file]` table, in the order the sections appear in the file, writes on what the earlier ones left: a table is applied key by key (an option left out keeps its value), a list replaces the earlier list as a whole, a scalar replaces the earlier value. `ignore` patterns accumulate; each `markdownlint` table is read after the earlier ones, entry by entry. A glob matches a finding's file when it fnmatches any spelling of the path: as md-check displays it (POSIX-normalized), absolute, or relative to the working directory. `*` crosses `/`, as in `[global.files] exclude` — `docs/*.md` also matches `docs/deep/a.md`.

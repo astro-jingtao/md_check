@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **BREAKING** — every rule of md-check's own is one key of its layer's table. A key is named after the defect its rule reports and takes `true`, `false`, or a table of `enabled` and the rule's options — the shape a markdownlint rule's setting has under `[global.markdownlint]` — so a rule's state and its parameters stand together in one place, and a per-file table written for a rule acts on the global one key by key (`latex_delimiters = { mode = "parse" }` changes the mode and keeps the state it finds). The own rules default to on; `content.paragraph-multiline` alone defaults to off. No key was released under an old spelling, so every old spelling is rejected as an unknown key.
+
+  | Was | Is |
+  | --- | --- |
+  | `[global.render] math_engine`, `mermaid_engine` | `math_invalid`, `mermaid_invalid` |
+  | `[global.render] latex_delimiters = "parse" \| "ignore" \| "forbid"` | `latex_delimiters = true \| false \| { enabled, mode = "forbid" \| "parse" }` |
+  | `[global.render] math_allow_space`, `math_allow_digits`, `math_inline_double_dollar` | `[global.render] dollar_math = { allow_space, allow_digits, inline_double_dollar }` |
+  | `[global.reference] url_check`, `[global.reference.url] timeout_ms`, `methods` | `url_unreachable = true \| false \| { enabled, timeout_ms, methods }` |
+  | `[global.content] forbidden_words`, `alt_min_length` | `forbidden_word = { ban }`, `image_alt_short = { min_length }` |
+  | `[global.content.frontmatter] format`, `required` | `frontmatter_dialect = { format }`, `frontmatter_missing_key = { required }` |
+  | `[[global.content.required_titles]]` | `required_title = { headings = […] }` |
+  | `[global.content] encoding`, `line_ending` | `encoding_mismatch = { enabled, expected }`, `line_ending_mismatch = { enabled, expected }` |
+
+- **BREAKING** — `render.math-katex` and `render.mermaid-syntax` are `render.math-invalid` and `render.mermaid-invalid`. A rule is named after what it flags (a formula KaTeX cannot compile, a `mermaid` fence Mermaid cannot parse), not after the external tool that checks it; the tool is the rule's source, named in the rules reference.
+
+- The LaTeX delimiter mode has two values. `latex_delimiters.mode = "ignore"` is gone: `latex_delimiters = false` turns the rule off, and the mode decides for every rule what `\(`/`\[` are — under `forbid` plain text, under `parse` math that KaTeX compiles (`render.math-invalid`) whether or not the `latex_delimiters` rule itself runs.
+
 - The configuration table is two YAML files, `keys.yaml` and `markdownlint.yaml` under `src/md_check/schema/` (they were TOML). In TOML a key's aspects were scattered over repeated same-named tables (`[[sections.keys]]`, `[[sections.keys.allowed]]`); in YAML each key is one entry under its name — its kind, default, allowed values, and notes. Both files are read with a loader that refuses a repeated key, where a plain YAML loader keeps the last one silently.
 
 - The `ZH` language preset is strictly what Chinese writing uses. It spanned the whole half-width and full-width block and the whole CJK symbols block, so half-width katakana (`ｱｲｳ`), half-width Hangul, and the marks of Japanese writing (`々〆〒`) passed under `!(EN+ZH)`; they are flagged now. What stays is Han and the punctuation of Chinese writing — checked two ways by a test: every character outside Han is one a Chinese encoding (GBK or Big5) carries, and every Han block is covered end to end. The Han extensions H and I were missing and are in; the Suzhou numerals, `〇`, `〃`, and `〓` are kept.

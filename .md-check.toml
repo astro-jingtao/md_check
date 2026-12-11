@@ -7,7 +7,7 @@
 exclude = ["inbox"]
 
 [global.reference]
-url_check = false
+url_unreachable = false
 
 [global.content]
 # One paragraph per source line; MD013 is disabled below to match.

@@ -15,7 +15,13 @@ from pathlib import Path, PurePosixPath
 import re
 from urllib.parse import urlsplit
 
-from md_check.config import Config, effective_content, effective_render
+from md_check.config import (
+    Config,
+    ReferenceSettings,
+    effective_content,
+    effective_reference,
+    effective_render,
+)
 from md_check.document import Document, href_to_pure_posix, iter_links
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
@@ -30,12 +36,16 @@ _MAILTO_RE = re.compile(r"^mailto:[^\s@]+@[^\s@]+$")
 
 
 def check_documents(docs: list[Document], context: CheckContext) -> list[Finding]:
-    """Check slug collisions and every link/image target in all documents."""
+    """Check slug collisions and every link/image target in all documents;
+    each rule runs for a document when the document's effective settings
+    turn it on."""
     findings: list[Finding] = []
     index = {doc.absolute_path: doc for doc in docs}
     for doc in docs:
-        findings.extend(_check_slug_collisions(doc))
-        resolver = _LinkResolver(doc, index, context.config, context.notify)
+        reference = effective_reference(context.config, str(doc.path))
+        if reference.slug_collision:
+            findings.extend(_check_slug_collisions(doc))
+        resolver = _LinkResolver(doc, index, context.config, context.notify, reference)
         for href, line in iter_links(doc):
             findings.extend(resolver.check(href, line))
     return findings
@@ -86,6 +96,8 @@ class _LinkResolver:
         under the target's own effective render settings.
     notify : Callable[[str], None]
         Visible note channel for unparseable anchor targets.
+    reference : ReferenceSettings
+        The document's effective reference settings: which rules are on.
     """
 
     def __init__(
@@ -94,18 +106,20 @@ class _LinkResolver:
         index: dict[Path, Document],
         config: Config,
         notify: Callable[[str], None],
+        reference: ReferenceSettings,
     ) -> None:
         self.doc = doc
         self.index = index
         self.config = config
         self.notify = notify
+        self.reference = reference
         self.parsed: dict[Path, Document] = {}
 
     def check(self, href: str, line: int) -> list[Finding]:
         """Classify one href and run the checks that apply to it."""
         split = urlsplit(href)
         if split.scheme in ("http", "https"):
-            return []  # URL backend owns these (url_check provider)
+            return []  # the URL reachability provider owns these
         if split.scheme == "mailto":
             return self._mailto(href, line)
         if split.scheme and len(split.scheme) > 1:
@@ -114,7 +128,7 @@ class _LinkResolver:
 
     def _mailto(self, href: str, line: int) -> list[Finding]:
         """Format-check a mailto link."""
-        if _MAILTO_RE.match(href):
+        if not self.reference.mailto_invalid or _MAILTO_RE.match(href):
             return []
         return [
             _finding(
@@ -132,12 +146,14 @@ class _LinkResolver:
         doc = self.doc
         if not target:
             # Page-internal fragment; empty fragment ('#' or '') anchors nowhere.
-            if fragment:
+            if fragment and self.reference.anchor_missing:
                 return self._check_anchor(fragment, doc, line)
             return []
 
         resolved, mismatches = _resolve_case_sensitive(doc.base_dir, href_to_pure_posix(target))
         if resolved is None:
+            if not self.reference.link_missing:
+                return []
             return [
                 _finding(
                     doc,
@@ -147,18 +163,30 @@ class _LinkResolver:
                     f"link target does not exist: {href}",
                 )
             ]
-        findings = [
-            _finding(
-                doc,
-                line,
-                Severity.WARN,
-                RULE_PATH_CASE,
-                f"path segment case mismatch: wrote '{written}', actual '{actual}' "
-                "(works on Windows, 404 on case-sensitive systems)",
+        findings = (
+            [
+                _finding(
+                    doc,
+                    line,
+                    Severity.WARN,
+                    RULE_PATH_CASE,
+                    f"path segment case mismatch: wrote '{written}', actual '{actual}' "
+                    "(works on Windows, 404 on case-sensitive systems)",
+                )
+                for written, actual in mismatches
+            ]
+            if self.reference.path_case_mismatch
+            else []
+        )
+        if (
+            fragment
+            and self.reference.anchor_missing
+            and resolved.suffix.lower()
+            in (
+                ".md",
+                ".markdown",
             )
-            for written, actual in mismatches
-        ]
-        if fragment and resolved.suffix.lower() in (".md", ".markdown"):
+        ):
             target_doc = self._document_for(resolved)
             if target_doc is not None:
                 findings.extend(self._check_anchor(fragment, target_doc, line))
@@ -192,7 +220,7 @@ class _LinkResolver:
         try:
             document = Document(
                 resolved,
-                math=effective_render(self.config, str(resolved)).dollar_math(),
+                math=effective_render(self.config, str(resolved)).dollar_math,
                 read_encodings=effective_content(self.config, str(resolved)).read_encodings,
             )
         except OSError:

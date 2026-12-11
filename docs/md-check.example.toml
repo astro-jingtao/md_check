@@ -3,9 +3,11 @@
 # configuration file at all; copy the parts you need.
 #
 # Schema: `[runtime]` configures the npm tool cache, `[format]` configures
-# `mdc format`, `[global.<area>]` holds
-# the settings every document runs under, and `[per-file."<glob>".<area>]`
-# re-scopes any area except `files` to the documents a glob selects.
+# `mdc format`, `[global.<area>]` holds the settings every document runs
+# under, and `[per-file."<glob>".<area>]` re-scopes any area except `files`
+# to the documents a glob selects. Every rule of md-check's own is one key of
+# its area's table: `true`, `false`, or a table of `enabled` and the rule's
+# options.
 # Full reference: docs/config.md; per-rule check and fix defaults: docs/rules.md.
 
 [runtime]
@@ -31,19 +33,25 @@ max_rounds = 10
 exclude = ["inbox", "drafts/*.md"]
 
 [global.render]
-math_engine = true           # false stops the KaTeX engine only
-mermaid_engine = true        # false stops the Mermaid engine only
-latex_delimiters = "forbid"  # parse | ignore | forbid — \( /\[ handling
-math_allow_space = false     # true admits space-padded $ pairs
-math_allow_digits = false    # true admits digit-adjacent $ pairs ($3, 5$)
-math_inline_double_dollar = "display" # display | single — how an inline $$…$$ decodes
+fence_unclosed = true                 # an unclosed ``` fence is an error
+math_adjacency = true                 # a `$` glued to a word character
+math_delimiters = true                # an unpaired `$$`
+# A rule that takes options: `true`, `false`, or a table of `enabled` and the
+# options. Under mode = "parse" the LaTeX delimiters are math (shape-checked
+# here, compiled by KaTeX); under "forbid" every occurrence is an error.
+latex_delimiters = { enabled = true, mode = "forbid" }
+math_invalid = true                   # KaTeX compiles every formula
+mermaid_invalid = true                # Mermaid parses every mermaid fence
+# A setting no rule owns: the inline `$` pairing grammar, for every rule.
+dollar_math = { allow_space = false, allow_digits = false, inline_double_dollar = "display" }
 
 [global.reference]
-url_check = true             # false stops http(s) reachability checks
-
-[global.reference.url]
-timeout_ms = 10000
-methods = ["head", "get"]    # tried in order; 404/405/501 to HEAD falls through
+link_missing = true                   # a link target that does not resolve
+anchor_missing = true                 # a fragment that is no anchor of its target
+slug_collision = true                 # two headings with one GitHub slug
+path_case_mismatch = true             # a link path differing only by letter case
+url_unreachable = { enabled = true, timeout_ms = 10000, methods = ["head", "get"] }
+mailto_invalid = true                 # a mailto: address that is not local@domain
 
 [global.content]
 # A plain string bans a word everywhere with the default message; a table
@@ -52,44 +60,41 @@ methods = ["head", "get"]    # tried in order; 404/405/501 to HEAD falls through
 # characters, `!(EN+LA+ZH)` everything outside the presets) under an optional
 # `title` scope (only sections under a heading with that text) and an
 # optional `message` (the finding text).
-forbidden_words = [
+forbidden_word = { ban = [
   "TODO",                                                            # global
   { re = ['WIP-\d+'] },                                              # regex, global
   { words = ["FIXME", "HACK"], title = "Release notes" },            # scoped
   { words = ["XXX"], message = "placeholder XXX must be resolved" }, # custom text
   { languages = ["!(EN+LA+ZH)"] },                                   # only English (foreign names included) and Chinese
   { languages = ["EN"], title = "Glossary" },                        # English words inside that section
-]
-alt_min_length = 0                    # 0 disables the alt-length check
-cjk_latin_spacing = true              # flag (and format fixes) CJK text not exactly one space from Latin
-directive_misplaced = true            # flag a rendered md-check-disable-file below the body top
-paragraph_multiline = false           # flag (and format joins) a paragraph written over several lines
-# The storage conventions. "*" (the default) accepts any encoding or line
-# ending and the two rules report nothing. encoding names any Python text
-# encoding — "utf-8", "gbk", "utf-16-le" — with "-bom" for the marked form
-# of a UTF codec ("utf-8-bom", "utf-16-le-bom"); a file not stored that way
-# is flagged and mdc format stores it that way, unless [format] not_format
-# vetoes the conversion. line_ending also takes "git": the line ending the
-# repository's git configuration gives the file (eol attribute, else
-# core.eol, else core.autocrlf).
-encoding = "*"
-line_ending = "*"
+] }
+image_alt_short = { min_length = 0 }     # 0 disables the alt-length check
+cjk_latin_spacing = true                 # flag (and format fixes) CJK text not exactly one space from Latin
+directive_misplaced = true               # flag a rendered md-check-disable-file below the body top
+paragraph_multiline = false              # off by default: flag (and format joins) a paragraph over several lines
+frontmatter_invalid = true               # a frontmatter block that never closes or does not parse
+frontmatter_dialect = { format = "yaml" }  # yaml (--- fences) | toml (+++ fences) | json
+frontmatter_missing_key = { required = ["title"] }  # checked only when the document has frontmatter
+required_title = { headings = [{ title = "Usage", level = 2 }] }
+# `title` is a heading every document must carry; `level` (optional) is the
+# exact heading level (1-6); `parent` (optional) a heading it must nest under.
+# The storage conventions. expected = "*" (the default) accepts any encoding
+# or line ending and the two rules report nothing. encoding_mismatch.expected
+# names any Python text encoding — "utf-8", "gbk", "utf-16-le" — with "-bom"
+# for the marked form of a UTF codec ("utf-8-bom", "utf-16-le-bom"); a file
+# not stored that way is flagged and mdc format stores it that way, unless
+# [format] not_format vetoes the conversion. line_ending_mismatch.expected
+# also takes "git": the line ending the repository's git configuration gives
+# the file (eol attribute, else core.eol, else core.autocrlf).
+encoding_mismatch = { expected = "*" }
+line_ending_mismatch = { expected = "*" }
 # How a file without a byte-order mark is read: the codecs tried in order.
 # This line is the default itself — read_encodings = ["utf-8"], strict
 # UTF-8. A byte-order mark names its codec first under every configuration,
 # whatever this list says. A legacy encoding carries no mark, so declare it
-# — ["utf-8", "gbk"] reads a GBK tree, and a declared `encoding` above then
+# — ["utf-8", "gbk"] reads a GBK tree, and a declared encoding above then
 # converts it.
 read_encodings = ["utf-8"]
-
-[global.content.frontmatter]
-format = "yaml"             # yaml (--- fences) | toml (+++ fences) | json
-required = ["title"]        # checked only when the document has frontmatter
-
-[[global.content.required_titles]]
-title = "Usage"             # a heading every document must carry
-level = 2                   # optional: exact heading level (1-6)
-# parent = "Guide"          # optional: must nest under this heading text
 
 [global.lint]
 # Rule handling for every rule, md-check's own and markdownlint's: patterns
@@ -114,9 +119,9 @@ modulePaths = []                # directories module references resolve from (gl
 
 # ---- per-file examples -------------------------------------------------
 # Any area except `files`, same keys as its [global.<area>] counterpart.
-# Every matching section contributes; a later section's key replaces an
-# earlier one's (ignore patterns accumulate; each markdownlint table is read
-# after the earlier ones, entry by entry).
+# Every matching section contributes; the global table is the earliest
+# writer and a later section writes on what the earlier ones left, a table
+# key by key — an option left out keeps its value.
 
 # Relax several rules for documents that cannot be fixed:
 [per-file."docs/legacy/*.md".lint]
@@ -124,14 +129,18 @@ ignore = ["MD013", "content.forbidden-word"]
 
 # ...and give them their own forbidden-word list:
 [per-file."docs/legacy/*.md".content]
-forbidden_words = ["XXX"]
+forbidden_word = { ban = ["XXX"] }
+
+# A rule's options also nest under its key as a sub-table:
+[per-file."docs/legacy/*.md".content.encoding_mismatch]
+expected = "utf-8"
 
 # Skip markdownlint for a file, and its URL checks:
 [per-file."CHANGELOG.md".lint]
 ignore = ["markdownlint"]
 
 [per-file."CHANGELOG.md".reference]
-url_check = false
+url_unreachable = false
 
 # markdownlint rule settings for one glob only (layered onto the global table):
 [per-file."docs/manual/*.md".markdownlint]
@@ -141,17 +150,16 @@ MD013 = { line_length = 120 }
 [per-file."docs/manual/*.md".lint.severity]
 "markdownlint.MD026" = "info"
 
-# Generated pages: no external engines, LaTeX delimiters are plain text:
+# Generated pages: no formula is compiled and no diagram is parsed:
 [per-file."docs/generated/*.md".render]
-math_engine = false
-mermaid_engine = false
-latex_delimiters = "ignore"
+math_invalid = false
+mermaid_invalid = false
 
-# A slower, GET-only URL check for one subtree:
-[per-file."docs/links/*.md".reference.url]
-timeout_ms = 30000
-methods = ["get"]
+# A slower, GET-only URL check for one subtree — the rule stays on, the
+# options it leaves out keep their values:
+[per-file."docs/links/*.md".reference]
+url_unreachable = { timeout_ms = 30000, methods = ["get"] }
 
 # Demand a heading only these documents need:
 [per-file."docs/guides/*.md".content]
-required_titles = [{ title = "Usage", level = 2 }]
+required_title = { headings = [{ title = "Usage", level = 2 }] }

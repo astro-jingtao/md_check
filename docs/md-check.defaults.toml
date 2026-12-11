@@ -18,34 +18,35 @@ max_rounds = 10
 exclude = []
 
 [global.render]
-math_engine = true
-mermaid_engine = true
-latex_delimiters = "forbid"
-math_allow_space = false
-math_allow_digits = false
-math_inline_double_dollar = "display"
+fence_unclosed = true
+math_adjacency = true
+math_delimiters = true
+latex_delimiters = { enabled = true, mode = "forbid" }
+math_invalid = true
+mermaid_invalid = true
+dollar_math = { allow_space = false, allow_digits = false, inline_double_dollar = "display" }
 
 [global.reference]
-url_check = true
-
-[global.reference.url]
-timeout_ms = 10000
-methods = ["head", "get"]
+link_missing = true
+anchor_missing = true
+slug_collision = true
+path_case_mismatch = true
+url_unreachable = { enabled = true, timeout_ms = 10000, methods = ["head", "get"] }
+mailto_invalid = true
 
 [global.content]
-forbidden_words = []
-alt_min_length = 0
+forbidden_word = { enabled = true, ban = [] }
+image_alt_short = { enabled = true, min_length = 0 }
 cjk_latin_spacing = true
 directive_misplaced = true
 paragraph_multiline = false
-required_titles = []
-encoding = "*"
-line_ending = "*"
+frontmatter_invalid = true
+frontmatter_dialect = { enabled = true, format = "yaml" }
+frontmatter_missing_key = { enabled = true, required = [] }
+required_title = { enabled = true, headings = [] }
+encoding_mismatch = { enabled = true, expected = "*" }
+line_ending_mismatch = { enabled = true, expected = "*" }
 read_encodings = ["utf-8"]
-
-[global.content.frontmatter]
-format = "yaml"
-required = []
 
 [global.lint]
 select = ["all"]

@@ -13,25 +13,25 @@ from md_check.cli import main
 
 ENGINES_OFF = """
 [global.render]
-math_engine = false
-mermaid_engine = false
+math_invalid = false
+mermaid_invalid = false
 
 [global.lint]
 ignore = ["markdownlint"]
 
 [global.reference]
-url_check = false
+url_unreachable = false
 """
 
 #: Same engines off, with [global.lint] as the last open table — tests that
 #: add lint keys append them there without redefining a TOML table.
 LINT_OFF_ENGINES = """
 [global.render]
-math_engine = false
-mermaid_engine = false
+math_invalid = false
+mermaid_invalid = false
 
 [global.reference]
-url_check = false
+url_unreachable = false
 
 [global.lint]
 ignore = ["markdownlint"]
@@ -165,7 +165,10 @@ class TestFileEncodings:
         assert (code, payload["findings"]) == (0, [])
 
 
-CONVENTIONS = ENGINES_OFF + '[global.content]\nencoding = "utf-8"\nline_ending = "lf"\n'
+CONVENTIONS = (
+    ENGINES_OFF
+    + '[global.content]\nencoding_mismatch = { expected = "utf-8" }\nline_ending_mismatch = { expected = "lf" }\n'
+)
 
 
 class TestStorageConventions:
@@ -235,7 +238,8 @@ class TestLayers:
         doc.write_text("# T\n\nTODO text\n", encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF + '[global.content]\nforbidden_words = ["TODO"]\n', encoding="utf-8"
+            ENGINES_OFF + '[global.content]\nforbidden_word = { ban = ["TODO"] }\n',
+            encoding="utf-8",
         )
         code = main(["--no-content", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
@@ -321,7 +325,7 @@ class TestPerFileRules:
         config.write_text(
             ENGINES_OFF
             + '\n[per-file."*doc.md".content]\n'
-            + 'required_titles = [{ title = "Usage" }]\n',
+            + 'required_title = { headings = [{ title = "Usage" }] }\n',
             encoding="utf-8",
         )
         code = main(["--config", str(config), str(doc)])
@@ -342,10 +346,10 @@ class TestNoDegradationContract:
         config.write_text(
             """
 [global.render]
-math_engine = false
-mermaid_engine = false
+math_invalid = false
+mermaid_invalid = false
 [global.reference]
-url_check = false
+url_unreachable = false
 """,
             encoding="utf-8",
         )
@@ -366,7 +370,7 @@ class TestUsageErrors:
 
     def test_bad_config_exits_two(self, tmp_path, capsys):
         config = tmp_path / "broken.toml"
-        config.write_text("[global.render]\nmath_engine = 'nope'\n", encoding="utf-8")
+        config.write_text("[global.render]\nmath_invalid = 'nope'\n", encoding="utf-8")
         code = main(["--config", str(config), str(tmp_path)])
         assert code == 2
         assert "config error" in capsys.readouterr().err

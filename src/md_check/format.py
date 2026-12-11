@@ -19,9 +19,10 @@ run only in not keeping the result.
 The write-back spells each file the way it was read: its byte-order mark,
 codec, and line-ending style come back, so a UTF-16 file stays UTF-16 and
 a CRLF file stays CRLF — unless the project declares a convention
-(``[global.content] encoding``, ``line_ending``): then every file whose
-rule the check flow reports is written the convention's way instead, a
-document that changes only its storage included (:func:`_target_storage`).
+(``[global.content] encoding_mismatch.expected``,
+``line_ending_mismatch.expected``): then every file whose rule the check
+flow reports is written the convention's way instead, a document that
+changes only its storage included (:func:`_target_storage`).
 A file whose bytes did not decode cleanly is never rewritten — the text
 md-check holds is not what the file says, and a rewrite would spell the
 difference into it.
@@ -46,12 +47,14 @@ from dataclasses import dataclass
 import difflib
 from pathlib import Path
 
+from md_check import schema
 from md_check.config import (
     ANY_VALUE,
     Config,
     effective_content,
     effective_lint,
     effective_render,
+    merged,
 )
 from md_check.directives import suppression_for
 from md_check.document import (
@@ -68,7 +71,6 @@ from md_check.providers import content, style_markdownlint
 from md_check.providers.base import CheckContext
 from md_check.providers.content import paragraph_joins
 from md_check.report import emit, render_format_json
-from md_check.schema import GIT
 from md_check.util import joined
 
 #: One own formatter: full document text in, full text out (identical when
@@ -99,11 +101,11 @@ def format_frontmatter(doc: Document, config: Config) -> str:
     if suppression_for(doc).suppressed(content.RULE_FRONTMATTER_DIALECT, 0):
         return doc.text
     effective = effective_content(config, str(doc.path))
-    assessment = content.assess_frontmatter(doc, effective.frontmatter)
+    assessment = content.assess_frontmatter(doc, effective.frontmatter_dialect)
     if not assessment.findings or assessment.data is None:
         return doc.text
     try:
-        block = content.emit_frontmatter(assessment.data, effective.frontmatter.format)
+        block = content.emit_frontmatter(assessment.data, effective.frontmatter_dialect.format)
     except (TypeError, ValueError):
         return doc.text
     lines = [*block, *doc.lines[doc.frontmatter_range[1] :]]
@@ -176,14 +178,28 @@ OWN_FORMATTERS.append((content.RULE_PARAGRAPH_MULTILINE, format_paragraphs))
 
 
 def _fix_admits(config: Config, doc: Document, rule: str) -> bool:
-    """True when format may fix ``rule`` for ``doc``: the check flow's
-    effective selection reports the rule, and ``[format] not_format`` does
+    """True when format may fix ``rule`` for ``doc``: the rule is on for the
+    document (an own rule's own switch, globally and per file), the check
+    flow's effective selection reports it, and ``[format] not_format`` does
     not veto the fix. Fixing is always a subset of reporting — the reverse
     (silencing the check while fixing) has no spelling."""
     rules = effective_lint(config, str(doc.path))
-    return rule_admitted(rule, rules.select, rules.ignore) and rule_admitted(
-        rule, ["all"], config.format.not_format
+    return (
+        _rule_on(config, str(doc.path), rule)
+        and rule_admitted(rule, rules.select, rules.ignore)
+        and rule_admitted(rule, ["all"], config.format.not_format)
     )
+
+
+def _rule_on(config: Config, file: str, rule: str) -> bool:
+    """Whether the rule ``rule`` runs for ``file``: an own rule follows its
+    key's ``enabled`` in the file's effective settings; a markdownlint rule
+    is decided by the markdownlint table, not here."""
+    where = schema.OWN_RULE_KEYS.get(rule)
+    if where is None:
+        return True
+    section, name = where
+    return merged(config, section, file)[name]["enabled"]
 
 
 def dead_would_format(config: Config) -> list[str]:
@@ -275,7 +291,7 @@ def run_format(
     documents = [
         Document(
             path,
-            math=effective_render(config, str(path)).dollar_math(),
+            math=effective_render(config, str(path)).dollar_math,
             read_encodings=effective_content(config, str(path)).read_encodings,
         )
         for path in discover(paths, config.files.exclude)
@@ -404,22 +420,22 @@ def _target_storage(
     unless a storage convention applies to it and its fix is admitted: the
     encoding convention names the mark and codec, the line-ending
     convention the line ending; the other half stays the file's own. Under
-    ``line_ending = "git"`` the convention is the line ending git gives the
+    ``line_ending_mismatch.expected = "git"`` the convention is the line ending git gives the
     file (``git_ending``); where git converts nothing, no convention applies.
     """
     rules = effective_content(config, str(doc.path))
     bom, codec, newline = doc.encoding.bom, doc.encoding.codec, doc.encoding.newline
-    encoding_convention = rules.encoding != ANY_VALUE and _fix_admits(
+    encoding_convention = rules.encoding_mismatch.expected != ANY_VALUE and _fix_admits(
         config, doc, content.RULE_ENCODING
     )
     if encoding_convention:
-        expected = convention_encoding(rules.encoding)
+        expected = convention_encoding(rules.encoding_mismatch.expected)
         bom, codec = expected.bom, expected.codec
-    line_convention = rules.line_ending != ANY_VALUE and _fix_admits(
+    line_convention = rules.line_ending_mismatch.expected != ANY_VALUE and _fix_admits(
         config, doc, content.RULE_LINE_ENDING
     )
-    style = rules.line_ending
-    if line_convention and style == GIT:
+    style = rules.line_ending_mismatch.expected
+    if line_convention and style == schema.GIT:
         # git's convention reaches only the files git converts.
         line_convention = git_ending is not None
         style = git_ending.style if git_ending is not None else ""

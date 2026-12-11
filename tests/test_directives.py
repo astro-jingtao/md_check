@@ -8,7 +8,7 @@ every engine off, so nothing here needs the npm runtime.
 from __future__ import annotations
 
 from md_check.cli import main
-from md_check.config import Config, ContentConfig, ForbiddenWordGroup
+from md_check.config import Config, ForbiddenWordGroup
 from md_check.directives import (
     apply,
     markdownlint_suppression,
@@ -21,17 +21,17 @@ from tests.conftest import make_context, write_doc
 
 ENGINES_OFF = """
 [global.render]
-math_engine = false
-mermaid_engine = false
+math_invalid = false
+mermaid_invalid = false
 
 [global.reference]
-url_check = false
+url_unreachable = false
 
 [global.lint]
 ignore = ["markdownlint"]
 
 [global.content]
-forbidden_words = ["WIP"]
+forbidden_word = { ban = ["WIP"] }
 
 [format]
 not_format = ["markdownlint"]
@@ -210,7 +210,7 @@ class TestApply:
     def test_apply_drops_suppressed_findings_of_every_layer(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "<!-- md-check-disable -->\nWIP\n")
         config = Config()
-        config.content = ContentConfig(forbidden_words=[ForbiddenWordGroup(words=("WIP",))])
+        config.content = {"forbidden_word": {"ban": [ForbiddenWordGroup(words=("WIP",))]}}
         own = content.check_documents([doc], make_context(tmp_path, config=config))
         markdownlint_finding = Finding(
             file=str(doc.path),
@@ -296,16 +296,16 @@ class TestAnchorReach:
         assert apply([self.finding(doc, "render.fence-unclosed", 1)], [doc])
 
     def test_opening_math_block_finding_is_out_of_reach(self, tmp_path):
-        # The math-katex finding anchors at the block's opening line; a
+        # The math-invalid finding anchors at the block's opening line; a
         # directive after the closed block acts forward only.
         doc = write_doc(tmp_path, "a.md", "$$\nx\n$$\n<!-- md-check-disable -->\n")
-        assert apply([self.finding(doc, "render.math-katex", 1)], [doc])
+        assert apply([self.finding(doc, "render.math-invalid", 1)], [doc])
 
     def test_opening_mermaid_fence_finding_is_out_of_reach(self, tmp_path):
         doc = write_doc(
             tmp_path, "a.md", "```mermaid\nflowchart TD\n```\n<!-- md-check-disable -->\n"
         )
-        assert apply([self.finding(doc, "render.mermaid-syntax", 1)], [doc])
+        assert apply([self.finding(doc, "render.mermaid-invalid", 1)], [doc])
 
     def test_mid_document_block_finding_is_reachable(self, tmp_path):
         doc = write_doc(
@@ -605,8 +605,8 @@ class TestCheckEndToEnd:
         config = tmp_path / "test.toml"
         config.write_text(
             ENGINES_OFF.replace(
-                'forbidden_words = ["WIP"]',
-                'forbidden_words = ["WIP"]\ndirective_misplaced = false',
+                'forbidden_word = { ban = ["WIP"] }',
+                'forbidden_word = { ban = ["WIP"] }\ndirective_misplaced = false',
             ),
             encoding="utf-8",
         )
@@ -665,7 +665,8 @@ class TestFormatGating:
         doc.write_text(text, encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            ENGINES_OFF + '[global.content.frontmatter]\nformat = "yaml"\n', encoding="utf-8"
+            ENGINES_OFF + '[global.content.frontmatter_dialect]\nformat = "yaml"\n',
+            encoding="utf-8",
         )
         code = main(["format", "--config", str(config), str(doc)])
         assert code == 0

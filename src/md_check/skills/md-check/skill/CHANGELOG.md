@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-11
+
+- **BREAKING** — every rule of md-check's own is one key of its layer's table, named after the defect it reports, and takes `true`, `false`, or a table of `enabled` and the rule's options — the shape a markdownlint rule's setting has. `[global.render] math_engine` / `mermaid_engine` are `math_invalid` / `mermaid_invalid` (the rules are `render.math-invalid` and `render.mermaid-invalid`, renamed from `render.math-katex` and `render.mermaid-syntax`); `latex_delimiters` is its rule's key with the option `mode` (`forbid` | `parse`; `ignore` is gone — turn the rule off instead, the mode still decides whether KaTeX compiles the delimiters), and the inline `$` grammar sits under `dollar_math`; `[global.reference] url_check` and `[global.reference.url]` are `url_unreachable = { enabled, timeout_ms, methods }`; under `[global.content]`: `forbidden_words` → `forbidden_word = { ban }`, `alt_min_length` → `image_alt_short = { min_length }`, `[global.content.frontmatter]` → `frontmatter_dialect = { format }` and `frontmatter_missing_key = { required }`, `required_titles` → `required_title = { headings }`, `encoding` / `line_ending` → `encoding_mismatch = { expected }` / `line_ending_mismatch = { expected }`. No key was released under an old spelling, so an old spelling is rejected as an unknown key. A `[per-file]` table written for a rule acts on the global one key by key. The configuration map and the facts say so.
+
 ## 2026-12-10
 
 - Changed — the configuration map's `[global.lint]` row states the rule-pattern grammar as the reader enforces it (a rule id, a bare markdownlint name, a layer's name, `all` — an alias or a tag names several rules and is rejected naming them), and the `[global.content]` row says what `ZH` covers.

@@ -21,11 +21,12 @@ ignore = ["MD013"]                  # ids, MD names, layer prefixes
 ignore = ["MD013", "content."]
 ```
 
-The complete configuration reference — every section and key, the markdownlint settings surface, and per-file matching — is [config.md](config.md). Three coarser switches exist next to the rule handling:
+The complete configuration reference — every section and key, the markdownlint settings surface, and per-file matching — is [config.md](config.md). Two coarser switches exist next to the rule handling:
 
-- **Engines** — `[global.render] math_engine`, `[global.render] mermaid_engine`, `[global.reference] url_check` are booleans; `false` stops that engine's rules only, the built-in rules of the layer keep running.
+- **Rule keys** — every rule of md-check's own is one key of its layer's table: `[global.render] math_invalid = false` stops the KaTeX rule alone, `[global.reference] url_unreachable = false` stops the URL check alone; a rule that takes options takes them next to its state (`latex_delimiters = { enabled = true, mode = "forbid" }`). Under `[per-file]` the same keys scope to the files a glob selects.
 - **Layers** — `--no-render` / `--no-reference` / `--no-markdownlint` / `--no-content`, or `--layers render,reference`.
-- **Content data** — the content rules are driven by their data: an empty `forbidden_words` runs no word scan, `alt_min_length = 0` disables the alt-length rule, `cjk_latin_spacing = false` stops the spacing rule, `directive_misplaced = false` stops the misplaced-directive rule, `paragraph_multiline = true` turns on the one-paragraph-per-line rule (off by default), an empty `frontmatter.required` list checks no keys, an empty `required_titles` array checks no titles, and `encoding = "*"` / `line_ending = "*"` (the defaults) accept any storage, so no storage convention is checked.
+
+The content rules are driven by their data as well as their state: an empty `forbidden_word.ban` runs no word scan, `image_alt_short = { min_length = 0 }` disables the alt-length rule, empty `frontmatter_missing_key.required` and `required_title.headings` lists check nothing, and `encoding_mismatch = { expected = "*" }` / `line_ending_mismatch = { expected = "*" }` (the defaults) accept any storage, so no storage convention is checked.
 
 ## Check and format
 
@@ -78,9 +79,9 @@ The render layer asks whether a math- and diagram-aware renderer (GitHub is the 
 | `render.fence-unclosed` | a fenced code block whose closing fence never appears | on | — |
 | `render.math-adjacency` | an inline `$…$` opening directly after a word character | on | — |
 | `render.math-delimiters` | an unpaired `$$` display-math delimiter | on | — |
-| `render.latex-delimiters` | `\(`/`\[` occurrences, per `latex_delimiters` | on | — |
-| `render.math-katex` | a formula KaTeX cannot compile | on (engine) | — |
-| `render.mermaid-syntax` | a ```mermaid``` fence Mermaid cannot parse | on (engine) | — |
+| `render.latex-delimiters` | `\(`/`\[` occurrences, per `latex_delimiters.mode` | on | — |
+| `render.math-invalid` | a formula KaTeX cannot compile | on (KaTeX) | — |
+| `render.mermaid-invalid` | a ```mermaid``` fence Mermaid cannot parse | on (Mermaid) | — |
 
 ### `render.fence-unclosed` — built-in
 
@@ -101,7 +102,7 @@ Flags an inline math span `$…$` whose opening `$` directly follows a word char
 Cost is PESM$Callback 5$ today.
 ````
 
-Reported as: `doc.md:1: error: render.math-adjacency: inline math opens inside a word …`. A `$` preceded by whitespace or punctuation (`cost $x$ today`) is intended math and not flagged; a lone `$` renders literally everywhere and is not flagged either. Fixes: escape the dollar (`PESM\$Callback 5\$`), use a code span, or reword. Which pairs are math at all is the `$` pairing grammar — `[global.render] math_allow_space`, `math_allow_digits`, and `math_inline_double_dollar` ([config.md](config.md#globalrender--render-engines)); under the default `math_inline_double_dollar = "display"` an inline `$$x$$` is one display formula, under `"single"` it pairs its single dollars and the adjacency rule judges those.
+Reported as: `doc.md:1: error: render.math-adjacency: inline math opens inside a word …`. A `$` preceded by whitespace or punctuation (`cost $x$ today`) is intended math and not flagged; a lone `$` renders literally everywhere and is not flagged either. Fixes: escape the dollar (`PESM\$Callback 5\$`), use a code span, or reword. Which pairs are math at all is the `$` pairing grammar — `dollar_math` under `[global.render]`, with its keys `allow_space`, `allow_digits`, and `inline_double_dollar` ([config.md](config.md#globalrender--render-rules)); under the default `inline_double_dollar = "display"` an inline `$$x$$` is one display formula, under `"single"` it pairs its single dollars and the adjacency rule judges those.
 
 ### `render.math-delimiters` — built-in
 
@@ -116,33 +117,37 @@ x = 1
 …more document, and the closing $$ never comes.
 ````
 
-Reported as: `doc.md:3: error: render.math-delimiters: unpaired $$ display-math delimiter (odd number in document)`. Code spans and inline math are masked before scanning; finished display-math blocks are not counted; under the default `math_inline_double_dollar = "display"` an inline `$$…$$` span is math and leaves no literal dollars for the count, while under `"single"` its two leftover literal dollars do count; a double backslash (`\\(`) is a literal backslash before a bracket and does not count.
+Reported as: `doc.md:3: error: render.math-delimiters: unpaired $$ display-math delimiter (odd number in document)`. Code spans and inline math are masked before scanning; finished display-math blocks are not counted; under the default `inline_double_dollar = "display"` an inline `$$…$$` span is math and leaves no literal dollars for the count, while under `"single"` its two leftover literal dollars do count; a double backslash (`\\(`) is a literal backslash before a bracket and does not count.
 
 ### `render.latex-delimiters` — built-in
 
-Handles `\(`/`\[` (and their closers) according to `[global.render] latex_delimiters` — most Markdown readers outside LaTeX-land do not render `\(…\)` as math at all, so a project picks one of three modes:
+Handles `\(`/`\[` (and their closers) according to `latex_delimiters` under `[global.render]` — most Markdown readers outside LaTeX-land do not render `\(…\)` as math at all, so a project picks one of two modes:
 
-- **`parse`** — `\(…\)` and `\[…\]` are math: a `\)` or `\]` with no matching opener, and a `\(` or `\[` that is never closed, are flagged; balanced spans are compiled by KaTeX (`render.math-katex`).
-- **`ignore`** — the delimiters are plain text: no shape check, no KaTeX compilation.
+- **`parse`** — `\(…\)` and `\[…\]` are math: a `\)` or `\]` with no matching opener, and a `\(` or `\[` that is never closed, are flagged; balanced spans are compiled by KaTeX (`render.math-invalid`).
 - **`forbid`** (the default) — every real `\(`/`\)`/`\[`/`\]` occurrence is flagged as an error; write `$…$` or `$$…$$` instead.
 
 ````markdown
 Cost is \(x^2\) here — rendered as literal text by most readers.
 ````
 
-Reported as (under `forbid`): `doc.md:1:5: error: render.latex-delimiters: LaTeX delimiter \( is forbidden (latex_delimiters = "forbid"); use $…$ or $$…$$ instead`. Delimiters inside code spans, inline math, and code blocks are never seen; a double backslash (`\\(`) is a literal backslash before a bracket and does not count in any mode.
+Reported as (under `forbid`): `doc.md:1:5: error: render.latex-delimiters: LaTeX delimiter \( is forbidden (latex_delimiters.mode = "forbid"); use $…$ or $$…$$ instead`. Delimiters inside code spans, inline math, and code blocks are never seen; a double backslash (`\\(`) is a literal backslash before a bracket and does not count in any mode. The mode decides what the delimiters are for every rule, this one included when it is off: under `parse` KaTeX compiles them, under `forbid` they are plain text.
 
-### `render.math-katex` — KaTeX
+```toml
+[global.render]
+latex_delimiters = { enabled = true, mode = "forbid" }   # true | false | { enabled, mode = "parse" | "forbid" }
+```
 
-Compiles every formula in the document with real [KaTeX](https://katex.org/) — inline `$…$`, display `$$…$$`, `\(…\)` and `\[…\]` (while `latex_delimiters = "parse"`), and ` ```math ` fences — and reports KaTeX's own error for each formula that fails to compile.
+### `render.math-invalid` — KaTeX
+
+Compiles every formula in the document with real [KaTeX](https://katex.org/) — inline `$…$`, display `$$…$$`, `\(…\)` and `\[…\]` (while `latex_delimiters.mode = "parse"`), and ` ```math ` fences — and reports KaTeX's own error for each formula that fails to compile.
 
 ````markdown
 Broken fraction: $\frac{1{$ end
 ````
 
-Reported as: `doc.md:1: error: render.math-katex: KaTeX compile error: KaTeX parse error …`. Configure with `[global.render] math_engine = false` (the built-in math-shape rules above keep running); the `[global.lint.severity]` switch applies as usual.
+Reported as: `doc.md:1: error: render.math-invalid: KaTeX compile error: KaTeX parse error …`. Configure with `[global.render] math_invalid = false` (the built-in math-shape rules above keep running); the `[global.lint.severity]` switch applies as usual.
 
-### `render.mermaid-syntax` — Mermaid
+### `render.mermaid-invalid` — Mermaid
 
 Parses every ` ```mermaid ` fence with real [Mermaid](https://mermaid.js.org/) (`mermaid.parse`); a parse failure is reported with Mermaid's error text, mapped back to the document line of the diagram.
 
@@ -153,7 +158,7 @@ flowchart TD
 ```
 ````
 
-Reported as: `doc.md:2: error: render.mermaid-syntax: mermaid parse error: Parse error on line 2 …`. Configure with `[global.render] mermaid_engine = false`.
+Reported as: `doc.md:2: error: render.mermaid-invalid: mermaid parse error: Parse error on line 2 …`. Configure with `[global.render] mermaid_invalid = false`.
 
 ## Reference layer
 
@@ -220,7 +225,7 @@ Checks every `http(s)` link for reachability with the configured methods in orde
 Docs at https://example.invalid/gone .
 ````
 
-Reported as: `doc.md:1: warn: reference.url-unreachable: URL unreachable (HTTP 404): https://example.invalid/gone`. Configure with `[global.reference] url_check = false`, `[global.reference.url] timeout_ms`, and `[global.reference.url] methods` — globally or per glob.
+Reported as: `doc.md:1: warn: reference.url-unreachable: URL unreachable (HTTP 404): https://example.invalid/gone`. Configure with `[global.reference] url_unreachable = false`, or with its options — `url_unreachable = { timeout_ms = 10000, methods = ["head", "get"] }` — globally or per glob.
 
 ### `reference.mailto-invalid` — built-in
 
@@ -314,19 +319,19 @@ Content asks whether project rules on the document's content are satisfied. Each
 | --- | --- | --- | --- |
 | `content.frontmatter-invalid` | a frontmatter block that never closes, does not parse in the declared dialect, or is not a mapping | on | — |
 | `content.frontmatter-dialect` | a frontmatter block written in another dialect | on | yes — own formatter rewrites it in the declared dialect |
-| `content.frontmatter-missing-key` | a valid frontmatter block lacking a required key | on when `frontmatter.required` is non-empty | — |
-| `content.required-title` | a configured title no heading satisfies | on when `required_titles` is non-empty | — |
-| `content.forbidden-word` | configured words, patterns, and language runs in prose | on when `forbidden_words` is non-empty | — |
+| `content.frontmatter-missing-key` | a valid frontmatter block lacking a required key | on when `frontmatter_missing_key.required` is non-empty | — |
+| `content.required-title` | a configured title no heading satisfies | on when `required_title.headings` is non-empty | — |
+| `content.forbidden-word` | configured words, patterns, and language runs in prose | on when `forbidden_word.ban` is non-empty | — |
 | `content.cjk-latin-spacing` | CJK and Latin text meeting without exactly one space between | on | yes — own formatter inserts or collapses the space |
 | `content.directive-misplaced` | a rendered `md-check-disable-file` comment below the top of the document body | on | — |
 | `content.paragraph-multiline` | a paragraph written over more than one source line | off — `paragraph_multiline = true` turns it on | yes — own formatter joins the lines, hard breaks kept |
-| `content.image-alt-short` | image alt text shorter than `alt_min_length` | on when `alt_min_length > 0` | — |
-| `content.encoding-mismatch` | a file not stored in the project's declared encoding | on unless `encoding = "*"` (the default) | yes — the write-back stores the file in the declared encoding |
-| `content.line-ending-mismatch` | a file whose lines end in anything but the project's declared line ending, a mixed file included | on unless `line_ending = "*"` (the default) | yes — the write-back spells every line the declared way — under `line_ending = "git"`, the line ending git gives the file |
+| `content.image-alt-short` | image alt text shorter than `image_alt_short.min_length` | on when `min_length > 0` | — |
+| `content.encoding-mismatch` | a file not stored in the project's declared encoding | on unless `encoding_mismatch.expected = "*"` (the default) | yes — the write-back stores the file in the declared encoding |
+| `content.line-ending-mismatch` | a file whose lines end in anything but the project's declared line ending, a mixed file included | on unless `line_ending_mismatch.expected = "*"` (the default) | yes — the write-back spells every line the declared way — under `expected = "git"`, the line ending git gives the file |
 
 ### `content.frontmatter-invalid` — built-in
 
-Flags a frontmatter block that never closes, whose body does not parse under the project's declared dialect (`[global.content.frontmatter] format`, default `yaml`), or that parses to something other than a mapping of keys to values. The body is parsed with the dialect's real parser (`yaml.safe_load`, `tomllib`, `json`), and a parse failure is reported with the parser's own defect wording, anchored at the offending line of the frontmatter body. A block opens with `---` (yaml, json) or `+++` (toml) and closes with the same delimiter (`---` also accepts the YAML `...`).
+Flags a frontmatter block that never closes, whose body does not parse under the project's declared dialect (`frontmatter_dialect.format` under `[global.content]`, default `yaml`), or that parses to something other than a mapping of keys to values. The body is parsed with the dialect's real parser (`yaml.safe_load`, `tomllib`, `json`), and a parse failure is reported with the parser's own defect wording, anchored at the offending line of the frontmatter body. A block opens with `---` (yaml, json) or `+++` (toml) and closes with the same delimiter (`---` also accepts the YAML `...`).
 
 ````markdown
 ---
@@ -341,19 +346,19 @@ Reported as: `doc.md:2: warn: content.frontmatter-invalid: frontmatter is not va
 Flags a frontmatter block written in a dialect other than the declared one: a body that parses under the declared dialect but sits between the wrong delimiters, or a body only another dialect accepts — a TOML body under `---` fences, a `+++` block in a YAML project, YAML in a JSON project. The detected dialect is named in the message; `mdc format` rewrites the block in the declared dialect (a block already valid in it is never rewritten — comments, key order, and quoting survive). Required-key checks run on the parsed mapping either way.
 
 ```toml
-[global.content.frontmatter]
-format = "toml"   # yaml (default) | toml | json
+[global.content]
+frontmatter_dialect = { format = "toml" }   # yaml (default) | toml | json
 ```
 
 Reported as: `doc.md:1: warn: content.frontmatter-dialect: frontmatter appears to be toml but the project format is yaml`.
 
 ### `content.frontmatter-missing-key` — built-in
 
-Flags a valid frontmatter block that lacks a key listed in `[global.content.frontmatter] required`. Runs only when that list is non-empty and the document has frontmatter.
+Flags a valid frontmatter block that lacks a key listed in `frontmatter_missing_key.required`. Runs only when that list is non-empty and the document has frontmatter.
 
 ```toml
-[global.content.frontmatter]
-required = ["title", "date"]   # checked when frontmatter exists
+[global.content]
+frontmatter_missing_key = { required = ["title", "date"] }   # checked when frontmatter exists
 ```
 
 Reported as: `doc.md:1: warn: content.frontmatter-missing-key: frontmatter is missing required key 'date'`.
@@ -363,10 +368,12 @@ Reported as: `doc.md:1: warn: content.frontmatter-missing-key: frontmatter is mi
 Flags a required title that no heading satisfies: the text is absent, sits at the wrong level, or is not nested under the required parent. A requirement is met when any one heading with the text meets every constraint; the empty list runs no check. markdownlint's MD043 cannot express this — it matches the document's whole heading sequence against a template, with no order-free "must contain".
 
 ```toml
-[[global.content.required_titles]]
-title = "Installation"          # required heading text
-level = 2                       # optional: exact heading level (1-6)
-parent = "Getting started"      # optional: must nest under this heading text
+[global.content]
+required_title = { headings = [
+  { title = "Installation", level = 2, parent = "Getting started" },
+] }
+# title: the required heading text; level (optional): the exact heading level (1-6);
+# parent (optional): a heading it must nest under.
 ```
 
 ````markdown
@@ -385,12 +392,12 @@ An entry is a plain string (one word, banned everywhere, default message) or a t
 
 ```toml
 [global.content]
-forbidden_words = [
+forbidden_word = { ban = [
   "TODO",                                                    # global, default message
   { re = ['FIXME-\d+'] },                                    # pattern, banned everywhere
   { words = ["FIXME"], title = "Release notes" },            # only under that heading
   { words = ["XXX"], message = "placeholder XXX must be resolved" },
-]
+] }
 ```
 
 ````markdown
@@ -417,10 +424,10 @@ What has no key on a keyboard counts as a mark, whatever its name: curly quotes,
 
 ```toml
 [global.content]
-forbidden_words = [
+forbidden_word = { ban = [
   { languages = ["!(EN+LA+ZH)"] },                            # only English (foreign names included) and Chinese, everywhere
   { languages = ["EN"], title = "Glossary" },                  # the ASCII keyboard inside that section
-]
+] }
 ```
 
 ````markdown
@@ -472,11 +479,11 @@ Reported as: `doc.md:1: warn: content.paragraph-multiline: paragraph spans 3 sou
 
 ### `content.image-alt-short` — built-in
 
-Flags an image whose alt text, after stripping, is shorter than `[global.content] alt_min_length` characters. `alt_min_length = 0` (the default) disables the rule; markdownlint's MD045 covers only a completely absent alt.
+Flags an image whose alt text, after stripping, is shorter than `image_alt_short.min_length` characters. `min_length = 0` (the default) disables the rule; markdownlint's MD045 covers only a completely absent alt.
 
 ```toml
 [global.content]
-alt_min_length = 10
+image_alt_short = { min_length = 10 }
 ```
 
 ````markdown
@@ -487,22 +494,22 @@ Reported as: `doc.md:1: warn: content.image-alt-short: image alt text too short 
 
 ### `content.encoding-mismatch` — built-in
 
-Flags a document that is not stored in the project's encoding, declared with `[global.content] encoding`: any Python text encoding — `utf-8`, `gbk`, `shift_jis`, `cp1252`, … — with `-bom` appended for the marked form of a UTF codec (`utf-8-bom`, `utf-16-le-bom`); the plain name is the mark-less spelling, so a UTF-8 file carrying a byte-order mark is a mismatch under `utf-8` and conforms under `utf-8-bom`. A document conforms when md-check can read it as that encoding — its bytes decode in the codec without error, carrying the mark the spelling names; md-check judges that byte-exactly, the file's bytes being the mark plus its text in that codec, line endings as stored. A pure-ASCII file reads correctly under every ASCII-superset encoding: it conforms to `gbk` or `cp1252` as much as to `utf-8` and is never flagged under them. A file whose bytes md-check cannot decode — a legacy code page such as GBK or Windows-1252 that `read_encodings` does not name (none of them carries a mark md-check could recognize), or UTF-16 text without a mark — is flagged with the reason. `*`, the default, accepts any encoding: the rule reports nothing and `mdc format` writes every file back the way it was read. With a codec declared, `mdc format` writes a flagged file in that encoding — a file read through `read_encodings` in another codec is transcoded — unless `[format] not_format` vetoes the fix — and never a file whose bytes did not decode cleanly or whose text the codec cannot carry: each stays as written, with a warning. Per file: `[per-file."<glob>".content] encoding = "utf-16-le-bom"`.
+Flags a document that is not stored in the project's encoding, declared with `encoding_mismatch.expected` under `[global.content]`: any Python text encoding — `utf-8`, `gbk`, `shift_jis`, `cp1252`, … — with `-bom` appended for the marked form of a UTF codec (`utf-8-bom`, `utf-16-le-bom`); the plain name is the mark-less spelling, so a UTF-8 file carrying a byte-order mark is a mismatch under `utf-8` and conforms under `utf-8-bom`. A document conforms when md-check can read it as that encoding — its bytes decode in the codec without error, carrying the mark the spelling names; md-check judges that byte-exactly, the file's bytes being the mark plus its text in that codec, line endings as stored. A pure-ASCII file reads correctly under every ASCII-superset encoding: it conforms to `gbk` or `cp1252` as much as to `utf-8` and is never flagged under them. A file whose bytes md-check cannot decode — a legacy code page such as GBK or Windows-1252 that `read_encodings` does not name (none of them carries a mark md-check could recognize), or UTF-16 text without a mark — is flagged with the reason. `*`, the default, accepts any encoding: the rule reports nothing and `mdc format` writes every file back the way it was read. With a codec declared, `mdc format` writes a flagged file in that encoding — a file read through `read_encodings` in another codec is transcoded — unless `[format] not_format` vetoes the fix — and never a file whose bytes did not decode cleanly or whose text the codec cannot carry: each stays as written, with a warning. Per file: `[per-file."<glob>".content] encoding_mismatch = { expected = "utf-16-le-bom" }`.
 
 ```toml
 [global.content]
-encoding = "utf-8"
+encoding_mismatch = { expected = "utf-8" }
 ```
 
 Reported as: `doc.md:1: warn: content.encoding-mismatch: file is utf-16-le with a byte-order mark; the project encoding is utf-8`; for a file that did not decode, `doc.md:1: warn: content.encoding-mismatch: its bytes are not clean utf-8 text; the project encoding is utf-8`.
 
 ### `content.line-ending-mismatch` — built-in
 
-Flags a document whose lines end in anything but the project's line ending, declared with `[global.content] line_ending`: `lf`, `crlf`, `cr`, or `git`. A mixed file — some lines CRLF, others LF — is a mismatch whatever the convention and is reported as mixed, naming every style it holds; a document with no line break at all has none to judge. `*`, the default, accepts any line ending: the rule reports nothing and the write-back keeps the file's own style. `git` takes the convention from the repository the file sits in, the way git itself decides what to write on checkout: the file's `eol` attribute; else, for a file git treats as text, `core.eol`; else `core.autocrlf = true`, which means CRLF — the finding names the setting that decided (`the project line ending is crlf (git: core.autocrlf=true)`). Where git converts nothing — nothing configured, `core.autocrlf` off or `input` without attributes, a file marked `-text`, or a file outside any repository — any line ending is accepted, as under `*`. Declared, `mdc format` writes a flagged file with the declared line ending throughout, unless `[format] not_format` vetoes the fix; under `git` it writes the line ending git gives the file, so the `--diff` patch applied with `git apply` and the direct write-back agree even where git converts on checkout. Per file: `[per-file."<glob>".content] line_ending = "crlf"`.
+Flags a document whose lines end in anything but the project's line ending, declared with `line_ending_mismatch.expected` under `[global.content]`: `lf`, `crlf`, `cr`, or `git`. A mixed file — some lines CRLF, others LF — is a mismatch whatever the convention and is reported as mixed, naming every style it holds; a document with no line break at all has none to judge. `*`, the default, accepts any line ending: the rule reports nothing and the write-back keeps the file's own style. `git` takes the convention from the repository the file sits in, the way git itself decides what to write on checkout: the file's `eol` attribute; else, for a file git treats as text, `core.eol`; else `core.autocrlf = true`, which means CRLF — the finding names the setting that decided (`the project line ending is crlf (git: core.autocrlf=true)`). Where git converts nothing — nothing configured, `core.autocrlf` off or `input` without attributes, a file marked `-text`, or a file outside any repository — any line ending is accepted, as under `*`. Declared, `mdc format` writes a flagged file with the declared line ending throughout, unless `[format] not_format` vetoes the fix; under `git` it writes the line ending git gives the file, so the `--diff` patch applied with `git apply` and the direct write-back agree even where git converts on checkout. Per file: `[per-file."<glob>".content] line_ending_mismatch = { expected = "crlf" }`.
 
 ```toml
 [global.content]
-line_ending = "lf"
+line_ending_mismatch = { expected = "lf" }
 ```
 
-Reported as: `doc.md:1: warn: content.line-ending-mismatch: file ends its lines with crlf; the project line ending is lf`; for a mixed file, `doc.md:1: warn: content.line-ending-mismatch: file holds mixed line endings (lf and crlf); the project line ending is lf`; under `line_ending = "git"`, `doc.md:1: warn: content.line-ending-mismatch: file ends its lines with lf; the project line ending is crlf (git: eol attribute)`.
+Reported as: `doc.md:1: warn: content.line-ending-mismatch: file ends its lines with crlf; the project line ending is lf`; for a mixed file, `doc.md:1: warn: content.line-ending-mismatch: file holds mixed line endings (lf and crlf); the project line ending is lf`; under `expected = "git"`, `doc.md:1: warn: content.line-ending-mismatch: file ends its lines with lf; the project line ending is crlf (git: eol attribute)`.

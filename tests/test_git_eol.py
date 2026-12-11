@@ -1,4 +1,4 @@
-"""``line_ending = "git"``: the convention read from the repository's git."""
+"""``line_ending_mismatch = { expected = "git" }``: the convention read from the repository's git."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import contextlib
 from io import StringIO
 import os
 from pathlib import Path
+import re
 import subprocess
 
 import pytest
@@ -17,17 +18,17 @@ from md_check.runtime import RuntimeUnavailableError
 
 ENGINES_OFF = """
 [global.render]
-math_engine = false
-mermaid_engine = false
+math_invalid = false
+mermaid_invalid = false
 
 [global.lint]
 ignore = ["markdownlint"]
 
 [global.reference]
-url_check = false
+url_unreachable = false
 
 [global.content]
-line_ending = "git"
+line_ending_mismatch = { expected = "git" }
 """
 
 NATIVE = "crlf" if os.linesep == "\r\n" else "lf"
@@ -171,12 +172,15 @@ class TestWorkingTreeLineEndings:
             raise FileNotFoundError("git")
 
         monkeypatch.setattr(git_eol.subprocess, "run", missing)
-        with pytest.raises(RuntimeUnavailableError, match='line_ending = "git" reads'):
+        with pytest.raises(
+            RuntimeUnavailableError,
+            match=re.escape('line_ending_mismatch.expected = "git" reads'),
+        ):
             working_tree_line_endings([tmp_path / "a.md"])
 
 
 class TestConventionFromGit:
-    """The check and format flows under ``line_ending = "git"``."""
+    """The check and format flows under ``line_ending_mismatch.expected = "git"``."""
 
     def run(self, config: Path, *args: str) -> tuple[int, str, str]:
         out, err = StringIO(), StringIO()
@@ -222,7 +226,7 @@ class TestConventionFromGit:
         assert (root / "lf.md").read_bytes() == b"# T\r\n"
 
     def test_the_diff_applies_to_what_format_writes(self, tmp_path, monkeypatch):
-        # Under line_ending = "git" the patch and the write-back agree in a
+        # Under line_ending_mismatch = { expected = "git" } the patch and the write-back agree in a
         # repository with core.autocrlf = true: both give the file CRLF,
         # because the convention itself came from git.
         root = make_repo(tmp_path, {"core.autocrlf": "true"}, files=["lf.md"])
@@ -251,6 +255,9 @@ class TestConventionFromGit:
         monkeypatch.setattr(git_eol.subprocess, "run", missing)
         code, _out, err = self.run(config, "check", str(root))
         assert code == 2
-        assert 'mdc: environment error: line_ending = "git" reads the repository' in err
+        assert (
+            'mdc: environment error: line_ending_mismatch.expected = "git" reads the repository'
+            in err
+        )
         code, _out, err = self.run(config, "format", str(root))
         assert code == 2

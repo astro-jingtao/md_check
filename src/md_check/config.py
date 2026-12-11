@@ -18,13 +18,17 @@ declared once, in :mod:`md_check.schema`; this module reads a file through
 that table: a key the table lists is validated by the parser its kind names
 and used when it is present, takes the table's default when it is absent,
 and a key the table does not list stops the run naming the keys that are
-allowed. The dataclasses below take their defaults from the same table.
-``[global.markdownlint]`` is a section of the table like the others: its
-four keys of its own are declared and read the same way, and every other
-key of its tables — a markdownlint rule's id or alias, or a tag — is read
-against the rule set the table exports from the library, so a misspelled
-rule id, an option a rule does not take, and a value of the wrong type stop
-the run when the file is read.
+allowed. Each of md-check's own rules is one key of its family's table,
+taking ``true``, ``false``, or a table of ``enabled`` and the rule's
+options — the shape a markdownlint rule's setting has under
+``[global.markdownlint]``. A file's effective settings in a family are
+composed from the table's defaults, ``[global.<family>]``, and the matching
+``[per-file]`` tables (:func:`merged`). ``[global.markdownlint]`` is a
+section of the table like the others: its four keys of its own are declared
+and read the same way, and every other key of its tables — a markdownlint
+rule's id or alias, or a tag — is read against the rule set the table
+exports from the library, so a misspelled rule id, an option a rule does not
+take, and a value of the wrong type stop the run when the file is read.
 """
 
 from __future__ import annotations
@@ -72,10 +76,11 @@ GLOBAL_SECTION_NAMES = frozenset(
     path for path, section in SECTIONS.items() if not section.top_level and "." not in path
 )
 
-#: The any-value of the storage conventions ``[global.content] encoding``
-#: and ``line_ending``: every encoding, every line ending is accepted, no
-#: convention is checked, and each file keeps the storage it was read
-#: with. It is the default — an absent key is this value.
+#: The any-value of the storage conventions ``encoding_mismatch.expected``
+#: and ``line_ending_mismatch.expected`` under ``[global.content]``: every
+#: encoding, every line ending is accepted, no convention is checked, and
+#: each file keeps the storage it was read with. It is the default — an
+#: absent option is this value.
 ANY_VALUE = schema.ANY
 
 #: Keys of the markdownlint section that load code or files for the whole run
@@ -92,15 +97,16 @@ MARKDOWNLINT_LOADING_KEYS = frozenset(
 #: keeps per-file rule patches in one place (``[per-file]``), runs inline
 #: suppression through its own ``md-check-`` directives, never needs a
 #: front-matter pattern — markdownlint's built-in default strips the
-#: ``---``/``+++``/``{`` block shapes md-check itself detects, driven by
-#: ``[global.content.frontmatter] format`` — and nests no ``config`` key.
+#: ``---``/``+++``/``{`` block shapes md-check itself detects, the shape
+#: ``[global.content] frontmatter_dialect.format`` declares — and nests no
+#: ``config`` key.
 _MARKDOWNLINT_RESERVED_REASONS = {
     "fix": "fixing belongs to mdc format, shaped by [format] not_format and would_format",
     "globs": "file selection belongs to md-check's [global.files] section",
     "ignores": "file selection belongs to md-check's [global.files] section",
     "frontMatter": "front matter is not pattern-matched — markdownlint's built-in "
     "default covers the ---/+++/{ block shapes md-check detects via "
-    "[global.content.frontmatter] format",
+    "[global.content] frontmatter_dialect.format",
     "overrides": 'per-glob rule settings belong in [per-file."<glob>".markdownlint]',
     "noInlineConfig": "md-check always sets it — inline suppression is the "
     "md-check- directive family, and markdownlint's own comments are inert",
@@ -120,104 +126,130 @@ def _default(section: str, key: str) -> Any:
     return schema.default(section, key)
 
 
-@dataclass
-class RenderConfig:
-    """Render-layer engine selection.
+@dataclass(frozen=True)
+class LatexDelimiters:
+    """The effective setting of ``render.latex-delimiters``."""
 
-    ``math_engine`` and ``mermaid_engine`` enable (``true``) or disable
-    (``false``) the external engines; the layer's built-in rules always run.
-    ``latex_delimiters`` picks how ``\\(`/``\\[`` delimiters are treated. The
-    three ``math_*`` keys shape the inline ``$`` pairing grammar (strict by
-    default: whitespace against a delimiter or a digit touching one fails
-    the pair; ``math_inline_double_dollar`` picks how an inline ``$$…$$``
-    decodes).
+    enabled: bool
+    mode: str
+
+
+@dataclass(frozen=True)
+class UrlUnreachable:
+    """The effective setting of ``reference.url-unreachable``."""
+
+    enabled: bool
+    timeout_ms: int
+    methods: list[str]
+
+
+@dataclass(frozen=True)
+class ForbiddenWord:
+    """The effective setting of ``content.forbidden-word``."""
+
+    enabled: bool
+    ban: list[ForbiddenWordGroup]
+
+
+@dataclass(frozen=True)
+class ImageAltShort:
+    """The effective setting of ``content.image-alt-short``."""
+
+    enabled: bool
+    min_length: int
+
+
+@dataclass(frozen=True)
+class FrontmatterDialect:
+    """The effective setting of ``content.frontmatter-dialect``. ``format`` is
+    the declared dialect, read by ``content.frontmatter-invalid`` too."""
+
+    enabled: bool
+    format: str
+
+
+@dataclass(frozen=True)
+class FrontmatterMissingKey:
+    """The effective setting of ``content.frontmatter-missing-key``."""
+
+    enabled: bool
+    required: list[str]
+
+
+@dataclass(frozen=True)
+class RequiredTitleRule:
+    """The effective setting of ``content.required-title``."""
+
+    enabled: bool
+    headings: list[RequiredTitle]
+
+
+@dataclass(frozen=True)
+class EncodingMismatch:
+    """The effective setting of ``content.encoding-mismatch``."""
+
+    enabled: bool
+    expected: str
+
+
+@dataclass(frozen=True)
+class LineEndingMismatch:
+    """The effective setting of ``content.line-ending-mismatch``."""
+
+    enabled: bool
+    expected: str
+
+
+@dataclass(frozen=True)
+class RenderSettings:
+    """The render settings one file runs under: every rule's state, the
+    LaTeX delimiter mode, and the inline ``$`` pairing grammar."""
+
+    fence_unclosed: bool
+    math_adjacency: bool
+    math_delimiters: bool
+    latex_delimiters: LatexDelimiters
+    math_invalid: bool
+    mermaid_invalid: bool
+    dollar_math: DollarMath
+
+
+@dataclass(frozen=True)
+class ReferenceSettings:
+    """The reference settings one file runs under: every rule's state and
+    the URL check's parameters."""
+
+    link_missing: bool
+    anchor_missing: bool
+    slug_collision: bool
+    path_case_mismatch: bool
+    url_unreachable: UrlUnreachable
+    mailto_invalid: bool
+
+
+@dataclass(frozen=True)
+class ContentSettings:
+    """The content settings one file runs under.
+
+    ``read_encodings`` says how md-check reads a file — it is no rule. The
+    storage conventions (``encoding_mismatch.expected``,
+    ``line_ending_mismatch.expected``) are the check's: whether ``mdc format``
+    converts a file the rule reports is ``[format]``'s decision
+    (``not_format``), on by default.
     """
 
-    math_engine: bool = _default("render", "math_engine")
-    mermaid_engine: bool = _default("render", "mermaid_engine")
-    latex_delimiters: str = _default("render", "latex_delimiters")
-    math_allow_space: bool = _default("render", "math_allow_space")
-    math_allow_digits: bool = _default("render", "math_allow_digits")
-    math_inline_double_dollar: str = _default("render", "math_inline_double_dollar")
-
-    def dollar_math(self) -> DollarMath:
-        """The inline ``$`` pairing grammar these settings spell."""
-        return DollarMath(
-            allow_space=self.math_allow_space,
-            allow_digits=self.math_allow_digits,
-            double_display=self.math_inline_double_dollar == "display",
-        )
-
-
-@dataclass
-class RenderOverrides:
-    """Per-file render settings; every field left None keeps the global value.
-
-    ``[per-file."<glob>".render]`` produces one of these.
-    """
-
-    math_engine: bool | None = None
-    mermaid_engine: bool | None = None
-    latex_delimiters: str | None = None
-    math_allow_space: bool | None = None
-    math_allow_digits: bool | None = None
-    math_inline_double_dollar: str | None = None
-
-    def merged(self, later: RenderOverrides) -> RenderOverrides:
-        """Overlay another section's table onto this one."""
-        return RenderOverrides(
-            math_engine=_last_set(self.math_engine, later.math_engine),
-            mermaid_engine=_last_set(self.mermaid_engine, later.mermaid_engine),
-            latex_delimiters=_last_set(self.latex_delimiters, later.latex_delimiters),
-            math_allow_space=_last_set(self.math_allow_space, later.math_allow_space),
-            math_allow_digits=_last_set(self.math_allow_digits, later.math_allow_digits),
-            math_inline_double_dollar=_last_set(
-                self.math_inline_double_dollar, later.math_inline_double_dollar
-            ),
-        )
-
-
-@dataclass
-class UrlConfig:
-    """URL checker backend parameters."""
-
-    timeout_ms: int = _default("reference.url", "timeout_ms")
-    methods: list[str] = field(default_factory=partial(_default, "reference.url", "methods"))
-
-
-@dataclass
-class UrlOverrides:
-    """Per-file URL-checker parameters; None keeps the global value."""
-
-    timeout_ms: int | None = None
-    methods: list[str] | None = None
-
-
-@dataclass
-class ReferenceConfig:
-    """Reference-layer settings."""
-
-    url_check: bool = _default("reference", "url_check")
-    url: UrlConfig = field(default_factory=UrlConfig)
-
-
-@dataclass
-class ReferenceOverrides:
-    """Per-file reference settings; None keeps the global value."""
-
-    url_check: bool | None = None
-    url: UrlOverrides = field(default_factory=UrlOverrides)
-
-    def merged(self, later: ReferenceOverrides) -> ReferenceOverrides:
-        """Overlay another section's table onto this one."""
-        earlier_url, later_url = self.url, later.url
-        return ReferenceOverrides(
-            url_check=_last_set(self.url_check, later.url_check),
-            url=UrlOverrides(
-                timeout_ms=_last_set(earlier_url.timeout_ms, later_url.timeout_ms),
-                methods=_last_set(earlier_url.methods, later_url.methods),
-            ),
-        )
+    forbidden_word: ForbiddenWord
+    image_alt_short: ImageAltShort
+    cjk_latin_spacing: bool
+    directive_misplaced: bool
+    paragraph_multiline: bool
+    frontmatter_invalid: bool
+    frontmatter_dialect: FrontmatterDialect
+    frontmatter_missing_key: FrontmatterMissingKey
+    required_title: RequiredTitleRule
+    encoding_mismatch: EncodingMismatch
+    line_ending_mismatch: LineEndingMismatch
+    read_encodings: list[str]
 
 
 @dataclass
@@ -263,23 +295,6 @@ class FormatConfig:
 
 
 @dataclass
-class FrontmatterConfig:
-    """Frontmatter content rules.
-
-    ``format`` is the dialect a project's frontmatter blocks are written in
-    (``yaml`` | ``toml`` | ``json``). A block written in another dialect —
-    TOML bodies under ``---``, an ``+++`` block in a YAML project — is
-    detected and flagged; ``mdc format`` rewrites it in the project's
-    dialect.
-    """
-
-    format: str = _default("content.frontmatter", "format")
-    required: list[str] = field(
-        default_factory=partial(_default, "content.frontmatter", "required")
-    )
-
-
-@dataclass
 class RequiredTitle:
     """One heading text every document must carry, with optional shape rules.
 
@@ -294,8 +309,8 @@ class RequiredTitle:
 
 @dataclass(frozen=True)
 class ForbiddenWordGroup:
-    """One ``forbidden_words`` entry: words, patterns, and language entries
-    sharing a scope and a message.
+    """One entry of ``forbidden_word.ban``: words, patterns, and language
+    entries sharing a scope and a message.
 
     ``title`` bans the group only inside the sections under a heading with
     that text (nested deeper sections included, every heading sharing the
@@ -313,77 +328,6 @@ class ForbiddenWordGroup:
     languages: tuple[LanguageEntry, ...] = ()
     title: str | None = None
     message: str | None = None
-
-
-@dataclass
-class ContentConfig:
-    """Content rules markdownlint does not cover.
-
-    ``encoding`` and ``line_ending`` are the project's storage conventions:
-    the encoding every document is stored in (any Python text encoding,
-    ``utf-16-le-bom`` naming the marked form) and the line ending every
-    document is written with, or :data:`ANY_VALUE` (the default) — any
-    storage is accepted and the two rules report nothing. The keys are
-    the check's: whether ``mdc format`` converts a file the rule reports
-    is ``[format]``'s decision (``not_format``), on by default.
-    ``read_encodings`` names the codecs a file without a byte-order mark
-    is tried with, in order — how md-check reads, independent of what it
-    expects (``encoding``) — so a legacy directory can be read (``["utf-8",
-    "gbk"]``) and, under a convention, converted.
-    """
-
-    forbidden_words: list[ForbiddenWordGroup] = field(
-        default_factory=partial(_default, "content", "forbidden_words")
-    )
-    alt_min_length: int = _default("content", "alt_min_length")
-    cjk_latin_spacing: bool = _default("content", "cjk_latin_spacing")
-    directive_misplaced: bool = _default("content", "directive_misplaced")
-    paragraph_multiline: bool = _default("content", "paragraph_multiline")
-    frontmatter: FrontmatterConfig = field(default_factory=FrontmatterConfig)
-    required_titles: list[RequiredTitle] = field(
-        default_factory=partial(_default, "content", "required_titles")
-    )
-    encoding: str = _default("content", "encoding")
-    line_ending: str = _default("content", "line_ending")
-    read_encodings: list[str] = field(
-        default_factory=partial(_default, "content", "read_encodings")
-    )
-
-
-@dataclass
-class ContentOverrides:
-    """Per-file content settings; every field left None keeps the global value.
-
-    ``[per-file."<glob>".content]`` produces one of these.
-    """
-
-    forbidden_words: list[ForbiddenWordGroup] | None = None
-    alt_min_length: int | None = None
-    cjk_latin_spacing: bool | None = None
-    directive_misplaced: bool | None = None
-    paragraph_multiline: bool | None = None
-    frontmatter_format: str | None = None
-    frontmatter_required: list[str] | None = None
-    required_titles: list[RequiredTitle] | None = None
-    encoding: str | None = None
-    line_ending: str | None = None
-    read_encodings: list[str] | None = None
-
-    def merged(self, later: ContentOverrides) -> ContentOverrides:
-        """Overlay another section's table onto this one."""
-        return ContentOverrides(
-            forbidden_words=_last_set(self.forbidden_words, later.forbidden_words),
-            alt_min_length=_last_set(self.alt_min_length, later.alt_min_length),
-            cjk_latin_spacing=_last_set(self.cjk_latin_spacing, later.cjk_latin_spacing),
-            directive_misplaced=_last_set(self.directive_misplaced, later.directive_misplaced),
-            paragraph_multiline=_last_set(self.paragraph_multiline, later.paragraph_multiline),
-            frontmatter_format=_last_set(self.frontmatter_format, later.frontmatter_format),
-            frontmatter_required=_last_set(self.frontmatter_required, later.frontmatter_required),
-            required_titles=_last_set(self.required_titles, later.required_titles),
-            encoding=_last_set(self.encoding, later.encoding),
-            line_ending=_last_set(self.line_ending, later.line_ending),
-            read_encodings=_last_set(self.read_encodings, later.read_encodings),
-        )
 
 
 @dataclass
@@ -453,16 +397,6 @@ class LintOverrides:
     ignore: list[str] = field(default_factory=list)
     severity: dict[str, str] = field(default_factory=dict)
 
-    def merged(self, later: LintOverrides) -> LintOverrides:
-        """Overlay another section's table onto this one."""
-        severity = dict(self.severity)
-        severity.update(later.severity)
-        return LintOverrides(
-            select=_last_set(self.select, later.select),
-            ignore=[*self.ignore, *later.ignore],
-            severity=severity,
-        )
-
 
 @dataclass
 class MarkdownlintOverrides:
@@ -478,39 +412,44 @@ class MarkdownlintOverrides:
 
 @dataclass
 class PerFileRules:
-    """One ``[per-file."<glob>"]`` section's settings tables.
+    """One ``[per-file."<glob>"]`` section's tables, as each was read.
 
-    Each area a section carries is parsed with the same table of keys and
-    validators as its ``[global.<area>]`` counterpart. Sections apply
-    cumulatively: every section whose glob matches a file contributes, and
-    a later section's set field replaces an earlier one's — ``ignore``
-    patterns accumulate.
+    ``render``, ``reference``, and ``content`` hold the keys the section
+    wrote, as trees (a rule's: ``enabled`` and the options it names); the
+    table's defaults fill what it left out when a file's effective settings
+    are composed (:func:`merged`). ``lint`` and ``markdownlint`` are read
+    into their own classes. Sections apply cumulatively: every section whose
+    glob matches a file contributes, a later one onto what the earlier ones
+    left.
     """
 
-    render: RenderOverrides | None = None
-    reference: ReferenceOverrides | None = None
-    content: ContentOverrides | None = None
+    render: dict | None = None
+    reference: dict | None = None
+    content: dict | None = None
     lint: LintOverrides | None = None
     markdownlint: MarkdownlintOverrides | None = None
 
 
 @dataclass
 class Config:
-    """Fully-resolved configuration.
+    """The configuration as the file wrote it.
 
     ``source`` is the config file these settings came from (None when
     md-check fell back to built-in defaults). It anchors the paths and globs
     a config file carries, and the markdownlint shim's module-resolution
-    anchor directory.
+    anchor directory. ``render``, ``reference``, and ``content`` hold the
+    keys ``[global.<area>]`` wrote, as trees; a file's effective settings are
+    composed from them, the table's defaults, and the per-file sections
+    (:func:`merged`).
     """
 
     source: Path | None = None
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     format: FormatConfig = field(default_factory=FormatConfig)
     files: FilesConfig = field(default_factory=FilesConfig)
-    render: RenderConfig = field(default_factory=RenderConfig)
-    reference: ReferenceConfig = field(default_factory=ReferenceConfig)
-    content: ContentConfig = field(default_factory=ContentConfig)
+    render: dict = field(default_factory=dict)
+    reference: dict = field(default_factory=dict)
+    content: dict = field(default_factory=dict)
     lint: LintConfig = field(default_factory=LintConfig)
     markdownlint: MarkdownlintConfig = field(default_factory=MarkdownlintConfig)
     per_file: dict[str, PerFileRules] = field(default_factory=dict)
@@ -652,92 +591,84 @@ def markdownlint_layers(config: Config, file: str) -> list[MarkdownlintLayer]:
     return layers
 
 
-def effective_render(config: Config, file: str) -> RenderConfig:
+def merged(config: Config, area: str, file: str) -> dict:
+    """The settings one file runs under in one area, as a tree.
+
+    The tree starts from the table's defaults, then takes what
+    ``[global.<area>]`` writes, then what each ``[per-file."<glob>".<area>]``
+    table whose glob selects the file writes, in the order the sections
+    appear in the configuration file — the global table is the earliest
+    writer, a later writer acts on what the earlier ones left, exactly as a
+    per-file table acts on the global one (:func:`_overlay`).
+    """
+    tree = _overlay(schema.defaults(area), getattr(config, area))
+    for _, entry in matching_sections(file, config.per_file):
+        written = getattr(entry, area)
+        if written is not None:
+            tree = _overlay(tree, written)
+    return tree
+
+
+def _overlay(earlier: dict, later: dict) -> dict:
+    """The later writer's table applied onto the earlier one's: each key the
+    later one writes replaces the earlier value there — a table field by
+    field, so an option or a state left out keeps its value."""
+    result = dict(earlier)
+    for name, value in later.items():
+        old = result.get(name)
+        result[name] = (
+            _overlay(old, value) if isinstance(old, dict) and isinstance(value, dict) else value
+        )
+    return result
+
+
+def effective_render(config: Config, file: str) -> RenderSettings:
     """The render settings one file runs under."""
-    result = RenderConfig(
-        math_engine=config.render.math_engine,
-        mermaid_engine=config.render.mermaid_engine,
-        latex_delimiters=config.render.latex_delimiters,
-        math_allow_space=config.render.math_allow_space,
-        math_allow_digits=config.render.math_allow_digits,
-        math_inline_double_dollar=config.render.math_inline_double_dollar,
+    tree = merged(config, "render", file)
+    return RenderSettings(
+        fence_unclosed=tree["fence_unclosed"]["enabled"],
+        math_adjacency=tree["math_adjacency"]["enabled"],
+        math_delimiters=tree["math_delimiters"]["enabled"],
+        latex_delimiters=LatexDelimiters(**tree["latex_delimiters"]),
+        math_invalid=tree["math_invalid"]["enabled"],
+        mermaid_invalid=tree["mermaid_invalid"]["enabled"],
+        dollar_math=DollarMath(
+            allow_space=tree["dollar_math"]["allow_space"],
+            allow_digits=tree["dollar_math"]["allow_digits"],
+            double_display=tree["dollar_math"]["inline_double_dollar"] == "display",
+        ),
     )
-    merged = RenderOverrides()
-    for _, entry in matching_sections(file, config.per_file):
-        if entry.render is not None:
-            merged = merged.merged(entry.render)
-    if merged.math_engine is not None:
-        result.math_engine = merged.math_engine
-    if merged.mermaid_engine is not None:
-        result.mermaid_engine = merged.mermaid_engine
-    if merged.latex_delimiters is not None:
-        result.latex_delimiters = merged.latex_delimiters
-    if merged.math_allow_space is not None:
-        result.math_allow_space = merged.math_allow_space
-    if merged.math_allow_digits is not None:
-        result.math_allow_digits = merged.math_allow_digits
-    if merged.math_inline_double_dollar is not None:
-        result.math_inline_double_dollar = merged.math_inline_double_dollar
-    return result
 
 
-def effective_reference(config: Config, file: str) -> ReferenceConfig:
+def effective_reference(config: Config, file: str) -> ReferenceSettings:
     """The reference settings one file runs under."""
-    result = ReferenceConfig(url_check=config.reference.url_check, url=UrlConfig())
-    result.url.timeout_ms = config.reference.url.timeout_ms
-    result.url.methods = list(config.reference.url.methods)
-    merged = ReferenceOverrides()
-    for _, entry in matching_sections(file, config.per_file):
-        if entry.reference is not None:
-            merged = merged.merged(entry.reference)
-    if merged.url_check is not None:
-        result.url_check = merged.url_check
-    if merged.url.timeout_ms is not None:
-        result.url.timeout_ms = merged.url.timeout_ms
-    if merged.url.methods is not None:
-        result.url.methods = merged.url.methods
-    return result
+    tree = merged(config, "reference", file)
+    return ReferenceSettings(
+        link_missing=tree["link_missing"]["enabled"],
+        anchor_missing=tree["anchor_missing"]["enabled"],
+        slug_collision=tree["slug_collision"]["enabled"],
+        path_case_mismatch=tree["path_case_mismatch"]["enabled"],
+        url_unreachable=UrlUnreachable(**tree["url_unreachable"]),
+        mailto_invalid=tree["mailto_invalid"]["enabled"],
+    )
 
 
-def effective_content(config: Config, file: str) -> ContentConfig:
-    """The content rules one file runs under."""
-    merged = ContentOverrides()
-    for _, entry in matching_sections(file, config.per_file):
-        if entry.content is not None:
-            merged = merged.merged(entry.content)
-    base = config.content
-    return ContentConfig(
-        forbidden_words=base.forbidden_words
-        if merged.forbidden_words is None
-        else merged.forbidden_words,
-        alt_min_length=base.alt_min_length
-        if merged.alt_min_length is None
-        else merged.alt_min_length,
-        cjk_latin_spacing=base.cjk_latin_spacing
-        if merged.cjk_latin_spacing is None
-        else merged.cjk_latin_spacing,
-        directive_misplaced=base.directive_misplaced
-        if merged.directive_misplaced is None
-        else merged.directive_misplaced,
-        paragraph_multiline=base.paragraph_multiline
-        if merged.paragraph_multiline is None
-        else merged.paragraph_multiline,
-        frontmatter=FrontmatterConfig(
-            format=base.frontmatter.format
-            if merged.frontmatter_format is None
-            else merged.frontmatter_format,
-            required=base.frontmatter.required
-            if merged.frontmatter_required is None
-            else merged.frontmatter_required,
-        ),
-        required_titles=base.required_titles
-        if merged.required_titles is None
-        else merged.required_titles,
-        encoding=base.encoding if merged.encoding is None else merged.encoding,
-        line_ending=base.line_ending if merged.line_ending is None else merged.line_ending,
-        read_encodings=list(
-            base.read_encodings if merged.read_encodings is None else merged.read_encodings
-        ),
+def effective_content(config: Config, file: str) -> ContentSettings:
+    """The content settings one file runs under."""
+    tree = merged(config, "content", file)
+    return ContentSettings(
+        forbidden_word=ForbiddenWord(**tree["forbidden_word"]),
+        image_alt_short=ImageAltShort(**tree["image_alt_short"]),
+        cjk_latin_spacing=tree["cjk_latin_spacing"]["enabled"],
+        directive_misplaced=tree["directive_misplaced"]["enabled"],
+        paragraph_multiline=tree["paragraph_multiline"]["enabled"],
+        frontmatter_invalid=tree["frontmatter_invalid"]["enabled"],
+        frontmatter_dialect=FrontmatterDialect(**tree["frontmatter_dialect"]),
+        frontmatter_missing_key=FrontmatterMissingKey(**tree["frontmatter_missing_key"]),
+        required_title=RequiredTitleRule(**tree["required_title"]),
+        encoding_mismatch=EncodingMismatch(**tree["encoding_mismatch"]),
+        line_ending_mismatch=LineEndingMismatch(**tree["line_ending_mismatch"]),
+        read_encodings=list(tree["read_encodings"]),
     )
 
 
@@ -810,15 +741,9 @@ def _build(path: Path, raw: dict) -> Config:
         )
         raise ConfigError(msg)
     _apply(config.files, _read(path, global_table, "files"))
-    _apply(config.render, _read(path, global_table, "render"))
-    reference = _read(path, global_table, "reference")
-    _apply(config.reference, {name: value for name, value in reference.items() if name != "url"})
-    _apply(config.reference.url, reference.get("url", {}))
-    content = _read(path, global_table, "content")
-    _apply(
-        config.content, {name: value for name, value in content.items() if name != "frontmatter"}
-    )
-    _apply(config.content.frontmatter, content.get("frontmatter", {}))
+    config.render = _read(path, global_table, "render")
+    config.reference = _read(path, global_table, "reference")
+    config.content = _read(path, global_table, "content")
     _apply(config.lint, _read(path, global_table, "lint", has_custom=has_custom))
     _apply_markdownlint(
         config.markdownlint, _read(path, global_table, "markdownlint", has_custom=has_custom)
@@ -1064,18 +989,60 @@ def _parse_methods(path: Path, table: dict, section: Section, key: Key, where: s
     return values
 
 
-def _parse_table(
-    path: Path, table: dict, section: Section, key: Key, where: str
-) -> dict[str, object]:
-    """A sub-table: its own keys read through the configuration table."""
-    child = f"{section.path}.{key.name}"
-    return _read(path, table, child, f"{where}.{key.name}")
+def _parse_rule(path: Path, table: dict, section: Section, key: Key, where: str) -> dict:
+    """A rule's setting: ``true``, ``false``, or a table of ``enabled`` and the
+    rule's options — each option read by the parser its kind names, as a
+    plain key of the section is."""
+    return _parse_setting(path, table, section, key, where, rule=True)
+
+
+def _parse_table(path: Path, table: dict, section: Section, key: Key, where: str) -> dict:
+    """A table key's setting: its own keys, each read as a plain key of the
+    section is."""
+    return _parse_setting(path, table, section, key, where, rule=False)
+
+
+def _parse_setting(
+    path: Path, table: dict, section: Section, key: Key, where: str, *, rule: bool
+) -> dict:
+    """One structured key of a section, as the tree a file's effective
+    settings are composed from: ``enabled`` when the rule's state is written,
+    and each option the file names."""
+    value = table[key.name]
+    at = f"{where}.{key.name}"
+    if not rule:
+        takes = "a table"
+    elif key.options:
+        takes = "true, false, or a table of enabled and the rule's options"
+    else:
+        takes = "true or false"
+    if rule and isinstance(value, bool):
+        return {"enabled": value}
+    if not isinstance(value, dict):
+        msg = f"{path}: {at}: must be {takes}, not {with_article(_json_kind(value))}"
+        raise ConfigError(msg)
+    names = [*(("enabled",) if rule else ()), *(option.name for option in key.options)]
+    unknown = sorted(set(value) - set(names))
+    if unknown:
+        msg = f"{path}: {at}: unknown keys {unknown} (allowed: {', '.join(sorted(names))})"
+        raise ConfigError(msg)
+    setting: dict = {}
+    if rule and "enabled" in value:
+        if not isinstance(value["enabled"], bool):
+            msg = f"{path}: {at}.enabled must be a boolean"
+            raise ConfigError(msg)
+        setting["enabled"] = value["enabled"]
+    for option in key.options:
+        if option.name in value:
+            setting[option.name] = PARSERS[option.kind](path, value, section, option, at)
+    return setting
 
 
 def _parse_forbidden_words(
     path: Path, table: dict, section: Section, key: Key, where: str
 ) -> list[ForbiddenWordGroup]:
-    """Parse a ``forbidden_words`` list of plain words and group tables.
+    """Parse the ``ban`` option of ``forbidden_word``: a list of plain words
+    and group tables.
 
     A plain string is one globally banned word with the default message; a
     table is a group of words and patterns sharing an optional ``title``
@@ -1101,7 +1068,7 @@ def _parse_forbidden_words(
 
 
 def _forbidden_word_group(path: Path, entry: dict, at: str) -> ForbiddenWordGroup:
-    """Parse one ``forbidden_words`` table entry.
+    """Parse one group table of the ``ban`` option of ``forbidden_word``.
 
     ``words``, ``re``, and ``languages`` are optional non-empty lists —
     at least one must be present; ``title`` scopes the ban to the sections
@@ -1135,8 +1102,8 @@ def _forbidden_word_group(path: Path, entry: dict, at: str) -> ForbiddenWordGrou
 
 
 def _optional_string_list(path: Path, entry: dict, name: str, at: str) -> list[str]:
-    """An optional list of a ``forbidden_words`` group: absent is empty;
-    present, it is a non-empty list of strings."""
+    """An optional list of one ``ban`` group: absent is empty; present, it
+    is a non-empty list of strings."""
     values = entry.get(name, [])
     if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
         raise ConfigError(f"{path}: {at}.{name} must be a list of strings")
@@ -1189,7 +1156,8 @@ def _regex(path: Path, pattern: str, where: str) -> str:
 def _parse_required_titles(
     path: Path, table: dict, section: Section, key: Key, where: str
 ) -> list[RequiredTitle]:
-    """Parse and validate a required_titles array of tables."""
+    """Parse and validate the ``headings`` option of ``required_title``: an
+    array of tables."""
     raw = table[key.name]
     if not isinstance(raw, list) or not all(isinstance(entry, dict) for entry in raw):
         raise ConfigError(
@@ -1528,6 +1496,7 @@ PARSERS: dict[str, _Parse] = {
     "rule-patterns": _parse_rule_patterns,
     "severity": _parse_severity,
     "methods": _parse_methods,
+    "rule": _parse_rule,
     "table": _parse_table,
     "forbidden-words": _parse_forbidden_words,
     "required-titles": _parse_required_titles,
@@ -1619,21 +1588,9 @@ def _per_file_section(path: Path, glob: str, entry: object, has_custom: bool) ->
             f"(allowed: {', '.join(sorted(PER_FILE_SECTION_NAMES))})"
         )
     rules = PerFileRules()
-    if "render" in entry:
-        rules.render = RenderOverrides(**_read(path, entry, "render", f"{where}.render"))
-    if "reference" in entry:
-        values = _read(path, entry, "reference", f"{where}.reference")
-        rules.reference = ReferenceOverrides(
-            url_check=values.get("url_check"), url=UrlOverrides(**values.get("url", {}))
-        )
-    if "content" in entry:
-        values = _read(path, entry, "content", f"{where}.content")
-        frontmatter = values.pop("frontmatter", {})
-        rules.content = ContentOverrides(
-            **values,
-            frontmatter_format=frontmatter.get("format"),
-            frontmatter_required=frontmatter.get("required"),
-        )
+    for area in ("render", "reference", "content"):
+        if area in entry:
+            setattr(rules, area, _read(path, entry, area, f"{where}.{area}"))
     if "lint" in entry:
         values = _read(path, entry, "lint", f"{where}.lint")
         rules.lint = LintOverrides(
@@ -1648,11 +1605,6 @@ def _per_file_section(path: Path, glob: str, entry: object, has_custom: bool) ->
             )
         )
     return rules
-
-
-def _last_set(earlier: object, later: object) -> object:
-    """The later value when set, else the earlier one."""
-    return later if later is not None else earlier
 
 
 def _table(path: Path, parent: dict, name: str, section: str = "") -> dict:

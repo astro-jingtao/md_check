@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import sys
 
-from md_check import __version__
+from md_check import __version__, schema
 from md_check.config import (
     Config,
     ConfigError,
@@ -192,7 +192,7 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
     documents = [
         Document(
             path,
-            math=effective_render(config, str(path)).dollar_math(),
+            math=effective_render(config, str(path)).dollar_math,
             read_encodings=effective_content(config, str(path)).read_encodings,
         )
         for path in discover(paths, config.files.exclude)
@@ -289,20 +289,35 @@ def _ensure_runtimes(
     if _markdownlint_wanted(config, layers):
         wanted.append("markdownlint")
     if "render" in layers:
-        if config.render.math_engine or any(
-            entry.render is not None and entry.render.math_engine
-            for entry in config.per_file.values()
-        ):
+        if _rule_on_somewhere(config, "render", "math_invalid"):
             wanted.append("katex")
-        if config.render.mermaid_engine or any(
-            entry.render is not None and entry.render.mermaid_engine
-            for entry in config.per_file.values()
-        ):
+        if _rule_on_somewhere(config, "render", "mermaid_invalid"):
             wanted.append("mermaid")
     runtimes: dict[str, Path] = {}
     for tool_id in wanted:
         runtimes[tool_id] = ensure(tool_id, root, config.runtime, notify)
     return runtimes
+
+
+def _rule_on_somewhere(config: Config, area: str, key: str) -> bool:
+    """Whether the own rule configured by ``key`` under ``[global.<area>]``
+    is on for any file: on by default, off when the global table turns it
+    off and no ``[per-file]`` table turns it back on."""
+    default = schema.defaults(area)[key]["enabled"]
+
+    def written(tree: dict | None) -> bool | None:
+        if tree is None or key not in tree:
+            return None
+        setting = tree[key]
+        return setting if isinstance(setting, bool) else setting.get("enabled")
+
+    overall = written(getattr(config, area))
+    if overall is None:
+        overall = default
+    return overall or any(
+        state is True
+        for state in (written(getattr(entry, area)) for entry in config.per_file.values())
+    )
 
 
 def _providers(config: Config, layers: set[str]) -> list[base.Provider]:
