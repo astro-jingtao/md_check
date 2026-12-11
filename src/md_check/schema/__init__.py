@@ -1,13 +1,15 @@
 """The configuration table: every key ``.md-check.toml`` accepts, its default, its allowed values, and its notes.
 
-The table is data, kept in two files next to this module and read here when
-the package is imported — nothing is spelled in Python — and the two are one
-table in memory: ``keys.toml`` is md-check's own part, one section per table
-of the configuration file; ``markdownlint.toml`` is the part exported from
-markdownlint (its rules, their aliases and tags, and every option each rule
-takes — :mod:`md_check.schema.__main__` regenerates it from the library's own
-configuration schema at the pinned version), the vocabulary of the
-``[global.markdownlint]`` section. This module parses no configuration:
+The table is data, kept in two YAML files next to this module and read here
+when the package is imported — nothing is spelled in Python — and the two
+are one table in memory: ``keys.yaml`` is md-check's own part, one entry per
+table of the configuration file, every key gathered under its own name with
+its default, its allowed values, and its notes; ``markdownlint.yaml`` is the
+part exported from markdownlint (its rules, their aliases and tags, and
+every option each rule takes — :mod:`md_check.schema.__main__` regenerates
+it from the library's own configuration schema at the pinned version), the
+vocabulary of the ``[global.markdownlint]`` section. Both are read with
+:func:`load_table`, which refuses a repeated key. This module parses no configuration:
 :mod:`md_check.config` reads a config file through the table — a key that is
 present is validated by the parser its ``kind`` names and used, a key that is
 absent takes the ``default`` the table states, and a key the table does not
@@ -23,8 +25,9 @@ from dataclasses import dataclass
 from functools import partial
 from importlib.resources import files
 import re
-import tomllib
 from typing import Any
+
+import yaml
 
 from md_check.util import with_article
 
@@ -48,6 +51,8 @@ __all__ = [
     "Section",
     "Value",
     "default",
+    "dump_table",
+    "load_table",
     "render_block",
     "render_defaults",
     "render_keys",
@@ -68,8 +73,54 @@ ANY = "*"
 GIT = "git"
 
 #: The two data files of the table, inside the package.
-KEYS_FILE = "keys.toml"
-MARKDOWNLINT_FILE = "markdownlint.toml"
+KEYS_FILE = "keys.yaml"
+MARKDOWNLINT_FILE = "markdownlint.yaml"
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """The safe loader with one refusal added: a mapping key that repeats.
+    ``yaml.safe_load`` keeps the last of two equal keys and says nothing — in
+    a table of names, that would drop an entry silently."""
+
+
+def _construct_mapping(loader: yaml.SafeLoader, node: yaml.Node, deep: bool = False) -> dict:
+    mapping: dict = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in mapping:
+            problem = f"found duplicate key {key!r}"
+            raise yaml.constructor.ConstructorError(None, None, problem, key_node.start_mark)
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+_StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
+
+
+class _Dumper(yaml.SafeDumper):
+    """The safe dumper with its block sequences indented under their key."""
+
+    def increase_indent(self, flow: bool = False, indentless: bool = False) -> None:
+        super().increase_indent(flow, False)
+
+
+def load_table(text: str) -> object:
+    """One data file of the table, parsed; a repeated key stops the import."""
+    return yaml.load(text, Loader=_StrictLoader)
+
+
+def dump_table(data: object) -> str:
+    """``data`` as the text of a data file of the table: block style, keys in
+    insertion order, no line broken."""
+    return yaml.dump(
+        data,
+        Dumper=_Dumper,
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+        width=10000,
+    )
+
 
 #: The layer markdownlint's rules form: their ids read ``markdownlint.MD###``.
 MARKDOWNLINT_LAYER = "markdownlint"
@@ -185,7 +236,7 @@ class Rule:
 
 def _read_table(name: str) -> dict:
     """One data file of the table, parsed."""
-    return tomllib.loads(files(__package__).joinpath(name).read_text(encoding="utf-8"))
+    return load_table(files(__package__).joinpath(name).read_text(encoding="utf-8"))
 
 
 def _fields(row: dict, allowed: tuple[str, ...], where: str, file: str = KEYS_FILE) -> dict:

@@ -9,6 +9,7 @@ import pkgutil
 import re
 
 import pytest
+import yaml
 
 from md_check import providers, schema
 from md_check.config import ANY_VALUE, PARSERS, Config, load_config
@@ -42,8 +43,16 @@ def _flatten(section: str, prefix: str = ""):
 
 
 class TestConfigurationTable:
+    def test_a_repeated_key_in_a_data_file_is_refused(self):
+        # A plain YAML loader keeps the last of two equal keys and says
+        # nothing; in a table of names that would drop an entry silently.
+        with pytest.raises(yaml.YAMLError, match="found duplicate key 'auto_download'"):
+            schema.load_table("auto_download: true\nauto_download: false\n")
+        with pytest.raises(yaml.YAMLError, match=r"found duplicate key 'kind'"):
+            schema.load_table("keys:\n  - name: a\n    kind: bool\n    kind: str\n")
+
     def test_the_table_is_data_read_at_import(self, tmp_path, monkeypatch):
-        # The table is not spelled in Python: schema reads keys.toml from the
+        # The table is not spelled in Python: schema reads keys.yaml from the
         # package, and a hand edit of that file that adds or misspells a
         # field, or names a shared value list that does not exist, is an
         # error naming the place.
