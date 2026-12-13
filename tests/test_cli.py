@@ -369,6 +369,44 @@ class TestPerFileRules:
         assert expected in captured.err
         assert expected in json.loads(captured.out)["messages"]
 
+    def test_own_rule_options_while_off_warn_once_in_check_and_format(self, tmp_path, capsys):
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        a = docs / "a.md"
+        b = docs / "b.md"
+        a.write_bytes(b"# A\r\n")
+        b.write_bytes(b"# B\r\n")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            TOOLS_OFF
+            + "\n[global.content]\nline_ending_mismatch = false\n"
+            + '[per-file."*docs/*.md".content]\nline_ending_mismatch = { expected = "lf" }\n',
+            encoding="utf-8",
+        )
+        expected = (
+            'warning: [per-file."*docs/*.md".content]: line_ending_mismatch is given options '
+            "but stays off — [global.content] turns it off (line_ending_mismatch = false); "
+            "add enabled = true to its table, or drop the options"
+        )
+        code = main(["check", "--json", "--config", str(config), str(a), str(b)])
+        captured = capsys.readouterr()
+        assert code == 0
+        payload = json.loads(captured.out)
+        assert payload["findings"] == []
+        assert payload["messages"] == [expected]
+        assert captured.err.count(expected) == 1
+        # Suppressed when the layer is excluded from the run.
+        code = main(["check", "--no-content", "--config", str(config), str(a)])
+        assert (code, capsys.readouterr().err) == (0, "")
+        # The format flow reports the same warning and leaves the rule off.
+        code = main(["format", "--check", "--json", "--config", str(config), str(a), str(b)])
+        captured = capsys.readouterr()
+        assert code == 0
+        payload = json.loads(captured.out)
+        assert payload["changed"] == []
+        assert payload["messages"] == [expected]
+        assert captured.err.count(expected) == 1
+
 
 class TestNoDegradationContract:
     def test_markdownlint_missing_without_download_exits_two(self, tmp_path, capsys, monkeypatch):

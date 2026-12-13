@@ -22,6 +22,7 @@ from md_check.config import (
     MarkdownlintConfig,
     MarkdownlintLayer,
     MarkdownlintOverrides,
+    OptionsWhileOff,
     PerFileRules,
     RequiredTitle,
     RequiredTitleRule,
@@ -37,6 +38,7 @@ from md_check.config import (
     markdownlint_tables,
     merged,
     merged_global,
+    own_options_while_off,
 )
 from md_check.document.scan import DollarMath
 from md_check.finding import Finding, Severity
@@ -1905,6 +1907,84 @@ class TestDuplicateWarnings:
         )
         assert "[global.content] forbidden_word.ban[2].languages: 'en' duplicates 'EN'" in joined
         assert "[global.markdownlint] extends: './a.json' duplicates 'a.json'" in joined
+
+
+class TestOwnOptionsWhileOff:
+    """Own rules follow the same conservative state machine as markdownlint:
+    a settings table without ``enabled`` leaves an off rule off and reports
+    its unused options."""
+
+    def test_per_file_options_on_a_rule_turned_off_globally_warn(self, tmp_path):
+        config = load(
+            tmp_path,
+            "[global.reference]\nurl_unreachable = false\n"
+            '[per-file."docs/*.md".reference]\nurl_unreachable = { timeout_ms = 5000 }\n',
+        )
+        assert own_options_while_off(config, "README.md") == []
+        assert own_options_while_off(config, "docs/a.md") == [
+            OptionsWhileOff(
+                "url_unreachable",
+                '[per-file."docs/*.md".reference]',
+                "[global.reference]",
+                "url_unreachable = false",
+            )
+        ]
+        assert own_options_while_off(config, "docs/a.md")[0].message() == (
+            'warning: [per-file."docs/*.md".reference]: url_unreachable is given options but '
+            "stays off — [global.reference] turns it off (url_unreachable = false); "
+            "add enabled = true to its table, or drop the options"
+        )
+        enabled = load(
+            tmp_path,
+            "[global.reference]\nurl_unreachable = false\n"
+            '[per-file."docs/*.md".reference]\n'
+            "url_unreachable = { enabled = true, timeout_ms = 5000 }\n",
+        )
+        assert own_options_while_off(enabled, "docs/a.md") == []
+
+    def test_explicit_enabled_false_with_options_cites_table_form_when_later_options_follow(
+        self, tmp_path
+    ):
+        config = load(
+            tmp_path,
+            "[global.reference]\nurl_unreachable = { enabled = false, timeout_ms = 2000 }\n"
+            '[per-file."docs/*.md".reference]\nurl_unreachable = { methods = ["get"] }\n',
+        )
+        assert own_options_while_off(config, "README.md") == []
+        assert own_options_while_off(config, "docs/a.md") == [
+            OptionsWhileOff(
+                "url_unreachable",
+                '[per-file."docs/*.md".reference]',
+                "[global.reference]",
+                "url_unreachable = { enabled = false }",
+            )
+        ]
+
+    def test_overlapping_per_file_tables_track_turn_off_and_re_enable(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[per-file."docs/*.md".content]\nforbidden_word = false\n'
+            '[per-file."docs/api/*.md".content]\nforbidden_word = { ban = { add = ["WIP"] } }\n'
+            '[per-file."docs/api/live/*.md".content]\nforbidden_word = true\n',
+        )
+        assert own_options_while_off(config, "docs/guide.md") == []
+        assert own_options_while_off(config, "docs/api/a.md") == [
+            OptionsWhileOff(
+                "forbidden_word",
+                '[per-file."docs/api/*.md".content]',
+                '[per-file."docs/*.md".content]',
+                "forbidden_word = false",
+            )
+        ]
+        assert own_options_while_off(config, "docs/api/live/a.md") == []
+
+    def test_options_given_while_on_and_turned_off_later_stay_silent(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[global.content]\nline_ending_mismatch = { expected = "lf" }\n'
+            '[per-file."docs/*.md".content]\nline_ending_mismatch = false\n',
+        )
+        assert own_options_while_off(config, "docs/a.md") == []
 
     def test_effective_lint_merges_all_channels(self):
         config = Config()

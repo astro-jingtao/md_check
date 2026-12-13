@@ -2,6 +2,8 @@
 
 ## 2026-12-14
 
+- Changed — md-check's own rules report the same "options given while off" warning that markdownlint rules report: when an earlier table turns an own rule off and a later table supplies options without `enabled = true`, the rule stays off and a warning names both tables. The facts section's options-while-off bullet covers both own and markdownlint rules now.
+
 - **BREAKING** — settings consumed by more than one rule stand as independent keys rather than one rule's options: `[global.render] latex_delimiters.mode` (`forbid` | `parse`) is `[global.render] latex_math` (`false` | `true`, default `false`), and `[global.content] frontmatter_dialect.format` (`yaml` | `toml` | `json`) is `[global.content] frontmatter_format` (default `"yaml"`). `latex_delimiters` and `frontmatter_dialect` are plain boolean rule switches (`true` | `false`). The configuration map's `[global.render]`, `[global.content]`, and per-file rows say so.
 
 ## 2026-12-12

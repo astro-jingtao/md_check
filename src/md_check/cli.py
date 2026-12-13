@@ -15,6 +15,7 @@ import sys
 
 from md_check import __version__, schema
 from md_check.config import (
+    OWN_RULE_AREAS,
     Config,
     ConfigError,
     apply_lint_handling,
@@ -24,6 +25,7 @@ from md_check.config import (
     effective_render,
     merged_global,
     overlay,
+    warn_own_options_while_off,
 )
 from md_check.document.directives import apply as apply_directives
 from md_check.document.model import Document, discover
@@ -211,6 +213,12 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
     channel = report_and_notify if args.json else notify
     for warning in config.warnings:
         channel(warning)
+    warn_own_options_while_off(
+        config,
+        (str(doc.path) for doc in documents),
+        channel,
+        areas=tuple(area for area in OWN_RULE_AREAS if area in layers),
+    )
     for doc in documents:
         if (problem := doc.decode_problem()) is not None:
             channel(f"warning: {doc.path} — {problem}; findings on it may be unreliable")

@@ -56,6 +56,7 @@ from md_check.config import (
     effective_render,
     merged,
     merged_global,
+    warn_own_options_while_off,
 )
 from md_check.document.directives import suppression_for
 from md_check.document.git_eol import GitLineEnding
@@ -298,6 +299,9 @@ def run_format(
         )
         for path in discover(paths, config.files.exclude)
     ]
+    warn_own_options_while_off(
+        config, (str(doc.path) for doc in documents), channel, areas=("content",)
+    )
     git_endings = content.git_line_endings(config, documents)
     targets = {
         doc.absolute_path: _Target(

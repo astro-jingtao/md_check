@@ -59,6 +59,7 @@ from md_check.finding import (
     Finding,
     relevel,
     rule_admitted,
+    selection_admits_layer,
 )
 from md_check.languages import LanguageEntry, LanguageSyntaxError, parse_entry
 from md_check.schema import SECTIONS, Key, Option, Rule, Section
@@ -613,7 +614,7 @@ def _merged_value(earlier: object, later: object) -> object:
 class RuleState:
     """One rule's state as the writers of its setting are read in order —
     the fold every rule configuration is resolved by (:mod:`md_check.providers.external.markdownlint`
-    for markdownlint's tables; the own rules' options-while-off report).
+    for markdownlint's tables; :func:`own_options_while_off` for md-check's own rules).
 
     A rule is on until a writer turns it off and stays off until one turns
     it back on explicitly. A writer's value acts by its shape (:meth:`write`):
@@ -700,6 +701,80 @@ class OptionsWhileOff:
             f"{self.cause} turns it off ({self.because}); add enabled = true to its "
             "table, or drop the options"
         )
+
+
+#: The configuration areas whose keys include md-check's own rules, in layer order.
+OWN_RULE_AREAS = ("render", "reference", "content")
+
+
+def own_options_while_off(
+    config: Config, file: str, *, areas: Iterable[str] = OWN_RULE_AREAS
+) -> list[OptionsWhileOff]:
+    """Own rules given options while off for ``file``.
+
+    Each own rule starts from the configuration table's default state and
+    folds ``[global.<area>]`` followed by each matching
+    ``[per-file."<glob>".<area>]`` table through :class:`RuleState` — the
+    same state machine markdownlint's tables use. A settings table without
+    ``enabled`` leaves the rule off and is reported; a later writer turning
+    the rule back on clears the report because those options then run.
+    """
+    unused: list[OptionsWhileOff] = []
+    matched = matching_sections(file, config.per_file)
+    for area in areas:
+        spec = SECTIONS[area]
+        layers: list[tuple[str, dict]] = [(f"[global.{area}]", getattr(config, area))]
+        for glob, entry in matched:
+            written = getattr(entry, area)
+            if written is not None:
+                layers.append((f'[per-file."{glob}".{area}]', written))
+        defaults = schema.defaults(area)
+        for key in spec.keys:
+            if key.kind != "rule":
+                continue
+            default_on = defaults[key.name]["enabled"]
+            state = RuleState(
+                default_on,
+                off_since=None if default_on else ("the default", f"{key.name} = false"),
+            )
+            for where, table in layers:
+                if key.name not in table:
+                    continue
+                written = table[key.name]
+                value = (
+                    written["enabled"]
+                    if isinstance(written, dict) and list(written) == ["enabled"]
+                    else written
+                )
+                state.write(value, where, key.name)
+            if state.given is not None and state.off_since is not None:
+                unused.append(
+                    OptionsWhileOff(key.name, state.given, state.off_since[0], state.off_since[1])
+                )
+    return unused
+
+
+def warn_own_options_while_off(
+    config: Config,
+    files: Iterable[str],
+    notify: Callable[[str], None],
+    *,
+    areas: Iterable[str] = OWN_RULE_AREAS,
+) -> None:
+    """Emit each distinct own-rule options-while-off warning once across ``files``,
+    skipping areas each file's effective selection excludes."""
+    candidates = tuple(areas)
+    warned: set[str] = set()
+    for file in files:
+        lint = effective_lint(config, file)
+        active = tuple(
+            area for area in candidates if selection_admits_layer(lint.select, lint.ignore, area)
+        )
+        for entry in own_options_while_off(config, file, areas=active):
+            text = entry.message()
+            if text not in warned:
+                warned.add(text)
+                notify(text)
 
 
 def effective_render(config: Config, file: str) -> RenderSettings:
