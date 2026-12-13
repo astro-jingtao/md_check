@@ -439,7 +439,7 @@ Lint is md-check's whole check, so this section handles every rule — md-check'
     - `"<rule pattern>" = "error"` — every rule the pattern names fails the run; any error finding makes the exit code 1
     - `"<rule pattern>" = "warn"` — the findings of every rule the pattern names are worth a look; the run still exits 0
     - `"<rule pattern>" = "info"` — the findings of every rule the pattern names are informational
-  - A table: each key is a rule pattern — a rule id, the bare name of one rule, a layer, or `all` — read in the order written and expanded to the rule ids a finding carries, a later key winning for a rule two of them name; there is no `off` value. A custom rule is named by its own id.
+  - A table: each key is a rule pattern — a rule id, the bare name of one rule, a layer, or `all` — read in the order written and expanded to the rule ids a finding carries, a later key winning for a rule two of them name; there is no `off` value. Setting the same specific rule id twice in one table (such as `"markdownlint.MD013"` and `"MD013"`) warns; a broad key (`all` or a layer) followed by a specific rule id is normal and does not. A custom rule is named by its own id.
   - markdownlint findings default to `warn` — a convention violation is not a delivery defect until the project says so; md-check's own rules start at the severity [rules.md](rules.md) states for each.
 
 <!-- /md-check:keys -->

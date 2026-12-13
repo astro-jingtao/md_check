@@ -286,6 +286,8 @@ def run_format(
         notify(message)
 
     channel = report_and_notify if json else notify
+    for warning in config.warnings:
+        channel(warning)
     for warning in dead_would_format(config):
         channel(warning)
     documents = [

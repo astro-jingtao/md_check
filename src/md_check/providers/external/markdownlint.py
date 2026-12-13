@@ -592,9 +592,20 @@ def _config_groups(docs: list[Document], context: CheckContext, fix: bool) -> li
     under the same configuration.
     """
     if context.markdownlint_extends is None:
-        context.markdownlint_extends = _resolve_layers(context.config, context.runtimes)
+        extends_warnings: list[str] = []
+        context.markdownlint_extends = _resolve_layers(
+            context.config, context.runtimes, warnings=extends_warnings
+        )
+        for warning in dict.fromkeys(extends_warnings):
+            context.notify(warning)
     resolved = context.markdownlint_extends
+    first_custom = context.markdownlint_custom_rules is None
     vocabulary = _rule_vocabulary(context)
+    if first_custom and context.markdownlint_custom_rules:
+        for warning in dict.fromkeys(
+            _custom_rule_duplicates(resolved, context.markdownlint_custom_rules)
+        ):
+            context.notify(warning)
     grouped: dict[str, _ConfigGroup] = {}
     for doc in docs:
         layers = _file_layers(context.config, str(doc.path), resolved)
@@ -643,8 +654,39 @@ def _replaces(table: dict) -> bool:
     return "extends" in table and not is_add(table["extends"])
 
 
+def _custom_rule_duplicates(
+    resolved: Mapping[str, list[MarkdownlintLayer]],
+    custom_rules: Sequence[tuple[tuple[str, ...], tuple[str, ...]]],
+) -> list[str]:
+    """Warn when one markdownlint table addresses the same custom rule under
+    two distinct names (its primary name and an alias, or two aliases; pure
+    case variants were already flagged when the table was read)."""
+    by_name = {name.upper(): names[0] for names, _ in custom_rules for name in names}
+    warnings: list[str] = []
+    seen_layers: set[str] = set()
+    for layers in resolved.values():
+        for layer in layers:
+            if layer.name in seen_layers:
+                continue
+            seen_layers.add(layer.name)
+            seen: dict[str, str] = {}
+            for key in layer.table:
+                primary = by_name.get(key.upper())
+                if primary is None:
+                    continue
+                prev = seen.get(primary)
+                if prev is not None and prev.upper() != key.upper():
+                    warnings.append(
+                        f"warning: {layer.name}: {key!r} configures {primary} again "
+                        f"(already configured by {prev!r}) — the later entry wins"
+                    )
+                elif prev is None:
+                    seen[primary] = key
+    return warnings
+
+
 def _resolve_layers(
-    config: Config, runtimes: dict[str, Path]
+    config: Config, runtimes: dict[str, Path], *, warnings: list[str] | None = None
 ) -> dict[str, list[MarkdownlintLayer]]:
     """Every markdownlint table of the configuration with the files it
     extends read, by table name: each extends file's entries as a layer of
@@ -653,7 +695,7 @@ def _resolve_layers(
     """
     tables = markdownlint_tables(config)
     refs = {ref for table in tables for ref in _extends_refs(table.table)}
-    files = _read_extends(refs, runtimes, bool(config.markdownlint.custom_rules))
+    files = _read_extends(refs, runtimes, bool(config.markdownlint.custom_rules), warnings=warnings)
     return {
         table.name: [
             *(layer for ref in _extends_refs(table.table) for layer in files[ref]),
@@ -678,16 +720,22 @@ def _extends_refs(table: dict) -> list[str]:
 @dataclass(frozen=True)
 class _JsoncFile:
     """One extends file as read: its own entries (``extends`` peeled off),
-    the ``extends`` references it names as written, or — for a file that
-    cannot be read, is not JSONC, or holds no object — the problem instead."""
+    the ``extends`` references it names as written, any literal duplicate keys
+    reported by the JSONC parser, or — for a file that cannot be read, is not
+    JSONC, or holds no object — the problem instead."""
 
     table: dict | None = None
     refs: list[object] = field(default_factory=list)
+    duplicates: tuple[str, ...] = ()
     problem: str | None = None
 
 
 def _read_extends(
-    refs: set[str], runtimes: dict[str, Path], has_custom: bool
+    refs: set[str],
+    runtimes: dict[str, Path],
+    has_custom: bool,
+    *,
+    warnings: list[str] | None = None,
 ) -> dict[str, list[MarkdownlintLayer]]:
     """The extends files of a configuration, each as the layers it stands
     for, every entry judged the way the configuration file's entries are
@@ -721,13 +769,20 @@ def _read_extends(
         files[ref] = layers
     for layers in files.values():
         for layer in layers:
-            check_markdownlint_table(Path(layer.name), layer.table, has_custom)
+            layer_path = Path(layer.name)
+            layer_warnings = check_markdownlint_table(layer_path, layer.table, has_custom)
+            if warnings is not None:
+                for key in read[layer_path].duplicates:
+                    warnings.append(
+                        f"warning: {layer.name}: duplicate key {key!r} — the later entry wins"
+                    )
+                warnings.extend(layer_warnings)
     return files
 
 
 def _read_level(
     level: list[Path],
-    parse: Callable[[dict[str, str]], dict[Path, tuple[object, str | None]]],
+    parse: Callable[[dict[str, str]], dict[Path, tuple[object, tuple[str, ...], str | None]]],
     read: dict[Path, _JsoncFile],
 ) -> list[Path]:
     """Read and parse one level of extends files into ``read`` (a file no
@@ -740,8 +795,8 @@ def _read_level(
             texts[str(file)] = file.read_bytes().decode("utf-8", "replace")
         except OSError as err:
             read[file] = _JsoncFile(problem=_unreadable(file, err))
-    for file, (value, problem) in parse(texts).items():
-        read[file] = _jsonc_file(file, value, problem)
+    for file, (value, duplicates, problem) in parse(texts).items():
+        read[file] = _jsonc_file(file, value, duplicates, problem)
     return [
         target
         for file in level
@@ -751,7 +806,9 @@ def _read_level(
     ]
 
 
-def _jsonc_file(file: Path, value: object, problem: str | None) -> _JsoncFile:
+def _jsonc_file(
+    file: Path, value: object, duplicates: tuple[str, ...], problem: str | None
+) -> _JsoncFile:
     """One parsed extends file: its problem, or its own entries (``extends``
     peeled off) with the references it names."""
     if problem is not None:
@@ -761,6 +818,7 @@ def _jsonc_file(file: Path, value: object, problem: str | None) -> _JsoncFile:
     return _JsoncFile(
         table={name: item for name, item in value.items() if name != "extends"},
         refs=[] if "extends" not in value else _flattened(value["extends"]),
+        duplicates=duplicates,
     )
 
 
@@ -813,14 +871,14 @@ def _extend_layers(
 
 def _jsonc_parser(
     package_dir: Path,
-) -> Callable[[dict[str, str]], dict[Path, tuple[object, str | None]]]:
+) -> Callable[[dict[str, str]], dict[Path, tuple[object, tuple[str, ...], str | None]]]:
     """A batched JSONC parser over the parse shim: texts by file name in,
-    each file's parsed value — or its problem line — out. Reading a file,
-    walking a chain, and judging an entry are Python's; the parse is the
-    one step that needs the npm package."""
+    each file's parsed value and literal duplicate keys — or its problem line
+    — out. Reading a file, walking a chain, and judging an entry are Python's;
+    the parse is the one step that needs the npm package."""
     shim = shim_path("jsonc_parse.mjs")
 
-    def parse(texts: dict[str, str]) -> dict[Path, tuple[object, str | None]]:
+    def parse(texts: dict[str, str]) -> dict[Path, tuple[object, tuple[str, ...], str | None]]:
         if not texts:
             return {}
         with scratch_dir() as scratch:
@@ -830,9 +888,9 @@ def _jsonc_parser(
             results = json.loads(run_node([str(shim), str(input_path)], TIMEOUT_S))["results"]
         return {
             Path(name): (
-                (entry["value"], None)
+                (entry["value"], tuple(entry.get("duplicates", ())), None)
                 if entry["ok"]
-                else (None, f"{name}: is not valid JSONC: {entry['error']}")
+                else (None, (), f"{name}: is not valid JSONC: {entry['error']}")
             )
             for name, entry in results.items()
         }

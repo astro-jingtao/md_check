@@ -1778,6 +1778,134 @@ class TestEffectiveSettings:
             True, 10000, ["head", "get"]
         )
 
+
+class TestDuplicateWarnings:
+    """Duplicate configuration entries inside one table or one list surface as
+    warnings at config load; broad-then-specific overrides (all / layer + rule
+    id, tag + rule id) and cross-section overrides (global + per-file) stay silent."""
+
+    def test_severity_warns_when_one_rule_id_is_set_twice(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[global.lint.severity]\n"markdownlint.MD013" = "error"\n"MD013" = "warn"\n'
+            '"reference.anchor-missing" = "error"\n"anchor-missing" = "info"\n'
+            '[per-file."docs/*.md".lint.severity]\n"MD040" = "info"\n"markdownlint.MD040" = "error"\n',
+        )
+        assert config.warnings == [
+            "warning: [global.lint.severity]: 'MD013' sets markdownlint.MD013 again "
+            "(already set by 'markdownlint.MD013') — the later entry wins",
+            "warning: [global.lint.severity]: 'anchor-missing' sets reference.anchor-missing "
+            "again (already set by 'reference.anchor-missing') — the later entry wins",
+            "warning: [per-file.\"docs/*.md\".lint.severity]: 'markdownlint.MD040' sets "
+            "markdownlint.MD040 again (already set by 'MD040') — the later entry wins",
+        ]
+
+    def test_severity_warns_on_layer_with_and_without_dot_but_not_broad_then_specific(
+        self, tmp_path
+    ):
+        clean = load(
+            tmp_path,
+            '[global.lint.severity]\nall = "warn"\ncontent = "info"\n'
+            '"markdownlint.MD013" = "error"\n"anchor-missing" = "error"\n'
+            '[per-file."docs/*.md".lint.severity]\n"MD013" = "info"\n',
+        )
+        assert clean.warnings == []
+        dup_layer = load(
+            tmp_path,
+            '[global.lint.severity]\ncontent = "warn"\n"content." = "error"\n',
+        )
+        assert dup_layer.warnings == [
+            "warning: [global.lint.severity]: 'content.' sets layer content again "
+            "(already set by 'content') — the later entry wins"
+        ]
+
+    def test_rule_pattern_lists_warn_on_literal_and_spelling_duplicates(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[global.lint]\nignore = ["MD013", "MD013", "markdownlint.MD013", "content", "content."]\n'
+            '[per-file."docs/*.md".lint]\n'
+            'ignore = { add = ["anchor-missing", "reference.anchor-missing"] }\n'
+            '[format]\nnot_format = ["MD009", "markdownlint.MD009"]\n',
+        )
+        assert config.warnings == [
+            "warning: [format] not_format: 'markdownlint.MD009' duplicates 'MD009' "
+            "(both name markdownlint.MD009)",
+            "warning: [global.lint] ignore: 'MD013' is listed more than once",
+            "warning: [global.lint] ignore: 'markdownlint.MD013' duplicates 'MD013' "
+            "(both name markdownlint.MD013)",
+            "warning: [global.lint] ignore: 'content.' duplicates 'content' "
+            "(both name layer content)",
+            "warning: [per-file.\"docs/*.md\".lint] ignore: 'reference.anchor-missing' "
+            "duplicates 'anchor-missing' (both name reference.anchor-missing)",
+        ]
+
+    def test_markdownlint_table_warns_on_rule_alias_and_case_duplicates_not_tag_plus_rule(
+        self, tmp_path
+    ):
+        clean = load(
+            tmp_path,
+            "[global.markdownlint]\nwhitespace = false\nMD009 = true\n"
+            '[per-file."docs/*.md".markdownlint]\nMD009 = false\n',
+        )
+        assert clean.warnings == []
+        config = load(
+            tmp_path,
+            "[global.markdownlint]\nMD013 = false\nline-length = { line_length = 100 }\n"
+            "md040 = false\nMD040 = true\nwhitespace = false\nWHITESPACE = true\n",
+        )
+        assert config.warnings == [
+            "warning: [global.markdownlint]: 'line-length' configures MD013 again "
+            "(already configured by 'MD013') — the later entry wins",
+            "warning: [global.markdownlint]: 'MD040' configures MD040 again "
+            "(already configured by 'md040') — the later entry wins",
+            "warning: [global.markdownlint]: 'WHITESPACE' repeats tag 'whitespace' "
+            "— the later entry wins",
+        ]
+        ext_warnings = check_markdownlint_table(
+            tmp_path / "rules.json", {"default": False, "DEFAULT": True}, has_custom=False
+        )
+        assert ext_warnings == [
+            f"warning: {tmp_path / 'rules.json'}: 'DEFAULT' repeats 'default' — the later entry wins"
+        ]
+
+    def test_other_list_keys_warn_on_duplicates(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[global.files]\nexclude = ["inbox", "inbox"]\n'
+            '[global.reference]\nurl_unreachable = { methods = ["head", "head"] }\n'
+            "[global.content]\n"
+            'read_encodings = ["utf-8", "UTF8"]\n'
+            'frontmatter_missing_key = { required = ["title", "title"] }\n'
+            'required_title = { headings = [{ title = "Usage", level = 2 }, { title = "Usage", level = 2 }] }\n'
+            'forbidden_word = { ban = ["TODO", "TODO", { words = ["WIP", "WIP"], re = [\'X\\d\', \'X\\d\'], languages = ["EN", "en"] }] }\n'
+            '[global.markdownlint]\nextends = ["a.json", "./a.json"]\n',
+        )
+        joined = "\n".join(config.warnings)
+        assert "[global.files] exclude: 'inbox' is listed more than once" in joined
+        assert (
+            "[global.reference] url_unreachable.methods: 'head' is listed more than once" in joined
+        )
+        assert (
+            "[global.content] read_encodings: 'UTF8' duplicates 'utf-8' (both name utf-8)" in joined
+        )
+        assert (
+            "[global.content] frontmatter_missing_key.required: 'title' is listed more than once"
+            in joined
+        )
+        assert (
+            "[global.content] required_title.headings: 'Usage' (level 2) is listed more than once"
+            in joined
+        )
+        assert "[global.content] forbidden_word.ban: 'TODO' is listed more than once" in joined
+        assert (
+            "[global.content] forbidden_word.ban[2].words: 'WIP' is listed more than once" in joined
+        )
+        assert (
+            "[global.content] forbidden_word.ban[2].re: 'X\\\\d' is listed more than once" in joined
+        )
+        assert "[global.content] forbidden_word.ban[2].languages: 'en' duplicates 'EN'" in joined
+        assert "[global.markdownlint] extends: './a.json' duplicates 'a.json'" in joined
+
     def test_effective_lint_merges_all_channels(self):
         config = Config()
         config.lint = {"ignore": ["MD024"], "severity": {"markdownlint.MD025": "error"}}

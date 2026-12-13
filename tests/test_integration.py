@@ -1123,6 +1123,29 @@ class TestExtendsFiles:
         assert code == 0
         assert "markdownlint.no-banana" in out
 
+    def test_duplicate_keys_in_extends_and_custom_rule_aliases_warn(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        self.write(tmp_path, "no-banana.mjs", CUSTOM_RULE)
+        self.write(
+            tmp_path,
+            "rules.json",
+            '{"MD040": false, "MD040": true, "MD013": false, "line-length": true}\n',
+        )
+        code, _, err = self.run(
+            '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\n'
+            'extends = "rules.json"\nno-banana = true\nbanana = false\n',
+            "# T\n\na banana\n",
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 0
+        assert "duplicate key 'MD040' — the later entry wins" in err
+        assert "'line-length' configures MD013 again (already configured by 'MD013')" in err
+        assert "'banana' configures no-banana again (already configured by 'no-banana')" in err
+
 
 class TestMathInvalid:
     def test_broken_formula_reported(self, run):

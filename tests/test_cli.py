@@ -345,6 +345,30 @@ class TestPerFileRules:
         assert "required-title" in out
         assert "Usage" in out
 
+    def test_config_warnings_reach_stderr_and_json_messages(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(
+            TOOLS_OFF
+            + '\n[global.lint.severity]\n"markdownlint.MD013" = "error"\n"MD013" = "warn"\n',
+            encoding="utf-8",
+        )
+        code = main(["check", "--json", "--config", str(config), str(doc)])
+        captured = capsys.readouterr()
+        assert code == 0
+        expected = (
+            "warning: [global.lint.severity]: 'MD013' sets markdownlint.MD013 again "
+            "(already set by 'markdownlint.MD013') — the later entry wins"
+        )
+        assert expected in captured.err
+        assert expected in json.loads(captured.out)["messages"]
+        code = main(["format", "--check", "--json", "--config", str(config), str(doc)])
+        captured = capsys.readouterr()
+        assert code == 0
+        assert expected in captured.err
+        assert expected in json.loads(captured.out)["messages"]
+
 
 class TestNoDegradationContract:
     def test_markdownlint_missing_without_download_exits_two(self, tmp_path, capsys, monkeypatch):

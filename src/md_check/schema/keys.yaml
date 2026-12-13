@@ -720,8 +720,11 @@ sections:
             A table: each key is a rule pattern — a rule id, the bare name of
             one rule, a layer, or `all` — read in the order written and
             expanded to the rule ids a finding carries, a later key winning
-            for a rule two of them name; there is no `off` value. A custom
-            rule is named by its own id.
+            for a rule two of them name; there is no `off` value. Setting the
+            same specific rule id twice in one table (such as
+            `"markdownlint.MD013"` and `"MD013"`) warns; a broad key (`all` or
+            a layer) followed by a specific rule id is normal and does not. A
+            custom rule is named by its own id.
           - >-
             markdownlint findings default to `warn` — a convention violation
             is not a delivery defect until the project says so; md-check's own

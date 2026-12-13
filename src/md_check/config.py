@@ -37,7 +37,7 @@ take, and a value of the wrong type stop the run when the file is read.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
@@ -411,6 +411,7 @@ class Config:
     lint: dict = field(default_factory=dict)
     markdownlint: MarkdownlintConfig = field(default_factory=MarkdownlintConfig)
     per_file: dict[str, PerFileRules] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -812,8 +813,9 @@ def _build(path: Path, raw: dict) -> Config:
     # the section's own reader to reject.
     custom_rules = _table(path, global_table, "markdownlint", "global").get("customRules", [])
     has_custom = not isinstance(custom_rules, list) or bool(custom_rules)
-    _apply(config.runtime, _read(path, raw, "runtime"))
-    _apply(config.format, _read(path, raw, "format", has_custom=has_custom))
+    warnings = config.warnings
+    _apply(config.runtime, _read(path, raw, "runtime", warnings=warnings))
+    _apply(config.format, _read(path, raw, "format", has_custom=has_custom, warnings=warnings))
     unknown = set(global_table) - GLOBAL_SECTION_NAMES
     if unknown:
         msg = (
@@ -821,23 +823,32 @@ def _build(path: Path, raw: dict) -> Config:
             f"(allowed: {', '.join(sorted(GLOBAL_SECTION_NAMES))})"
         )
         raise ConfigError(msg)
-    _apply(config.files, _read(path, global_table, "files"))
+    _apply(config.files, _read(path, global_table, "files", warnings=warnings))
     for area in ("render", "reference", "content", "lint"):
-        setattr(config, area, _read(path, global_table, area, has_custom=has_custom))
+        setattr(
+            config, area, _read(path, global_table, area, has_custom=has_custom, warnings=warnings)
+        )
     _apply_markdownlint(
-        config.markdownlint, _read(path, global_table, "markdownlint", has_custom=has_custom)
+        config.markdownlint,
+        _read(path, global_table, "markdownlint", has_custom=has_custom, warnings=warnings),
     )
     per_file = _table(path, raw, "per-file")
     if not isinstance(per_file, dict):
         msg = f"{path}: [per-file] must be a table of per-glob tables"
         raise ConfigError(msg)
     for glob, entry in per_file.items():
-        config.per_file[glob] = _per_file_section(path, glob, entry, has_custom)
+        config.per_file[glob] = _per_file_section(path, glob, entry, has_custom, warnings)
     return config
 
 
 def _read(
-    path: Path, parent: dict, section: str, where: str | None = None, *, has_custom: bool = False
+    path: Path,
+    parent: dict,
+    section: str,
+    where: str | None = None,
+    *,
+    has_custom: bool = False,
+    warnings: list[str] | None = None,
 ) -> dict[str, object]:
     """The values a file's table carries for ``section`` of the configuration
     table: one per key present, each validated by its parser. A key the
@@ -871,10 +882,21 @@ def _read(
     for key in spec.keys:
         if key.name not in table:
             continue
-        values[key.name] = _parse_key(path, table, spec, key, location, has_custom=has_custom)
+        values[key.name] = _parse_key(
+            path,
+            table,
+            spec,
+            key,
+            location,
+            has_custom=has_custom,
+            display=f"[{location}] {key.name}",
+            warnings=warnings,
+        )
     if unknown:
         read_key = OPEN_READERS[spec.open]
         values.update((name, read_key(path, table, name, location, has_custom)) for name in unknown)
+    if spec.open == "markdownlint" and warnings is not None:
+        _warn_markdownlint_duplicates(f"[{location}]", table, warnings)
     return values
 
 
@@ -890,7 +912,15 @@ def _apply(target: object, values: dict[str, object]) -> None:
 
 
 def _parse_key(
-    path: Path, table: dict, section: Section, key: Key, where: str, *, has_custom: bool
+    path: Path,
+    table: dict,
+    section: Section,
+    key: Key,
+    where: str,
+    *,
+    has_custom: bool,
+    display: str = "",
+    warnings: list[str] | None = None,
 ) -> object:
     """One present key, read by the parser its kind names. A key of a list
     kind written as the extend form ``{ add = […] }`` is read as that form:
@@ -899,9 +929,30 @@ def _parse_key(
     parser = PARSERS[key.kind]
     naming = {"has_custom": has_custom} if key.kind in RULE_NAMING_KINDS else {}
     value = table[key.name]
+    label = display or f"[{where}] {key.name}"
+    if key.kind in ("rule", "table"):
+        return _parse_setting(
+            path,
+            table,
+            section,
+            key,
+            where,
+            rule=key.kind == "rule",
+            display=label,
+            warnings=warnings,
+        )
     if key.kind in LIST_KINDS and is_add(value):
-        return {_ADD: parser(path, {key.name: value[_ADD]}, section, key, where, **naming)}
-    return parser(path, table, section, key, where, **naming)
+        parsed_items = parser(path, {key.name: value[_ADD]}, section, key, where, **naming)
+        if warnings is not None:
+            _warn_list_duplicates(key.kind, label, value[_ADD], parsed_items, warnings)
+        return {_ADD: parsed_items}
+    parsed = parser(path, table, section, key, where, **naming)
+    if warnings is not None:
+        if key.kind == "severity":
+            _warn_severity_duplicates(f"[{where}.{key.name}]", value, warnings)
+        elif key.kind in LIST_KINDS:
+            _warn_list_duplicates(key.kind, label, value, parsed, warnings)
+    return parsed
 
 
 #: The kinds whose value is a list. A later writer's plain list replaces the
@@ -1160,7 +1211,15 @@ def _parse_table(path: Path, table: dict, section: Section, key: Key, where: str
 
 
 def _parse_setting(
-    path: Path, table: dict, section: Section, key: Key, where: str, *, rule: bool
+    path: Path,
+    table: dict,
+    section: Section,
+    key: Key,
+    where: str,
+    *,
+    rule: bool,
+    display: str = "",
+    warnings: list[str] | None = None,
 ) -> dict:
     """One structured key of a section, as the tree a file's effective
     settings are composed from: ``enabled`` when the rule's state is written,
@@ -1189,9 +1248,19 @@ def _parse_setting(
             msg = f"{path}: {at}.enabled must be a boolean"
             raise ConfigError(msg)
         setting["enabled"] = value["enabled"]
+    base = display or f"[{where}] {key.name}"
     for option in key.options:
         if option.name in value:
-            setting[option.name] = _parse_key(path, value, section, option, at, has_custom=False)
+            setting[option.name] = _parse_key(
+                path,
+                value,
+                section,
+                option,
+                at,
+                has_custom=False,
+                display=f"{base}.{option.name}",
+                warnings=warnings,
+            )
     return setting
 
 
@@ -1450,7 +1519,7 @@ def _module_ref(path: Path, ref: str, at: str, base: Path) -> str:
     return _resolve_module_ref(ref, base)
 
 
-def check_markdownlint_table(path: Path, table: dict, has_custom: bool) -> None:
+def check_markdownlint_table(path: Path, table: dict, has_custom: bool) -> list[str]:
     """Judge a markdownlint rule table that did not come out of the
     configuration file — the entries of a file a table ``extends`` — by the
     rules ``[global.markdownlint]`` is read with: ``default`` is true or
@@ -1458,7 +1527,7 @@ def check_markdownlint_table(path: Path, table: dict, has_custom: bool) -> None:
     ones it takes, and markdownlint's severity spelling is rejected. A key
     naming no built-in rule, alias, or tag is judged when the rules load, as
     in the configuration file, when ``customRules`` loads any. Each message
-    names ``path`` and the entry.
+    names ``path`` and the entry. Returns any duplicate-entry warnings.
 
     Raises
     ------
@@ -1470,6 +1539,9 @@ def check_markdownlint_table(path: Path, table: dict, has_custom: bool) -> None:
             _check_markdownlint_default(path, value, name)
         else:
             _read_markdownlint_key(path, {name: value}, name, "", has_custom)
+    warnings: list[str] = []
+    _warn_markdownlint_duplicates(str(path), table, warnings)
+    return warnings
 
 
 def _read_markdownlint_key(
@@ -1739,7 +1811,9 @@ def _is_absolute_ref(ref: str) -> bool:
     return ref.startswith(("/", "\\")) or _WINDOWS_DRIVE_RE.match(ref) is not None
 
 
-def _per_file_section(path: Path, glob: str, entry: object, has_custom: bool) -> PerFileRules:
+def _per_file_section(
+    path: Path, glob: str, entry: object, has_custom: bool, warnings: list[str]
+) -> PerFileRules:
     """Parse one ``[per-file."<glob>"]`` table into PerFileRules."""
     where = f'per-file."{glob}"'
     if not isinstance(entry, dict):
@@ -1753,11 +1827,22 @@ def _per_file_section(path: Path, glob: str, entry: object, has_custom: bool) ->
     rules = PerFileRules()
     for area in ("render", "reference", "content", "lint"):
         if area in entry:
-            setattr(rules, area, _read(path, entry, area, f"{where}.{area}", has_custom=has_custom))
+            setattr(
+                rules,
+                area,
+                _read(
+                    path, entry, area, f"{where}.{area}", has_custom=has_custom, warnings=warnings
+                ),
+            )
     if "markdownlint" in entry:
         rules.markdownlint = MarkdownlintOverrides(
             config=_read(
-                path, entry, "markdownlint", f"{where}.markdownlint", has_custom=has_custom
+                path,
+                entry,
+                "markdownlint",
+                f"{where}.markdownlint",
+                has_custom=has_custom,
+                warnings=warnings,
             )
         )
     return rules
@@ -1772,3 +1857,239 @@ def _table(path: Path, parent: dict, name: str, section: str = "") -> dict:
         where = f"{section}.{name}" if section else f"[{name}]"
         raise ConfigError(f"{path}: {where} must be a table")
     return value
+
+
+# ---------------------------------------------------------------------------
+# Duplicate configuration warnings
+# ---------------------------------------------------------------------------
+
+_MARKDOWNLINT_OWN_KEYS = frozenset(key.name for key in SECTIONS["markdownlint"].keys)
+
+
+def _warn_duplicates(
+    where: str,
+    entries: Iterable[tuple[Hashable, str]],
+    warnings: list[str],
+    *,
+    label: Callable[[Any], str] | None = None,
+) -> None:
+    """Warn on any entry whose canonical key appeared earlier in ``entries``."""
+    seen: dict[Hashable, str] = {}
+    for key, written in entries:
+        prev = seen.get(key)
+        if prev is None:
+            seen[key] = written
+            continue
+        if written == prev:
+            warnings.append(f"warning: {where}: {written} is listed more than once")
+        else:
+            target = label(key) if label is not None else str(key)
+            warnings.append(f"warning: {where}: {written} duplicates {prev} (both name {target})")
+
+
+def _canonical_rule_id(pattern: str) -> str:
+    """The single full rule id a specific rule pattern names."""
+    if "." in pattern:
+        return pattern
+    if MD_RULE_ID_RE.fullmatch(pattern):
+        return f"{schema.MARKDOWNLINT_LAYER}.{pattern}"
+    own = schema.OWN_RULES_BY_NAME.get(pattern)
+    if own is not None:
+        return own[0]
+    return f"{schema.MARKDOWNLINT_LAYER}.{pattern}"
+
+
+def _pattern_target(pattern: str) -> tuple[str, str]:
+    """The canonical ``(kind, target)`` a validated rule pattern addresses."""
+    if pattern == "all":
+        return ("all", "all")
+    if (layer := _layer_of_pattern(pattern)) is not None:
+        return ("layer", layer)
+    return ("rule", _canonical_rule_id(pattern))
+
+
+def _pattern_target_label(target: tuple[str, str]) -> str:
+    kind, name = target
+    return f"layer {name}" if kind == "layer" else name
+
+
+def _warn_severity_duplicates(where: str, raw: dict, warnings: list[str]) -> None:
+    """Warn when one ``severity`` table sets the same rule id (or the same
+    layer under two spellings) twice. Broad patterns (``all`` or a layer)
+    followed by a specific rule id are intentional overrides and never warn."""
+    seen_rules: dict[str, str] = {}
+    seen_layers: dict[str, str] = {}
+    for pattern in raw:
+        if pattern == "all":
+            continue
+        if (layer := _layer_of_pattern(pattern)) is not None:
+            if (prev := seen_layers.get(layer)) is not None:
+                warnings.append(
+                    f"warning: {where}: {pattern!r} sets layer {layer} again "
+                    f"(already set by {prev!r}) — the later entry wins"
+                )
+            else:
+                seen_layers[layer] = pattern
+            continue
+        rule_id = _canonical_rule_id(pattern)
+        if (prev := seen_rules.get(rule_id)) is not None:
+            warnings.append(
+                f"warning: {where}: {pattern!r} sets {rule_id} again "
+                f"(already set by {prev!r}) — the later entry wins"
+            )
+        else:
+            seen_rules[rule_id] = pattern
+
+
+def _warn_markdownlint_duplicates(where: str, table: dict, warnings: list[str]) -> None:
+    """Warn when one markdownlint table addresses the same rule (by id, alias,
+    or case variant), the same tag (by case variant), or ``default`` twice. A
+    tag next to a rule inside it is intentional and never warns."""
+    seen: dict[tuple[str, str], str] = {}
+    for name in table:
+        target = _markdownlint_key_target(name)
+        if target is None:
+            continue
+        prev = seen.get(target)
+        if prev is None:
+            seen[target] = name
+            continue
+        warnings.append(_markdownlint_duplicate_message(where, target, name, prev))
+
+
+def _markdownlint_key_target(name: str) -> tuple[str, str] | None:
+    """The canonical ``(kind, id)`` a markdownlint table key addresses; None
+    for loading keys that configure no rule."""
+    upper = name.upper()
+    if upper == "DEFAULT":
+        return ("default", "DEFAULT")
+    if name in _MARKDOWNLINT_OWN_KEYS:
+        return None
+    if (rule := schema.rule_named(name)) is not None:
+        return ("rule", rule.id)
+    if schema.tag_named(name) is not None:
+        return ("tag", upper)
+    return ("other", upper)
+
+
+def _markdownlint_duplicate_message(
+    where: str, target: tuple[str, str], name: str, prev: str
+) -> str:
+    kind, canonical = target
+    if kind == "rule":
+        return (
+            f"warning: {where}: {name!r} configures {canonical} again "
+            f"(already configured by {prev!r}) — the later entry wins"
+        )
+    if kind == "tag":
+        return f"warning: {where}: {name!r} repeats tag {prev!r} — the later entry wins"
+    return f"warning: {where}: {name!r} repeats {prev!r} — the later entry wins"
+
+
+def _warn_list_duplicates(
+    kind: str, where: str, raw: object, parsed: object, warnings: list[str]
+) -> None:
+    """Warn on duplicate items inside one validated list-valued key."""
+    if not isinstance(raw, list) or not isinstance(parsed, list):
+        return
+    if kind == "rule-patterns":
+        _warn_duplicates(
+            where,
+            [(_pattern_target(p), repr(p)) for p in parsed],
+            warnings,
+            label=_pattern_target_label,
+        )
+    elif kind in ("str-list", "methods"):
+        _warn_duplicates(where, [(item, repr(item)) for item in parsed], warnings)
+    elif kind == "read-encodings":
+        _warn_duplicates(
+            where,
+            [(codec, repr(orig)) for orig, codec in zip(raw, parsed, strict=True)],
+            warnings,
+        )
+    elif kind in ("markdownlint-extends", "file-refs", "module-refs"):
+        _warn_duplicates(
+            where,
+            [
+                (_normalized_ref(resolved), repr(orig))
+                for orig, resolved in zip(raw, parsed, strict=True)
+            ],
+            warnings,
+        )
+    elif kind == "required-titles":
+        _warn_duplicates(
+            where,
+            [((t.title, t.level, t.parent), _required_title_label(t)) for t in parsed],
+            warnings,
+        )
+    elif kind == "forbidden-words":
+        _warn_forbidden_word_duplicates(where, raw, parsed, warnings)
+
+
+def _normalized_ref(resolved: str) -> str:
+    """Collapse ``./`` and ``..`` in a path ref so aliases of one path compare equal."""
+    if _is_absolute_ref(resolved) or "/" in resolved or "\\" in resolved:
+        return Path(resolved).resolve().as_posix()
+    return resolved
+
+
+def _required_title_label(title: RequiredTitle) -> str:
+    """Compact display label for one ``RequiredTitle`` entry."""
+    parts = [f"level {title.level}" if title.level is not None else None]
+    if title.parent is not None:
+        parts.append(f"parent {title.parent!r}")
+    extras = [part for part in parts if part is not None]
+    return f"{title.title!r} ({', '.join(extras)})" if extras else repr(title.title)
+
+
+def _warn_forbidden_word_duplicates(
+    where: str, raw: list, parsed: list[ForbiddenWordGroup], warnings: list[str]
+) -> None:
+    """Warn on duplicate words, patterns, languages, or identical groups in ``ban``."""
+    for index, (entry, group) in enumerate(zip(raw, parsed, strict=True)):
+        if not isinstance(entry, dict):
+            continue
+        at = f"{where}[{index}]"
+        if "words" in entry:
+            _warn_duplicates(f"{at}.words", [(w, repr(w)) for w in entry["words"]], warnings)
+        if "re" in entry:
+            _warn_duplicates(f"{at}.re", [(p, repr(p)) for p in entry["re"]], warnings)
+        if "languages" in entry:
+            _warn_duplicates(
+                f"{at}.languages",
+                [
+                    (lang, repr(orig))
+                    for orig, lang in zip(entry["languages"], group.languages, strict=True)
+                ],
+                warnings,
+                label=_language_label,
+            )
+    _warn_duplicates(
+        where,
+        [
+            (group, _forbidden_group_label(entry, group))
+            for entry, group in zip(raw, parsed, strict=True)
+        ],
+        warnings,
+    )
+
+
+def _language_label(entry: LanguageEntry) -> str:
+    body = "+".join(entry.presets)
+    if len(entry.presets) > 1:
+        body = f"({body})"
+    return f"!{body}" if entry.outside else body
+
+
+def _forbidden_group_label(raw: object, group: ForbiddenWordGroup) -> str:
+    if isinstance(raw, str):
+        return repr(raw)
+    if (
+        len(group.words) == 1
+        and not group.patterns
+        and not group.languages
+        and group.title is None
+        and group.message is None
+    ):
+        return repr(group.words[0])
+    return repr(raw)

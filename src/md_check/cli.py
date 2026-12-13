@@ -209,6 +209,8 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
         notify(message)
 
     channel = report_and_notify if args.json else notify
+    for warning in config.warnings:
+        channel(warning)
     for doc in documents:
         if (problem := doc.decode_problem()) is not None:
             channel(f"warning: {doc.path} — {problem}; findings on it may be unreliable")
