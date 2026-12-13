@@ -2,65 +2,67 @@
 
 markdownlint (the npm library) is the one rule set md-check does not
 implement itself: its rules form the ``markdownlint`` layer and are driven
-directly
-through a package shim. Documents pass as strings keyed by caller-chosen
-names and results come back under those same names — no generated config
-files, no file discovery, no formatter round-trip. The library receives no
-configuration of the user's: md-check reads every table of a file's rule
-configuration itself — ``[global.markdownlint]``, the ``[per-file]``
-tables whose globs select the file, and the files they ``extends`` — layer
-by layer in reading order, resolves each rule's state and options, and
-hands the library one entry per rule. A later table writes on the earlier
-ones by the value's shape, as :func:`md_check.config.overlay` reads every
-other area: a boolean writes a rule's state alone, a setting table merges
-option by option, and an array option in the extend form ``{ add = […] }``
-appends. ``extends`` under ``[per-file]`` is a list too: a plain list
-replaces the files the earlier tables extended, the extend form keeps them
-(:func:`_file_layers`). The configuration file's tables were
-checked when it was read, against the rule set the configuration table
-exports from the library; the files they extend are read here
-(:func:`_read_extends`) and judged by the same rules. One thing only the
-loaded rules can judge is judged at lint time: an entry naming no built-in
-rule, alias, or tag when ``customRules`` loads modules
-(:func:`_reject_unknown_entries`). Module references resolve against the
-``.md-check.toml`` directory (plus ``modulePaths``), and ``extends``
-targets parse as JSONC. Front matter needs no setting: the library's
-built-in default strips the ``---``/``+++``/``{`` block shapes md-check
-itself detects. Project-level ``.markdownlint*`` files are not read — the
-embedded settings are the rule set's one configuration source — but files
-left behind by earlier setups are still discovered
-(:func:`discovered_configs`) and warned about, so a migration gets a
-pointer instead of silence. Documents whose effective per-file selection
-admits no markdownlint rule are not handed to the library at all.
-markdownlint findings map to severity ``warn`` by default — they are not a
-delivery defect until the project says so via ``[global.lint.severity]``.
+directly through a package shim. Documents pass as strings keyed by
+caller-chosen names and results come back under those same names — no
+generated config files, no file discovery, no formatter round-trip. The
+library receives no configuration of the user's: md-check reads every table
+of a file's rule configuration itself — ``[global.markdownlint]``, the
+``[per-file]`` tables whose globs select the file, and the files they
+``extends`` — and resolves it here, in Python (:func:`fold`): the tables
+are read layer by layer in reading order, each rule ends with one state and
+one set of options, and the library is handed exactly that, one entry per
+rule. A later table writes on the earlier ones by the value's shape, as
+:func:`md_check.config.overlay` reads every other area: a boolean writes a
+rule's state alone, a setting table merges option by option, and an array
+option in the extend form ``{ add = […] }`` appends. ``extends`` under
+``[per-file]`` is a list too: a plain list replaces the files the earlier
+tables extended, the extend form keeps them (:func:`_file_layers`). The
+configuration file's tables were checked when it was read, against the rule
+set the configuration table exports from the library; the files they extend
+are read here (:func:`_read_extends`) and judged by the same rules — the
+chain walk is Python's, the JSONC parse the one step left to a shim. An
+entry naming no built-in rule, alias, or tag is a configuration error
+(:func:`_reject_unknown_entries`); with ``customRules`` naming modules it
+may be a custom rule's, whose names and tags are loaded once per run
+(:func:`_rule_vocabulary`) and judged the same way. Module references
+resolve against the ``.md-check.toml`` directory (plus ``modulePaths``).
+Front matter needs no setting: the library's built-in default strips the
+``---``/``+++``/``{`` block shapes md-check itself detects. Project-level
+``.markdownlint*`` files are not read — the embedded settings are the rule
+set's one configuration source — but files left behind by earlier setups
+are still discovered (:func:`discovered_configs`) and warned about, so a
+migration gets a pointer instead of silence. Documents whose effective
+per-file selection admits no markdownlint rule are not handed to the
+library at all. markdownlint findings map to severity ``warn`` by default
+— they are not a delivery defect until the project says so via
+``[global.lint.severity]``.
 
-A rule's state is read conservatively by the shim that walks the layers
-(:func:`_config_groups`) — a settings table without ``enabled`` carries
-options and never turns a rule on — so a rule that is off and is given
-options never uses them; each such entry is reported as a warning
-(:func:`_warn_options_while_off`).
+A rule's state is read conservatively (:class:`md_check.config.RuleState`) —
+a settings table without ``enabled`` carries options and never turns a
+rule on — so a rule that is off and is given options never uses them; each
+such entry is reported as a warning (:func:`_warn_options_while_off`).
 
 Inline comments: both flows run the library with ``noInlineConfig`` —
 markdownlint's own ``markdownlint-disable`` family is inert content
 everywhere — and ``md-check-`` directives filter markdownlint findings
-after the run (:mod:`md_check.document.directives`), the one mechanism every layer
-reads.
+after the run (:mod:`md_check.document.directives`), the one mechanism
+every layer reads.
 
 The same shim drives the fixer for ``mdc format`` (:func:`fix_documents`):
 the library has no fix mode — fixing is filtering the errors that carry
 ``fixInfo``, minus the ones the directive state suppresses
-(:func:`md_check.document.directives.markdownlint_suppression`, the same state the check
-filter queries), and applying ``applyFixes`` once, in memory over the raw
-document text; the format flow alone writes documents. The fixer runs
-under the identical configuration the check flow uses plus the rules
-md-check's own handling vetoes, disabled for the fix.
+(:func:`md_check.document.directives.markdownlint_suppression`, the check
+side's own verdicts over the rules in play), and applying ``applyFixes``
+once, in memory over the raw document text; the format flow alone writes
+documents. The fixer runs under the identical configuration the check flow
+uses plus the rules md-check's own handling vetoes, disabled for the fix.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+import errno
 from importlib.resources import files
 import json
 from pathlib import Path
@@ -72,6 +74,8 @@ from md_check.config import (
     EffectiveLint,
     FormatConfig,
     MarkdownlintLayer,
+    OptionsWhileOff,
+    RuleState,
     check_markdownlint_table,
     effective_lint,
     is_add,
@@ -106,7 +110,7 @@ TIMEOUT_S = 60
 
 #: Every array option of a built-in rule, as ``"<rule>.<option>"`` mapped to
 #: the list the rule reads when the option is absent — the base the extend
-#: form ``{ add = […] }`` appends to, handed to the shim with the tables.
+#: form ``{ add = […] }`` appends to.
 ARRAY_OPTIONS = {
     f"{rule.id}.{option.name}": (option.default if isinstance(option.default, list) else [])
     for rule in schema.MARKDOWNLINT_RULES.values()
@@ -210,10 +214,10 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     findings: list[Finding] = []
     warned: set[str] = set()
     for group in _config_groups(docs, context, fix=False):
+        _warn_options_while_off(group.options_while_off, warned, context.notify)
         for start in range(0, len(group.docs), BATCH_SIZE):
             batch = group.docs[start : start + BATCH_SIZE]
             out = _invoke(group, batch, context, fix=False)
-            _warn_options_while_off(out, warned, context.notify)
             by_name = {str(doc.absolute_path): doc for doc in batch}
             findings.extend(_map_findings(out["results"], by_name))
     return findings
@@ -233,10 +237,10 @@ def fix_documents(docs: list[Document], context: CheckContext) -> FixPass:
     The fixer runs under the project's stated selection, translated: every
     exact markdownlint id the effective ``ignore`` lists veto is disabled
     for the fix, and under a select narrower than markdownlint's whole
-    layer the shim turns off every rule but the ids the selection admits
-    (the group's ``only`` list), so exactly its rules fix — a selected
-    rule keeps the enabling and the settings the user's table gives it.
-    The format flow's own constraints translate just as exactly —
+    layer every rule but the ids the selection admits is turned off (the
+    group's ``only`` list), so exactly its rules fix — a selected rule
+    keeps the enabling and the settings the user's table gives it. The
+    format flow's own constraints translate just as exactly —
     :data:`FIX_OFF_RULES` the ``would_format`` list does not name are
     disabled, and so are the exact ids ``not_format`` vetoes; a layer-level
     veto (``markdownlint``, ``all``) skips fixing entirely — exact, because
@@ -258,10 +262,10 @@ def fix_documents(docs: list[Document], context: CheckContext) -> FixPass:
     fixed = FixPass()
     warned: set[str] = set()
     for group in _config_groups(docs, context, fix=True):
+        _warn_options_while_off(group.options_while_off, warned, context.notify)
         for start in range(0, len(group.docs), BATCH_SIZE):
             batch = group.docs[start : start + BATCH_SIZE]
             out = _invoke(group, batch, context, fix=True)
-            _warn_options_while_off(out, warned, context.notify)
             by_name = {str(doc.absolute_path): doc for doc in batch}
             for name, text in out["fixed"].items():
                 path = by_name[name].absolute_path
@@ -300,9 +304,9 @@ def _fixable(docs: list[Document], config: Config) -> list[Document]:
 
     A select that admits markdownlint's whole layer needs no translation; a
     narrower one must name at least one markdownlint id the selection still
-    admits — the shim turns off every rule but the selected ids, so a
-    select whose every id is ignore-vetoed leaves markdownlint nothing it
-    may fix.
+    admits — the resolved configuration turns off every rule but the
+    selected ids, so a select whose every id is ignore-vetoed leaves
+    markdownlint nothing it may fix.
     """
 
     def fixable(doc: Document) -> bool:
@@ -344,8 +348,12 @@ def _select_admits_all(select: list[str]) -> bool:
 
 
 def _disabled_ids(ignore: list[str]) -> set[str]:
-    """Exact markdownlint ids in an ignore list."""
-    return {pattern for pattern in ignore if MD_RULE_ID_RE.fullmatch(pattern)}
+    """Exact markdownlint ids in an ignore or not_format list (bare or layer-prefixed)."""
+    return {
+        bare
+        for pattern in ignore
+        if MD_RULE_ID_RE.fullmatch(bare := pattern.removeprefix("markdownlint."))
+    }
 
 
 def _markdownlint_targets(docs: list[Document], config: Config) -> list[Document]:
@@ -374,108 +382,194 @@ class FixPass:
     rules: dict[Path, tuple[str, ...]] = field(default_factory=dict)
 
 
-def _invoke(
-    group: _ConfigGroup, batch: list[Document], context: CheckContext, *, fix: bool
-) -> dict:
-    """Run one shim invocation over one batch of a group and return its
-    parsed output.
+# ---------------------------------------------------------------------------
+# Resolving a file's rule configuration
+# ---------------------------------------------------------------------------
 
-    The payload carries the group's layers — the markdownlint tables of its
-    files' rule configuration, in reading order — together with the two
-    loading keys, plus the documents as strings keyed by their absolute
-    paths — the keys the results come back under, so mapping findings onto
-    documents is a dictionary lookup with no path resolution at all. A fix
-    run adds the group's ``only`` and ``off`` lists: the shim turns off
-    every rule outside them. The shim always runs the library with
-    ``noInlineConfig``: markdownlint's own ``markdownlint-disable``
-    comments are inert on both flows, and a fix run filters its errors
-    through the ``md-check-`` directive state
-    (:func:`md_check.document.directives.markdownlint_suppression`) instead.
+
+@dataclass(frozen=True)
+class Folded:
+    """A file's markdownlint rule configuration, resolved from its tables:
+    the entry every rule lints under (:data:`fold`), the rules an entry gave
+    options while they were off, and the entries naming no rule."""
+
+    #: One entry per rule, by the name the library reports it under:
+    #: ``{enabled: true, …options}`` or ``false``.
+    config: dict[str, object]
+    options_while_off: list[OptionsWhileOff]
+    #: ``(table, key)`` per entry naming no rule, alias, or tag, in reading
+    #: order.
+    unknown: list[tuple[str, str]]
+
+
+def fold(
+    layers: Sequence[MarkdownlintLayer],
+    vocabulary: Mapping[str, tuple[str, ...]],
+    *,
+    only: Sequence[str] | None = None,
+    off: Sequence[str] = (),
+) -> Folded:
+    """Resolve the tables of a file's rule configuration into one entry per
+    rule.
+
+    The tables are read in order (:func:`md_check.config.markdownlint_layers`,
+    then the files they extend). A rule is on until something turns it off —
+    its own ``false``, a tag's ``false``, ``enabled = false``, a ``default =
+    false`` of a table for the rules no entry has switched yet — and stays
+    off until something turns it back on explicitly (``true``, ``enabled =
+    true``); an entry that only carries options leaves the state as it is
+    and, where the rule is off, is reported (:class:`md_check.config.RuleState`).
+    A later table writes on the earlier ones by the value's shape: a boolean
+    writes the state alone, an entry's table writes its options option by
+    option, and an array option in the extend form ``{ add = […] }`` appends
+    to the list read so far — its base, when nothing wrote the option, is
+    the rule's own default (:data:`ARRAY_OPTIONS`). ``vocabulary`` maps each
+    name a key can address — a rule's id, an alias, a tag, any case — to the
+    rules it names; a key naming none is an unknown entry, since the library
+    would ignore it. On a fix run ``only`` narrows the rules that stay on
+    and ``off`` turns rules off, by rule name.
     """
-    shim = Path(str(files("md_check").joinpath("shims/markdownlint_lint.mjs")))
-    settings: dict = {
-        "layers": [{"name": layer.name, "table": layer.table} for layer in group.layers],
-        "arrayOptions": ARRAY_OPTIONS,
-    }
-    if context.config.markdownlint.custom_rules:
-        settings["customRules"] = context.config.markdownlint.custom_rules
-    if context.config.markdownlint.module_paths:
-        settings["modulePaths"] = context.config.markdownlint.module_paths
-    if group.only is not None:
-        settings["only"] = group.only
-    if group.off:
-        settings["off"] = group.off
-    payload = {
-        "packageDir": str(context.runtimes["markdownlint"]),
-        "anchor": str(_run_root(context.config)),
-        "settings": settings,
-        "strings": {str(doc.absolute_path): doc.text for doc in batch},
-        "fix": fix,
-    }
-    if fix:
-        payload["suppress"] = {
-            str(doc.absolute_path): markdownlint_suppression(doc) for doc in batch
-        }
-    with scratch_dir() as scratch:
-        input_path = scratch / "markdownlint_input.json"
-        input_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        run_node([str(shim), str(input_path)], TIMEOUT_S)
-        out = json.loads(input_path.with_suffix(".json.out").read_text(encoding="utf-8"))
-    _reject_unknown_entries(out)
-    return out
-
-
-def _warn_options_while_off(out: dict, warned: set[str], notify: Callable[[str], None]) -> None:
-    """Report each rule an entry gave options while it was off, once a run.
-
-    The shim lists them per group; the same layers serve every batch and
-    often several groups, so a message already reported is dropped.
-    """
-    for entry in out["optionsWhileOff"]:
-        message = (
-            f"warning: {entry['given']}: {entry['rule']} is given options but stays off — "
-            f"{entry['cause']} turns it off ({entry['because']}); add enabled = true to its "
-            "table, or drop the options"
+    rules = sorted({rule for named in vocabulary.values() for rule in named})
+    state = {rule: RuleState(True) for rule in rules}
+    unknown: list[tuple[str, str]] = []
+    for layer in layers:
+        fallback = next(
+            ((key, value) for key, value in layer.table.items() if key.upper() == "DEFAULT"), None
         )
-        if message not in warned:
-            warned.add(message)
-            notify(message)
+        if fallback is not None:
+            for current in state.values():
+                current.default(bool(fallback[1]), layer.name)
+        for key, value in layer.table.items():
+            if key.upper() == "DEFAULT":
+                continue
+            named = vocabulary.get(key.upper())
+            if not named:
+                unknown.append((layer.name, key))
+                continue
+            for rule in named:
+                state[rule].write(
+                    value,
+                    layer.name,
+                    key,
+                    defaults=_array_defaults(rule),
+                    extendable=_array_default_names(rule),
+                )
+    turned_off = {name.upper() for name in off}
+    admitted = None if only is None else {name.upper() for name in only}
+    config: dict[str, object] = {}
+    for rule, current in state.items():
+        runs = (
+            current.on
+            and rule.upper() not in turned_off
+            and (admitted is None or rule.upper() in admitted)
+        )
+        config[rule] = {"enabled": True, **current.options} if runs else False
+    unused = [
+        OptionsWhileOff(rule, current.given, current.off_since[0], current.off_since[1])
+        for rule, current in state.items()
+        if current.given is not None
+    ]
+    return Folded(config, unused, unknown)
 
 
-def _reject_unknown_entries(out: dict) -> None:
+_ARRAY_DEFAULTS = {
+    rule_id: {
+        option.name: (option.default if isinstance(option.default, list) else [])
+        for option in rule.options
+        if "array" in option.types
+    }
+    for rule_id, rule in schema.MARKDOWNLINT_RULES.items()
+}
+
+
+def _array_defaults(rule: str) -> Mapping[str, list]:
+    """The array options of ``rule`` with their default lists; none for a custom rule."""
+    return _ARRAY_DEFAULTS.get(rule, {})
+
+
+def _array_default_names(rule: str) -> Collection[str]:
+    """The names of ``rule``'s array options; none for a custom rule."""
+    return _ARRAY_DEFAULTS.get(rule, {}).keys()
+
+
+def _rule_vocabulary(context: CheckContext) -> dict[str, tuple[str, ...]]:
+    """Every name a markdownlint table's key can address, upper-cased, mapped
+    to the rules it names — each built-in rule's id, its aliases, and its
+    tags, as the configuration table exports them, and each loaded custom
+    rule's names and tags (:func:`_custom_rules`). The library matches names
+    without regard to case."""
+    names: dict[str, list[str]] = {}
+    for rule in schema.MARKDOWNLINT_RULES.values():
+        for name in (rule.id, *rule.aliases, *rule.tags):
+            names.setdefault(name.upper(), []).append(rule.id)
+    for rule_names, tags in _custom_rules(context):
+        for name in (*rule_names, *tags):
+            names.setdefault(name.upper(), []).append(rule_names[0])
+    return {name: tuple(named) for name, named in names.items()}
+
+
+def _custom_rules(
+    context: CheckContext,
+) -> tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]:
+    """The custom rules ``customRules`` loads, each as its names and its
+    tags; loaded once per run and kept in the context. A custom rule is a
+    JavaScript module — Python cannot read its names, so the rules shim
+    loads the modules and reports them."""
+    if context.markdownlint_custom_rules is None:
+        refs = context.config.markdownlint.custom_rules
+        if not refs:
+            context.markdownlint_custom_rules = ()
+        else:
+            settings = {"customRules": refs}
+            if context.config.markdownlint.module_paths:
+                settings["modulePaths"] = context.config.markdownlint.module_paths
+            shim = Path(str(files("md_check").joinpath("shims/markdownlint_rules.mjs")))
+            with scratch_dir() as scratch:
+                input_path = scratch / "markdownlint_rules_input.json"
+                payload = {
+                    "packageDir": str(context.runtimes["markdownlint"]),
+                    "anchor": str(_run_root(context.config)),
+                    "settings": settings,
+                }
+                input_path.write_text(json.dumps(payload), encoding="utf-8")
+                out = json.loads(run_node([str(shim), str(input_path)], TIMEOUT_S))
+            context.markdownlint_custom_rules = tuple(
+                (tuple(rule["names"]), tuple(rule["tags"])) for rule in out["rules"]
+            )
+    return context.markdownlint_custom_rules
+
+
+def _reject_unknown_entries(
+    unknown: Sequence[tuple[str, str]], vocabulary: Mapping[str, tuple[str, ...]]
+) -> None:
     """Stop the run when an entry names no rule, alias, or tag — the library
-    would ignore it (``no-bananas = true`` disables nothing). The shim
-    reports every such entry before linting; the error names each with the
-    rule names one edit away. Every table was checked when it was read,
-    against the built-in rule set; what reaches here was left for the
-    loaded rules: the name of a custom rule.
-    """
-    unknown = out.get("unknownKeys", [])
+    would ignore it (``no-bananas = true`` disables nothing). Every table
+    was checked when it was read, against the built-in rule set; what
+    reaches here was left for the loaded rules: the name of a custom rule
+    that does not exist. The error names each entry with the rule names one
+    edit away."""
     if not unknown:
         return
-    names = sorted(out["ruleNames"])
+    names = sorted({rule for named in vocabulary.values() for rule in named})
     problems = [
-        f"{entry['where']}: {entry['key']!r} names no rule, alias, or tag"
-        f"{did_you_mean(entry['key'], names)}"
-        for entry in unknown
+        f"{where}: {key!r} names no rule, alias, or tag{did_you_mean(key, names)}"
+        for where, key in unknown
     ]
     raise ConfigError("markdownlint rule configuration: " + "; ".join(problems))
 
 
 @dataclass
 class _ConfigGroup:
-    """One set of documents sharing one markdownlint rule configuration."""
+    """One set of documents sharing one resolved markdownlint rule
+    configuration."""
 
     docs: list[Document]
-    #: The configuration's tables, in reading order.
-    layers: list[MarkdownlintLayer]
-    #: Under a select narrower than markdownlint's layer (fix runs only):
-    #: the rule names the selection admits — the shim turns every other
-    #: rule off. None when the whole layer is admitted.
-    only: list[str] | None = None
-    #: The rules the fix turns off besides (fix runs only): the exact ids
-    #: the file's ignore vetoes and the format constraints disable.
-    off: list[str] = field(default_factory=list)
+    #: The entry every rule lints under, resolved from the documents' tables
+    #: and narrowed on a fix run.
+    config: dict[str, object]
+    #: The options an entry gave a rule that stays off, under the tables of
+    #: every document of the group.
+    options_while_off: list[OptionsWhileOff] = field(default_factory=list)
 
 
 def _config_groups(docs: list[Document], context: CheckContext, fix: bool) -> list[_ConfigGroup]:
@@ -484,15 +578,14 @@ def _config_groups(docs: list[Document], context: CheckContext, fix: bool) -> li
     A file's configuration is its layers
     (:func:`md_check.config.markdownlint_layers`): the files the global
     table extends and the table itself, then the same for every ``[per-file]``
-    table whose glob selects the file, in config order. With ``fix``, a
-    select narrower than markdownlint's layer becomes the group's ``only``
-    list (:func:`_selected_rule_ids`) and the ignore vetoes and the
-    format constraints its ``off`` list, so the fixer runs under the
-    selection the check flow applies. The layers ride the payload's
-    ``settings.layers``, never markdownlint's ``overrides`` config key:
-    override filters are globs matched against each file's path, a
-    spelling md-check cannot know, since ``[per-file]`` globs select by
-    md-check's own match and no relative spelling exists across drives.
+    table whose glob selects the file, in config order; :func:`fold`
+    resolves it. With ``fix``, a select narrower than markdownlint's layer
+    becomes the ``only`` list (:func:`_selected_rule_ids`) and the ignore
+    vetoes and the format constraints the ``off`` list, so the fixer runs
+    under the selection the check flow applies. The layers never ride the
+    payload: the library receives the resolved configuration, and documents
+    whose different tables resolve alike share one invocation. An entry
+    naming no rule stops the run here, before anything is linted.
 
     The extends files are read once per run (:func:`_resolve_layers`) and
     kept in the context: the format flow groups its documents every round
@@ -501,6 +594,7 @@ def _config_groups(docs: list[Document], context: CheckContext, fix: bool) -> li
     if context.markdownlint_extends is None:
         context.markdownlint_extends = _resolve_layers(context.config, context.runtimes)
     resolved = context.markdownlint_extends
+    vocabulary = _rule_vocabulary(context)
     grouped: dict[str, _ConfigGroup] = {}
     for doc in docs:
         layers = _file_layers(context.config, str(doc.path), resolved)
@@ -511,9 +605,12 @@ def _config_groups(docs: list[Document], context: CheckContext, fix: bool) -> li
             if not _select_admits_all(rules.select):
                 only = sorted(_selected_rule_ids(rules))
             off = sorted(_disabled_ids(rules.ignore) | _format_disables(context.config.format))
-        key = json.dumps([[(layer.name, layer.table) for layer in layers], only, off])
-        group = grouped.setdefault(key, _ConfigGroup(docs=[], layers=layers, only=only, off=off))
+        folded = fold(layers, vocabulary, only=only, off=off)
+        _reject_unknown_entries(folded.unknown, vocabulary)
+        key = json.dumps(folded.config, sort_keys=True)
+        group = grouped.setdefault(key, _ConfigGroup(docs=[], config=folded.config))
         group.docs.append(doc)
+        group.options_while_off.extend(folded.options_while_off)
     return list(grouped.values())
 
 
@@ -578,12 +675,29 @@ def _extends_refs(table: dict) -> list[str]:
     return refs["add"] if is_add(refs) else list(refs)
 
 
+@dataclass(frozen=True)
+class _JsoncFile:
+    """One extends file as read: its own entries (``extends`` peeled off),
+    the ``extends`` references it names as written, or — for a file that
+    cannot be read, is not JSONC, or holds no object — the problem instead."""
+
+    table: dict | None = None
+    refs: list[object] = field(default_factory=list)
+    problem: str | None = None
+
+
 def _read_extends(
     refs: set[str], runtimes: dict[str, Path], has_custom: bool
 ) -> dict[str, list[MarkdownlintLayer]]:
     """The extends files of a configuration, each as the layers it stands
     for, every entry judged the way the configuration file's entries are
     (:func:`md_check.config.check_markdownlint_table`).
+
+    Each file is read once, level by level down the chains (one parse-shim
+    call per level), then the layers of every requested file are assembled
+    in reading order — the files it extends, each expanded the same way,
+    then its own entries — and a file reached again along its own extends
+    chain is a problem, not a recursion.
 
     Raises
     ------
@@ -592,24 +706,199 @@ def _read_extends(
     """
     if not refs:
         return {}
-    shim = Path(str(files("md_check").joinpath("shims/markdownlint_extends.mjs")))
-    with scratch_dir() as scratch:
-        input_path = scratch / "markdownlint_extends_input.json"
-        payload = {"packageDir": str(runtimes["markdownlint"]), "files": sorted(refs)}
-        input_path.write_text(json.dumps(payload), encoding="utf-8")
-        out = json.loads(run_node([str(shim), str(input_path)], TIMEOUT_S))
-    if "problems" in out:
-        detail = "; ".join(
-            f"{problem['file']}: {problem['message']}" for problem in out["problems"]
-        )
-        raise ConfigError(f"markdownlint extends file: {detail}")
-    for layers in out["files"].values():
+    requested = sorted(refs)
+    read: dict[Path, _JsoncFile] = {}
+    parse = _jsonc_parser(runtimes["markdownlint"])
+    pending = [Path(ref).resolve() for ref in requested]
+    while pending:
+        pending = _read_level(pending, parse, read)
+    files: dict[str, list[MarkdownlintLayer]] = {}
+    for ref in requested:
+        root = Path(ref).resolve()
+        layers, problem = _extend_layers(root, read, frozenset({root}))
+        if problem is not None:
+            raise ConfigError(f"markdownlint extends file: {problem}")
+        files[ref] = layers
+    for layers in files.values():
         for layer in layers:
-            check_markdownlint_table(Path(layer["name"]), layer["table"], has_custom)
-    return {
-        ref: [MarkdownlintLayer(layer["name"], layer["table"]) for layer in layers]
-        for ref, layers in out["files"].items()
+            check_markdownlint_table(Path(layer.name), layer.table, has_custom)
+    return files
+
+
+def _read_level(
+    level: list[Path],
+    parse: Callable[[dict[str, str]], dict[Path, tuple[object, str | None]]],
+    read: dict[Path, _JsoncFile],
+) -> list[Path]:
+    """Read and parse one level of extends files into ``read`` (a file no
+    level read before): its own entries and the references it names, or its
+    problem. Returns the files the level's references name that were not
+    seen yet — the next level."""
+    texts: dict[str, str] = {}
+    for file in level:
+        try:
+            texts[str(file)] = file.read_bytes().decode("utf-8", "replace")
+        except OSError as err:
+            read[file] = _JsoncFile(problem=_unreadable(file, err))
+    for file, (value, problem) in parse(texts).items():
+        read[file] = _jsonc_file(file, value, problem)
+    return [
+        target
+        for file in level
+        if read[file].problem is None
+        for target in _nested_refs(file, read[file].refs)
+        if target not in read
+    ]
+
+
+def _jsonc_file(file: Path, value: object, problem: str | None) -> _JsoncFile:
+    """One parsed extends file: its problem, or its own entries (``extends``
+    peeled off) with the references it names."""
+    if problem is not None:
+        return _JsoncFile(problem=problem)
+    if not isinstance(value, dict):
+        return _JsoncFile(problem=f"{file}: does not hold a JSON object")
+    return _JsoncFile(
+        table={name: item for name, item in value.items() if name != "extends"},
+        refs=[] if "extends" not in value else _flattened(value["extends"]),
+    )
+
+
+def _nested_refs(file: Path, refs: list[object]) -> list[Path]:
+    """The files the references of ``file`` name: a reference resolves
+    against the directory of the file naming it; one that is no file name
+    names none — it is judged when the chain is assembled."""
+    return [(file.parent / ref).resolve() for ref in refs if isinstance(ref, str) and ref.strip()]
+
+
+def _unreadable(file: Path, err: OSError) -> str:
+    """The problem line of a file that cannot be read, naming the error the
+    way the file system does (``ENOENT``)."""
+    code = errno.errorcode.get(err.errno, err.errno)
+    return f"{file}: cannot be read ({code})"
+
+
+def _flattened(refs: object) -> list[object]:
+    """The references an ``extends`` value names: a string is one, a list is
+    its items with one nesting level flattened."""
+    listed = refs if isinstance(refs, list) else [refs]
+    return [item for entry in listed for item in (entry if isinstance(entry, list) else [entry])]
+
+
+def _extend_layers(
+    file: Path, read: Mapping[Path, _JsoncFile], chain: frozenset[Path]
+) -> tuple[list[MarkdownlintLayer], str | None]:
+    """The layers one file stands for, walked depth first in reading order,
+    or the first problem met along the way: a file reached again along its
+    own extends chain (``chain``) is a problem, not a recursion."""
+    status = read[file]
+    if status.problem is not None:
+        return [], status.problem
+    layers: list[MarkdownlintLayer] = []
+    for ref in status.refs:
+        if not isinstance(ref, str) or not ref.strip():
+            return [], f"{file}: extends {json.dumps(ref, ensure_ascii=False)}: not a file"
+        target = (file.parent / ref).resolve()
+        if target in chain:
+            return [], (
+                f"{target}: is reached again along its own extends chain ({file} extends it)"
+            )
+        nested, problem = _extend_layers(target, read, chain | {target})
+        if problem is not None:
+            return [], problem
+        layers.extend(nested)
+    layers.append(MarkdownlintLayer(str(file), status.table))
+    return layers, None
+
+
+def _jsonc_parser(
+    package_dir: Path,
+) -> Callable[[dict[str, str]], dict[Path, tuple[object, str | None]]]:
+    """A batched JSONC parser over the parse shim: texts by file name in,
+    each file's parsed value — or its problem line — out. Reading a file,
+    walking a chain, and judging an entry are Python's; the parse is the
+    one step that needs the npm package."""
+    shim = shim_path("jsonc_parse.mjs")
+
+    def parse(texts: dict[str, str]) -> dict[Path, tuple[object, str | None]]:
+        if not texts:
+            return {}
+        with scratch_dir() as scratch:
+            input_path = scratch / "jsonc_parse_input.json"
+            payload = {"packageDir": str(package_dir), "texts": texts}
+            input_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            results = json.loads(run_node([str(shim), str(input_path)], TIMEOUT_S))["results"]
+        return {
+            Path(name): (
+                (entry["value"], None)
+                if entry["ok"]
+                else (None, f"{name}: is not valid JSONC: {entry['error']}")
+            )
+            for name, entry in results.items()
+        }
+
+    return parse
+
+
+def _invoke(
+    group: _ConfigGroup, batch: list[Document], context: CheckContext, *, fix: bool
+) -> dict:
+    """Run one shim invocation over one batch of a group and return its
+    parsed output.
+
+    The payload carries the group's resolved rule configuration and the two
+    loading keys, plus the documents as strings keyed by their absolute
+    paths — the keys the results come back under, so mapping findings onto
+    documents is a dictionary lookup with no path resolution at all. A fix
+    run adds each document's suppression verdicts
+    (:func:`md_check.document.directives.markdownlint_suppression`): the
+    shim drops the errors a directive covers before applying fixes. The
+    shim always runs the library with ``noInlineConfig``: markdownlint's own
+    ``markdownlint-disable`` comments are inert on both flows.
+    """
+    settings: dict = {}
+    if context.config.markdownlint.custom_rules:
+        settings["customRules"] = context.config.markdownlint.custom_rules
+    if context.config.markdownlint.module_paths:
+        settings["modulePaths"] = context.config.markdownlint.module_paths
+    payload: dict = {
+        "packageDir": str(context.runtimes["markdownlint"]),
+        "anchor": str(_run_root(context.config)),
+        "settings": settings,
+        "config": group.config,
+        "strings": {str(doc.absolute_path): doc.text for doc in batch},
+        "fix": fix,
     }
+    if fix:
+        payload["suppress"] = {
+            str(doc.absolute_path): markdownlint_suppression(doc, group.config) for doc in batch
+        }
+    with scratch_dir() as scratch:
+        input_path = scratch / "markdownlint_input.json"
+        input_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        run_node([str(shim_path("markdownlint_lint.mjs")), str(input_path)], TIMEOUT_S)
+        out = json.loads(input_path.with_suffix(".json.out").read_text(encoding="utf-8"))
+    return out
+
+
+def shim_path(name: str) -> Path:
+    """The installed path of a shim script."""
+    return Path(str(files("md_check").joinpath("shims", name)))
+
+
+def _warn_options_while_off(
+    unused: Sequence[OptionsWhileOff], warned: set[str], notify: Callable[[str], None]
+) -> None:
+    """Report each rule an entry gave options while it was off, once a run.
+
+    The same tables serve every batch and often several groups, so a
+    message already reported is dropped.
+    """
+    for entry in unused:
+        message = entry.message()
+        if message not in warned:
+            warned.add(message)
+            notify(message)
 
 
 def _map_findings(results: dict[str, list[dict]], by_name: dict[str, Document]) -> list[Finding]:

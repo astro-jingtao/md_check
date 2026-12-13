@@ -933,7 +933,7 @@ class TestExtendsFiles:
         assert code == 0
         assert doc.read_text(encoding="utf-8") == "line one line two\n"
         assert shims.count("markdownlint_lint.mjs") == 2
-        assert shims.count("markdownlint_extends.mjs") == 1
+        assert shims.count("jsonc_parse.mjs") == 1
 
     @pytest.mark.parametrize(
         ("text", "fragment"),

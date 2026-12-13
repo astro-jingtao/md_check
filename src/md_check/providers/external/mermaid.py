@@ -1,9 +1,10 @@
 """Mermaid render backend: parse every mermaid fence with real Mermaid.
 
 isomorphic-mermaid wires a server-friendly DOM under mermaid 12, so
-``mermaid.parse`` runs headless without a browser. Parse errors carry a
-diagram-relative line ("Parse error on line 3"), mapped back to the
-document line of the fence.
+``mermaid.parse`` runs headless without a browser. The shim returns each
+thrown error's name and message as they are; a parse error's diagram-relative
+line ("Parse error on line 3") is mapped back here to the document line of
+the fence.
 """
 
 from __future__ import annotations
@@ -53,7 +54,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
     for (doc, fence), result in zip(diagrams, results, strict=True):
         if result.get("ok"):
             continue
-        error = str(result.get("error") or "mermaid parse failed").splitlines()[0]
+        error = _error_text(result)
         line = fence.start_line + 1
         match = _ERROR_LINE_RE.search(error)
         if match:
@@ -68,6 +69,13 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
             )
         )
     return findings
+
+
+def _error_text(result: dict) -> str:
+    """A failed parse as one line: the error's name, then its message with
+    its line breaks spaced out."""
+    error = str(result.get("error") or "mermaid parse failed").replace("\n", " ")
+    return f"{result.get('name') or 'Error'}: {error}"
 
 
 def _run_shim(package_dir: Path, codes: list[str]) -> list[dict]:

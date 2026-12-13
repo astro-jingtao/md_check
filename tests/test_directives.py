@@ -7,6 +7,8 @@ every external tool off, so nothing here needs the npm runtime.
 
 from __future__ import annotations
 
+import pytest
+
 from md_check.cli import main
 from md_check.config import Config, ForbiddenWordGroup
 from md_check.document.directives import (
@@ -417,19 +419,22 @@ class TestFileVerb:
         sup = suppression(tmp_path, "note `<!-- md-check-disable-file -->` here\nWIP\n")
         assert not is_suppressed(sup, RULE, 1)
 
-    def test_payload_carries_the_file_pattern_lists(self, tmp_path):
+    def test_payload_carries_the_file_verb_as_every_line(self, tmp_path):
         payload = markdownlint_suppression(
-            write_doc(tmp_path, "a.md", "<!-- md-check-disable-file markdownlint.MD010 -->\ntext\n")
+            write_doc(
+                tmp_path, "a.md", "<!-- md-check-disable-file markdownlint.MD010 -->\ntext\n"
+            ),
+            ("MD009", "MD010"),
         )
-        assert payload["file"] == [["markdownlint.MD010"]]
-        assert payload["segments"] == []
+        assert payload == {"MD010": True}
 
     def test_payload_omits_a_misplaced_file_verb(self, tmp_path):
         # The fix-side filter sees exactly the verbs the check side does.
         payload = markdownlint_suppression(
-            write_doc(tmp_path, "a.md", "# T\n<!-- md-check-disable-file markdownlint.MD010 -->\n")
+            write_doc(tmp_path, "a.md", "# T\n<!-- md-check-disable-file markdownlint.MD010 -->\n"),
+            ("MD009", "MD010"),
         )
-        assert payload["file"] == []
+        assert payload == {}
 
 
 class TestMisplacedFileVerb:
@@ -492,47 +497,51 @@ class TestMisplacedFileVerb:
 
 
 class TestLintSuppression:
-    """The fixer-side filter payload: the check state, JSON-shaped.
+    """The fixer-side suppression payload: the check side's own verdicts, per
+    rule — ``True`` where a rule is suppressed at every line, else the
+    half-open 0-based ``[start, end]`` line spans where it is; a rule no
+    directive suppresses is absent. The verdicts are computed by the one
+    state machine both flows read, so the fix-side filter is the check-side
+    filter by construction (``test_the_payload_agrees_with_the_check_side_line_by_line``)."""
 
-    The payload mirrors the check-side state machine verbatim (the shim
-    evaluates it with the same pattern matching), so these tests pin the
-    shape: ``segments`` as ``[start, end, all_off, off, on]`` runs,
-    ``points``/``after`` keyed by the directive's own 0-based line.
-    """
+    RULES = ("MD009", "MD010", "MD013")
 
     def payload(self, tmp_path, text: str) -> dict:
-        return markdownlint_suppression(write_doc(tmp_path, "a.md", text))
+        return markdownlint_suppression(write_doc(tmp_path, "a.md", text), self.RULES)
 
     def test_document_without_directives_is_empty(self, tmp_path):
-        assert self.payload(tmp_path, "# T\n\ntext\n") == {
-            "segments": [],
-            "points": {},
-            "after": {},
-            "file": [],
+        assert self.payload(tmp_path, "# T\n\ntext\n") == {}
+
+    def test_bare_disable_spans_to_the_end_of_the_document(self, tmp_path):
+        # ``True`` is the file verb's alone: a block disable runs from its line.
+        assert self.payload(tmp_path, "<!-- md-check-disable -->\ntext\n") == {
+            "MD009": [[0, 2]],
+            "MD010": [[0, 2]],
+            "MD013": [[0, 2]],
         }
 
-    def test_bare_disable_is_a_whole_layer_segment(self, tmp_path):
-        payload = self.payload(tmp_path, "<!-- md-check-disable -->\ntext\n")
-        assert payload["segments"] == [[0, 2, True, [], []]]
+    def test_a_file_verb_is_every_line(self, tmp_path):
+        # A named file verb covers the rules it names alone; an unnamed one
+        # covers every rule in play.
+        named = self.payload(tmp_path, "<!-- md-check-disable-file MD010 -->\ntext\n")
+        assert named == {"MD010": True}
+        every = self.payload(tmp_path, "<!-- md-check-disable-file -->\ntext\n")
+        assert every == {"MD009": True, "MD010": True, "MD013": True}
 
-    def test_named_disable_carries_the_patterns_verbatim(self, tmp_path):
-        payload = self.payload(tmp_path, "<!-- md-check-disable markdownlint.MD010 -->\n\ttab\n")
-        assert payload["segments"] == [[0, 2, False, ["markdownlint.MD010"], []]]
+    def test_named_disable_spans_from_its_line_on(self, tmp_path):
+        text = "text\n<!-- md-check-disable markdownlint.MD010 -->\n\ttab\n"
+        assert self.payload(tmp_path, text) == {"MD010": [[1, 3]]}
 
-    def test_own_rule_directives_ride_along_unchanged(self, tmp_path):
-        # The payload is the whole state, not a markdownlint projection: the shim's
-        # matching makes own-layer patterns match no markdownlint rule.
-        payload = self.payload(tmp_path, "<!-- md-check-disable content -->\ntext\n")
-        assert payload["segments"] == [[0, 2, False, ["content"], []]]
+    def test_own_rule_directives_suppress_no_markdownlint_rule(self, tmp_path):
+        # The verdicts are judged against the rules in play: an own-layer
+        # pattern names none of them.
+        assert self.payload(tmp_path, "<!-- md-check-disable content -->\ntext\n") == {}
 
-    def test_named_enable_under_a_bare_disable(self, tmp_path):
+    def test_named_enable_under_a_bare_disable_punches_a_hole(self, tmp_path):
         payload = self.payload(
             tmp_path, "<!-- md-check-disable -->\n<!-- md-check-enable MD013 -->\ntext\n"
         )
-        assert payload["segments"] == [
-            [0, 1, True, [], []],
-            [1, 3, True, [], ["MD013"]],
-        ]
+        assert payload == {"MD009": [[0, 3]], "MD010": [[0, 3]], "MD013": [[0, 1]]}
 
     def test_restore_returns_to_the_outer_state(self, tmp_path):
         payload = self.payload(
@@ -541,27 +550,61 @@ class TestLintSuppression:
             "<!-- md-check-disable -->\n"
             "<!-- md-check-restore -->\n",
         )
-        assert payload["segments"] == [
-            [0, 1, False, ["MD010"], []],
-            [1, 2, True, ["MD010"], []],  # bare disable sets all_off, off survives
-            [2, 3, False, ["MD010"], []],
-        ]
+        assert payload == {"MD009": [[1, 2]], "MD010": [[0, 3]], "MD013": [[1, 2]]}
 
-    def test_line_scoped_verbs_land_in_the_point_maps(self, tmp_path):
+    def test_line_scoped_verbs_span_their_line_alone(self, tmp_path):
         payload = self.payload(
             tmp_path,
             "<!-- md-check-disable-next-line MD009 -->\nWIP\n\nx <!-- md-check-disable-line -->\n",
         )
-        assert payload["segments"] == []
-        assert payload["after"] == {0: [["MD009"]]}
-        assert payload["points"] == {3: [[]]}
+        assert payload == {"MD009": [[1, 2], [3, 4]], "MD010": [[3, 4]], "MD013": [[3, 4]]}
 
-    def test_enable_unnamed_closes_the_segment(self, tmp_path):
+    def test_enable_unnamed_closes_the_span(self, tmp_path):
         payload = self.payload(
             tmp_path,
             "<!-- md-check-disable markdownlint -->\ntext\n<!-- md-check-enable -->\ntext\n",
         )
-        assert payload["segments"] == [[0, 2, False, ["markdownlint"], []]]
+        assert payload == {"MD009": [[0, 2]], "MD010": [[0, 2]], "MD013": [[0, 2]]}
+
+    def test_overlapping_spans_merge(self, tmp_path):
+        # A next-line disable and a block disable on the same line cover
+        # overlapping spans: they read as one.
+        payload = self.payload(
+            tmp_path,
+            "<!-- md-check-disable-next-line MD009 -->\n<!-- md-check-disable MD009 -->\nx\n",
+        )
+        assert payload == {"MD009": [[1, 3]]}
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "# T\n\ntext\n",
+            "<!-- md-check-disable -->\na\n<!-- md-check-enable MD013 -->\nb\n"
+            "<!-- md-check-restore -->\nc\n",
+            "<!-- md-check-disable markdownlint -->\nx\n<!-- md-check-disable-next-line -->\ny\n",
+            "a <!-- md-check-disable-line MD009 -->\n<!-- md-check-disable MD010 -->\nb\n"
+            "<!-- md-check-enable markdownlint.MD010 -->\nc\n",
+            "<!-- md-check-disable-file markdownlint.MD013 -->\n<!-- md-check-disable MD009 -->\nx\n",
+            "---\nt: x\n---\n<!-- md-check-disable-next-line MD009 -->\nx\n",
+        ],
+    )
+    def test_the_payload_agrees_with_the_check_side_line_by_line(self, tmp_path, text):
+        doc = write_doc(tmp_path, "a.md", text)
+        payload = markdownlint_suppression(doc, self.RULES)
+        suppression = suppression_for(doc)
+        for name in self.RULES:
+            expected = {
+                line
+                for line in range(len(doc.lines))
+                if suppression.suppressed(f"markdownlint.{name}", line)
+            }
+            where = payload.get(name, [])
+            covered = (
+                set(range(len(doc.lines)))
+                if where is True
+                else {line for start, end in where for line in range(start, end)}
+            )
+            assert covered == expected, (name, text)
 
 
 def run_check(tmp_path, capsys, text: str) -> tuple[int, str]:

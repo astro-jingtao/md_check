@@ -37,7 +37,7 @@ take, and a value of the wrong type stop the run when the file is read.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
@@ -46,6 +46,7 @@ import math
 from pathlib import Path
 import re
 import tomllib
+from types import MappingProxyType
 from typing import Any
 
 from md_check import schema
@@ -620,6 +621,99 @@ def _merged_value(earlier: object, later: object) -> object:
     if isinstance(earlier, dict) and isinstance(later, dict):
         return overlay(earlier, later)
     return later
+
+
+@dataclass
+class RuleState:
+    """One rule's state as the writers of its setting are read in order —
+    the fold every rule configuration is resolved by (:mod:`md_check.providers.external.markdownlint`
+    for markdownlint's tables; the own rules' options-while-off report).
+
+    A rule is on until a writer turns it off and stays off until one turns
+    it back on explicitly. A writer's value acts by its shape (:meth:`write`):
+    a boolean writes the state alone, a table writes its options option by
+    option and the state when it names ``enabled``, and a table of options
+    alone leaves the state as it is — given to a rule that is off, its
+    options go unused, and the writer is remembered (``given``) with the
+    writer and the entry that turned the rule off (``off_since``).
+    """
+
+    on: bool
+    switched: bool = False
+    options: dict[str, Any] = field(default_factory=dict)
+    off_since: tuple[str, str] | None = None
+    given: str | None = None
+
+    def write(
+        self,
+        value: object,
+        where: str,
+        key: str,
+        defaults: Mapping[str, Any] = MappingProxyType({}),
+        extendable: Collection[str] = (),
+    ) -> None:
+        """One writer's value for the setting: ``where`` names the writer (its
+        table), ``key`` the entry as written. An option among ``extendable``
+        takes the extend form ``{ add = […] }``, which appends to the option
+        read so far — its base is ``defaults``' value for it when no writer
+        wrote the option."""
+        if not isinstance(value, dict):
+            self._switch(bool(value), where, f"{key} = {_state_word(value)}")
+            return
+        enabled: object = None
+        for option, item in value.items():
+            if option == "enabled":
+                enabled = item
+            elif is_add(item) and option in extendable:
+                base = self.options.get(option, defaults.get(option))
+                self.options[option] = [*(base if isinstance(base, list) else []), *item[_ADD]]
+            else:
+                self.options[option] = item
+        if enabled is not None:
+            self._switch(bool(enabled), where, f"{key} = {{ enabled = {_state_word(enabled)} }}")
+        elif not self.on:
+            self.given = where
+
+    def default(self, on: bool, where: str) -> None:
+        """A writer's ``default`` for a rule no entry switched yet: the state
+        every such rule takes, off under the entry ``default = false``."""
+        if self.switched:
+            return
+        self.on = on
+        self.off_since = None if on else (where, "default = false")
+        if on:
+            self.given = None
+
+    def _switch(self, on: bool, where: str, because: str) -> None:
+        self.on = on
+        self.switched = True
+        self.given = None
+        self.off_since = None if on else (where, because)
+
+
+def _state_word(value: object) -> str:
+    """A state as the messages spell it, the way a configuration file does."""
+    return "true" if value else "false"
+
+
+@dataclass(frozen=True)
+class OptionsWhileOff:
+    """A rule an entry gave options while it was off: the rule, the writer
+    that gave them (``given``), and the writer and the entry that turned the
+    rule off (``cause``, ``because``)."""
+
+    rule: str
+    given: str
+    cause: str
+    because: str
+
+    def message(self) -> str:
+        """The warning line that reports it."""
+        return (
+            f"warning: {self.given}: {self.rule} is given options but stays off — "
+            f"{self.cause} turns it off ({self.because}); add enabled = true to its "
+            "table, or drop the options"
+        )
 
 
 def effective_render(config: Config, file: str) -> RenderSettings:

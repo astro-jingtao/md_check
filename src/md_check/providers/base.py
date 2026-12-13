@@ -35,6 +35,10 @@ class CheckContext:
         markdownlint provider reads them on its first pass of the run and
         keeps them here, since the format flow asks every round. None
         until read.
+    markdownlint_custom_rules : tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] | None
+        Loaded custom-rule metadata as ``((names, tags), ...)`` — queried once
+        per run when ``customRules`` is configured so Python folds custom and
+        built-in rules under one path. None until loaded.
     """
 
     config: Config
@@ -43,6 +47,7 @@ class CheckContext:
     cache_root: Path
     runtimes: dict[str, Path] = field(default_factory=dict)
     markdownlint_extends: dict[str, list[MarkdownlintLayer]] | None = None
+    markdownlint_custom_rules: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] | None = None
 
 
 class Provider(Protocol):

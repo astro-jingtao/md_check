@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- markdownlint rule-configuration folding, `extends` chain traversal, fix-side directive suppression evaluation, and Mermaid error formatting all live in Python now; the Node shims only load modules and call the external libraries (`katex`, `mermaid`, `jsonc-parser`, `markdownlint`). Documents whose different markdownlint tables resolve to the same configuration now share one invocation, and prefixed markdownlint ids (`markdownlint.MD009`) work in `[global.lint] ignore` and `[format] not_format` on fix runs alongside bare ids.
+
 - `mdc` writes its per-run hand-off files for the external tools under `<temp>/mdc/run-*/` (they were under `<temp>/md-check/`). The root is named for the command now, so a cleanup of the project's own temp directory `md-check` — an agent's scratch directory by the same name — no longer removes the files of a running `mdc` and stops it with exit code 2.
 
 - **BREAKING** — the JSON reports name the run's runtime messages `messages`: `mdc check --json` carries them as a `messages` array next to `findings` and `summary`, `mdc format --json` next to `changed`. The array was `warnings`, one spelling with `summary.warnings` — the count of warn-level findings — so a caller reading `summary.warnings == 0` could take it for "no warnings". `summary` is unchanged.

@@ -35,11 +35,12 @@ on the check flow.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from itertools import pairwise
 import re
 
+from md_check import schema
 from md_check.document.model import Document, prose_lines
 from md_check.finding import Finding, rule_matches
 
@@ -163,6 +164,28 @@ class Suppression:
     def _covers(patterns: tuple[str, ...], rule: str) -> bool:
         """True when the pattern list is empty (every rule) or names ``rule``."""
         return not patterns or any(rule_matches(pattern, rule) for pattern in patterns)
+
+    def suppressed_spans(self, rule: str, total: int) -> bool | list[list[int]]:
+        """Where ``rule`` is suppressed over ``total`` lines: True when at
+        every line, else the merged half-open 0-based ``[start, end]`` line
+        spans where it is, and nothing suppressed yields ``[]``. Each line's
+        verdict is the one :meth:`suppressed` gives — the block-scope state
+        is constant over a segment, so it is judged once per segment; the
+        line-scoped verbs and the file verb are judged where they sit."""
+        if any(self._covers(patterns, rule) for patterns in self._file):
+            return True
+        spans: list[tuple[int, int]] = []
+        for start, end, all_off, off, on in _state_segments(self, self._events, total):
+            disabled = all_off or any(rule_matches(pattern, rule) for pattern in off)
+            if disabled and not any(rule_matches(pattern, rule) for pattern in on):
+                spans.append((start, end))
+        for line, lists in self._on_line.items():
+            if any(self._covers(patterns, rule) for patterns in lists):
+                spans.append((line, line + 1))
+        for line, lists in self._after_line.items():
+            if any(self._covers(patterns, rule) for patterns in lists):
+                spans.append((line + 1, line + 2))
+        return _merge_spans(spans)
 
 
 def suppression_for(doc: Document) -> Suppression:
@@ -352,40 +375,45 @@ _BLOCK_VERBS = ("disable", "enable", "restore")
 _CLEAR_STATE = (False, frozenset(), frozenset())
 
 
-def markdownlint_suppression(doc: Document) -> dict:
-    """The document's directive state as the markdownlint fixer's filter payload.
+def markdownlint_suppression(
+    doc: Document, rules: Iterable[str] | None = None
+) -> dict[str, bool | list[list[int]]]:
+    """The markdownlint fixer's suppression payload: for each rule that any
+    directive of ``doc`` suppresses, where it is suppressed — ``True`` at
+    every line, else half-open 0-based ``[start, end]`` line spans.
 
     The fix flow runs markdownlint over the raw document — its own inline
     comments inert, exactly as on the check flow — and drops the errors
     whose finding the check-side filter would suppress, so the fixer
-    applies the fixes of exactly the reported findings. The payload
-    mirrors the check-side state machine verbatim, so the flows cannot
-    drift: ``segments`` carries the block-scope state as
-    ``[start, end, all_off, off, on]`` records over 0-based half-open
-    line spans (pattern lists sorted), ``points`` and ``after`` carry
-    the two line-scoped verbs' pattern lists keyed by their directive's
-    own 0-based line, and ``file`` carries the file verb's pattern lists
-    (empty list = every rule). The shim evaluates them against each
-    error's rule name the same way
-    :func:`md_check.finding.rule_matches` does.
+    applies the fixes of exactly the reported findings. The verdicts are
+    the check side's own (:class:`Suppression`), evaluated here in Python
+    against the rules in play — the bare names the library reports each
+    rule under (``MD009``), built-in ones by default; the shim only looks
+    a rule and a line up.
     """
     events = [event for _, event in _directive_comments(doc)]
-    points: dict[int, list[list[str]]] = {}
-    after: dict[int, list[list[str]]] = {}
-    file_rules: list[list[str]] = []
-    for event in events:
-        if event.verb == "disable-line":
-            points.setdefault(event.line, []).append(sorted(event.patterns))
-        elif event.verb == "disable-next-line":
-            after.setdefault(event.line, []).append(sorted(event.patterns))
-        elif event.verb == "disable-file":
-            file_rules.append(sorted(event.patterns))
-    return {
-        "segments": _state_segments(Suppression(events), events, len(doc.lines)),
-        "points": points,
-        "after": after,
-        "file": file_rules,
+    if not events:
+        return {}
+    suppression = Suppression(events)
+    rule_names = tuple(schema.MARKDOWNLINT_RULES) if rules is None else tuple(dict.fromkeys(rules))
+    spans = {
+        name: suppression.suppressed_spans(f"{schema.MARKDOWNLINT_LAYER}.{name}", len(doc.lines))
+        for name in rule_names
     }
+    return {name: where for name, where in spans.items() if where}
+
+
+def _merge_spans(spans: list[tuple[int, int]]) -> list[list[int]]:
+    """Collapse overlapping or adjacent half-open line spans into minimal
+    sorted ``[start, end]`` pairs."""
+    merged: list[list[int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            if end > merged[-1][1]:
+                merged[-1][1] = end
+        else:
+            merged.append([start, end])
+    return merged
 
 
 def _state_segments(suppression: Suppression, events: list[_Event], total: int) -> list[list]:
