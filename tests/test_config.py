@@ -680,6 +680,43 @@ class TestLintSelection:
         with pytest.raises(ConfigError, match=r"latex_delimiters: unknown keys \['add'\]"):
             load(tmp_path, "[global.render]\nlatex_delimiters = { add = [1] }\n")
 
+    def test_a_rule_options_list_takes_the_extend_form(self, tmp_path):
+        # A rule's option whose value is a list is a list key like any other:
+        # under [per-file] the extend form appends to what the earlier tables
+        # left — the global ban stays, the added words and groups follow it —
+        # while the plain list replaces it; an option that is no list takes
+        # no extend form.
+        config = load(
+            tmp_path,
+            '[global.content]\nforbidden_word = { ban = ["TODO"] }\n'
+            '[per-file."docs/*.md".content]\n'
+            "forbidden_word = { ban = { add = [\"XXX\", { re = ['FIXME-\\d+'] }] } }\n"
+            '[per-file."legacy/*.md".content]\nforbidden_word = { ban = ["WIP"] }\n',
+        )
+        assert config.per_file["docs/*.md"].content == {
+            "forbidden_word": {
+                "ban": {
+                    "add": [
+                        ForbiddenWordGroup(words=("XXX",)),
+                        ForbiddenWordGroup(patterns=("FIXME-\\d+",)),
+                    ]
+                }
+            }
+        }
+        docs = effective_content(config, "docs/a.md").forbidden_word.ban
+        assert [(group.words, group.patterns) for group in docs] == [
+            (("TODO",), ()),
+            (("XXX",), ()),
+            ((), ("FIXME-\\d+",)),
+        ]
+        legacy = effective_content(config, "legacy/a.md").forbidden_word.ban
+        assert [group.words for group in legacy] == [("WIP",)]
+        assert [group.words for group in effective_content(config, "a.md").forbidden_word.ban] == [
+            ("TODO",)
+        ]
+        with pytest.raises(ConfigError, match=r"image_alt_short\.min_length must be an integer"):
+            load(tmp_path, "[global.content]\nimage_alt_short = { min_length = { add = [1] } }\n")
+
     def test_removed_enabled_is_a_plain_unknown_key(self, tmp_path):
         # The key duplicated ignore = ["markdownlint"] and turned only markdownlint
         # off under a section that handles every rule; no key was ever released,
