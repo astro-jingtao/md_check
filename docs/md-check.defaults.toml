@@ -21,10 +21,11 @@ exclude = []
 fence_unclosed = true
 math_adjacency = true
 math_delimiters = true
-latex_delimiters = { enabled = true, mode = "forbid" }
+latex_delimiters = true
 math_invalid = true
 mermaid_invalid = true
 dollar_math = { allow_space = false, allow_digits = false, inline_double_dollar = "display" }
+latex_math = false
 
 [global.reference]
 link_missing = true
@@ -41,11 +42,12 @@ cjk_latin_spacing = true
 directive_misplaced = true
 paragraph_multiline = false
 frontmatter_invalid = true
-frontmatter_dialect = { enabled = true, format = "yaml" }
+frontmatter_dialect = true
 frontmatter_missing_key = { enabled = true, required = [] }
 required_title = { enabled = true, headings = [] }
 encoding_mismatch = { enabled = true, expected = "*" }
 line_ending_mismatch = { enabled = true, expected = "*" }
+frontmatter_format = "yaml"
 read_encodings = ["utf-8"]
 
 [global.lint]

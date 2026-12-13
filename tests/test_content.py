@@ -577,14 +577,14 @@ class TestFrontmatterDialects:
 
     def test_declared_toml_block_passes(self, tmp_path):
         cfg = {
-            "frontmatter_dialect": {"format": "toml"},
+            "frontmatter_format": "toml",
             "frontmatter_missing_key": {"required": ["title"]},
         }
         result = check(tmp_path, '+++\ntitle = "T"\n+++\n', cfg)
         assert result == []
 
     def test_yaml_body_in_toml_project_is_dialect_finding(self, tmp_path):
-        cfg = {"frontmatter_dialect": {"format": "toml"}}
+        cfg = {"frontmatter_format": "toml"}
         result = check(tmp_path, "---\ntitle: T\n---\n", cfg)
         assert [r for r, _ in result] == ["content.frontmatter-dialect"]
         assert "yaml" in result[0][1]
@@ -592,25 +592,25 @@ class TestFrontmatterDialects:
 
     def test_json_block_passes_under_declared_json(self, tmp_path):
         cfg = {
-            "frontmatter_dialect": {"format": "json"},
+            "frontmatter_format": "json",
             "frontmatter_missing_key": {"required": ["title"]},
         }
         result = check(tmp_path, '---\n{"title": "T"}\n---\n', cfg)
         assert result == []
 
     def test_yaml_body_in_json_project_is_dialect_finding(self, tmp_path):
-        cfg = {"frontmatter_dialect": {"format": "json"}}
+        cfg = {"frontmatter_format": "json"}
         result = check(tmp_path, "---\ntitle: T\n---\n", cfg)
         assert [r for r, _ in result] == ["content.frontmatter-dialect"]
 
     def test_json_list_body_is_invalid(self, tmp_path):
-        cfg = {"frontmatter_dialect": {"format": "json"}}
+        cfg = {"frontmatter_format": "json"}
         result = check(tmp_path, "---\n[1, 2]\n---\n", cfg)
         assert [r for r, _ in result] == ["content.frontmatter-invalid"]
         assert "mapping" in result[0][1]
 
     def test_invalid_toml_reports_declared_error(self, tmp_path):
-        cfg = {"frontmatter_dialect": {"format": "toml"}}
+        cfg = {"frontmatter_format": "toml"}
         # A leading unterminated quote fails every dialect, so the declared
         # dialect's own wording is reported.
         result = check(tmp_path, '+++\n"title\n+++\n', cfg)
@@ -618,7 +618,7 @@ class TestFrontmatterDialects:
         assert "TOML" in result[0][1]
 
     def test_toml_garbage_that_is_a_yaml_scalar_reports_mapping(self, tmp_path):
-        cfg = {"frontmatter_dialect": {"format": "toml"}}
+        cfg = {"frontmatter_format": "toml"}
         result = check(tmp_path, "+++\ntitle =\n+++\n", cfg)
         assert [r for r, _ in result] == ["content.frontmatter-invalid"]
         assert "mapping" in result[0][1]

@@ -30,10 +30,10 @@ def rules_for(
     return [(f.rule, f.line) for f in findings]
 
 
-def latex_config(mode: str) -> Config:
-    """Config with ``latex_delimiters`` at one mode — the parse behavior is pinned explicitly."""
+def latex_config(parse: bool) -> Config:
+    """Config with ``latex_math`` set explicitly."""
     config = Config()
-    config.render = {"latex_delimiters": {"mode": mode}}
+    config.render = {"latex_math": parse}
     return config
 
 
@@ -208,15 +208,15 @@ class TestMathDelimiterShapes:
         assert rules_for(tmp_path, R"see $f\(x$ end" + "\n") == []
 
     def test_unclosed_latex_inline_flagged(self, tmp_path):
-        config = latex_config("parse")
+        config = latex_config(True)
         assert rules_for(tmp_path, R"\(x^2 text" + "\n", config) == [("render.latex-delimiters", 1)]
 
     def test_unmatched_latex_close_flagged(self, tmp_path):
-        config = latex_config("parse")
+        config = latex_config(True)
         assert rules_for(tmp_path, R"x\) text" + "\n", config) == [("render.latex-delimiters", 1)]
 
     def test_unclosed_latex_bracket_flagged(self, tmp_path):
-        config = latex_config("parse")
+        config = latex_config(True)
         assert rules_for(tmp_path, R"\[x" + "\n", config) == [("render.latex-delimiters", 1)]
 
     def test_double_backslash_not_a_delimiter(self, tmp_path):
@@ -236,24 +236,23 @@ class TestMathDelimiterShapes:
 
 class TestLatexDelimiterModes:
     def test_parse_reports_unbalanced_shapes(self, tmp_path):
-        config = latex_config("parse")
+        config = latex_config(True)
         # \( … \) is math under parse, so unbalanced ends are defects.
         assert rules_for(tmp_path, R"\(x^2 text" + "\n", config) == [("render.latex-delimiters", 1)]
         assert rules_for(tmp_path, R"x\) text" + "\n", config) == [("render.latex-delimiters", 1)]
         assert rules_for(tmp_path, R"\[x" + "\n", config) == [("render.latex-delimiters", 1)]
 
-    def test_an_off_rule_reports_nothing_whatever_the_mode(self, tmp_path):
-        # An off rule reports nothing whatever the mode: under `forbid` the
-        # delimiters are plain text, under `parse` they are math for KaTeX
-        # (`render.math-invalid`) alone.
-        for mode in ("forbid", "parse"):
+    def test_an_off_rule_reports_nothing_whatever_latex_math_says(self, tmp_path):
+        # An off rule reports nothing whether latex_math is false (plain text)
+        # or true (math for KaTeX alone).
+        for parse in (False, True):
             config = Config()
-            config.render = {"latex_delimiters": {"enabled": False, "mode": mode}}
+            config.render = {"latex_delimiters": {"enabled": False}, "latex_math": parse}
             assert rules_for(tmp_path, R"\(x^2 text" + "\n", config) == []
             assert rules_for(tmp_path, R"see \(x\) and \[y\]" + "\n", config) == []
 
     def test_forbid_flags_every_occurrence_with_columns(self, tmp_path):
-        config = latex_config("forbid")
+        config = latex_config(False)
         doc = write_doc(tmp_path, "a.md", R"see \(x\) and \[y\]" + "\n")
         findings = render.check_documents([doc], make_context(tmp_path, config=config))
         # Columns anchor at the backslash that starts each delimiter.
@@ -267,20 +266,20 @@ class TestLatexDelimiterModes:
 
     def test_forbid_leaves_masked_delimiters_alone(self, tmp_path):
         # Code spans and inline math are masked: only prose delimiters count.
-        config = latex_config("forbid")
+        config = latex_config(False)
         assert rules_for(tmp_path, "run `\\(x\\)` and $\\(y$ ok\n", config) == []
 
     def test_double_backslash_not_a_delimiter_in_any_mode(self, tmp_path):
-        for mode in ("parse", "forbid"):
-            assert rules_for(tmp_path, R"literal \\(paren" + "\n", latex_config(mode)) == []
+        for parse in (True, False):
+            assert rules_for(tmp_path, R"literal \\(paren" + "\n", latex_config(parse)) == []
 
-    def test_per_file_turns_the_rule_back_on_at_its_own_mode(self, tmp_path):
+    def test_per_file_turns_the_rule_back_on_with_latex_math(self, tmp_path):
         # Glob spelling matches the absolute temp path (leading * crosses /).
         config = Config()
         config.render = {"latex_delimiters": {"enabled": False}}
         config.per_file = {
             "*docs/*.md": PerFileRules(
-                render={"latex_delimiters": {"enabled": True, "mode": "parse"}}
+                render={"latex_delimiters": {"enabled": True}, "latex_math": True}
             )
         }
         doc = write_doc(tmp_path, "docs/a.md", R"\(x^2 text" + "\n")

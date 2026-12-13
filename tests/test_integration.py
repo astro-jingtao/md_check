@@ -1151,10 +1151,18 @@ class TestMathInvalid:
         assert out.count("render.math-invalid") == 2
         assert code == 1
 
-    def test_latex_delimiter_span_compiles(self, run):
-        # \(…\) spans are extracted with their math content and compiled.
-        _, out = run("inline \\(\\frac{1}{2}\\) math\n")
-        assert "math-invalid" not in out
+    def test_latex_delimiter_span_compiles(self, monkeypatch, runtime_cache, tmp_path, capsys):
+        # Under latex_math = true, \(…\) spans are extracted and compiled by KaTeX.
+        config = tmp_path / "latex.toml"
+        config.write_text("[global.render]\nlatex_math = true\n", encoding="utf-8")
+        doc = tmp_path / "doc.md"
+        doc.write_text("inline \\(\\frac{1}{2}\\) math\n", encoding="utf-8")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        assert main(["--no-color", "--config", str(config), str(doc)]) == 0
+        assert "math-invalid" not in capsys.readouterr().out
+        doc.write_text("broken \\(\\frac{\\) math\n", encoding="utf-8")
+        assert main(["--no-color", "--config", str(config), str(doc)]) == 1
+        assert "render.math-invalid" in capsys.readouterr().out
 
     def test_an_off_latex_rule_leaves_the_delimiters_plain_text(
         self, monkeypatch, runtime_cache, tmp_path, capsys
@@ -1166,7 +1174,15 @@ class TestMathInvalid:
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), str(doc)])
         capsys.readouterr()
-        assert code == 0  # not compiled, not shape-checked — plain text
+        assert code == 0  # latex_math defaults to false: plain text, not compiled
+        config.write_text(
+            "[global.render]\nlatex_delimiters = false\nlatex_math = true\n", encoding="utf-8"
+        )
+        code = main(["--no-color", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 1
+        assert "render.math-invalid" in out
+        assert "render.latex-delimiters" not in out
 
 
 class TestMermaidInvalid:

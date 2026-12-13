@@ -9,10 +9,10 @@ Four checks live here, each with a verified coverage gap behind it:
   invisible to it;
 - ``$$`` delimiter shape — an unclosed delimiter produces no math token at
   all, so nothing reaches KaTeX;
-- ``\\(`/`\\[`` delimiter handling — governed by
-  ``[global.render] latex_delimiters``: parsed as math or forbidden (most
-  Markdown readers outside LaTeX-land do not render ``\\(…\\)`` as math at
-  all).
+- ``\\(``/``\\[`` delimiter handling — governed by ``[global.render]
+  latex_math`` (false: forbidden, true: balanced) and the
+  ``latex_delimiters`` rule switch (most Markdown readers outside LaTeX-land
+  do not render ``\\(…\\)`` as math at all).
 
 Each of the four is one rule, switched by its own key under
 ``[global.render]`` — ``fence_unclosed``, ``math_adjacency``,
@@ -57,8 +57,8 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
             findings.extend(_check_math_adjacency(doc))
         if render.math_delimiters:
             findings.extend(_check_math_delimiters(doc))
-        if render.latex_delimiters.enabled:
-            findings.extend(_check_latex_delimiters(doc, render.latex_delimiters.mode))
+        if render.latex_delimiters:
+            findings.extend(_check_latex_delimiters(doc, parse=render.latex_math))
     return findings
 
 
@@ -148,17 +148,17 @@ def _check_math_delimiters(doc: Document) -> list[Finding]:
     return []
 
 
-def _check_latex_delimiters(doc: Document, mode: str) -> list[Finding]:
-    """Report on ``\\(`/`\\[`` delimiters according to ``mode``.
+def _check_latex_delimiters(doc: Document, *, parse: bool) -> list[Finding]:
+    """Report on ``\\(``/``\\[`` delimiters according to ``latex_math``.
 
-    ``parse`` — pair the delimiters stack-wise and flag the unbalanced end
-    (a double-backslash prefix keeps a literal ``\\(`` out of the scan, as
-    everywhere). ``forbid`` — every real occurrence is an error: most
+    ``parse=True`` — pair the delimiters stack-wise and flag the unbalanced
+    end (a double-backslash prefix keeps a literal ``\\(`` out of the scan,
+    as everywhere). ``parse=False`` — every real occurrence is an error: most
     Markdown readers do not render ``\\(…\\)`` as math, so a project can ban
     the syntax outright and point writers at ``$…$`` / ``$$…$$``.
     """
     positions = latex_delimiter_positions(doc)
-    if mode == "forbid":
+    if not parse:
         return [
             Finding(
                 file=str(doc.path),
@@ -167,7 +167,7 @@ def _check_latex_delimiters(doc: Document, mode: str) -> list[Finding]:
                 rule=RULE_LATEX_DELIMITERS,
                 message=(
                     f"LaTeX delimiter \\{char} is forbidden "
-                    '(latex_delimiters.mode = "forbid"); use $…$ or $$…$$ instead'
+                    "(latex_math = false); use $…$ or $$…$$ instead"
                 ),
                 col=col + 1,
             )

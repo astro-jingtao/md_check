@@ -708,7 +708,10 @@ class TestFormatGating:
         doc.write_text(text, encoding="utf-8")
         config = tmp_path / "test.toml"
         config.write_text(
-            TOOLS_OFF + '[global.content.frontmatter_dialect]\nformat = "yaml"\n',
+            TOOLS_OFF.replace(
+                'forbidden_word = { ban = ["WIP"] }',
+                'forbidden_word = { ban = ["WIP"] }\nfrontmatter_format = "yaml"',
+            ),
             encoding="utf-8",
         )
         code = main(["format", "--config", str(config), str(doc)])

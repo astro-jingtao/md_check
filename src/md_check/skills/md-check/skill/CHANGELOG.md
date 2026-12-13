@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14
+
+- **BREAKING** — settings consumed by more than one rule stand as independent keys rather than one rule's options: `[global.render] latex_delimiters.mode` (`forbid` | `parse`) is `[global.render] latex_math` (`false` | `true`, default `false`), and `[global.content] frontmatter_dialect.format` (`yaml` | `toml` | `json`) is `[global.content] frontmatter_format` (default `"yaml"`). `latex_delimiters` and `frontmatter_dialect` are plain boolean rule switches (`true` | `false`). The configuration map's `[global.render]`, `[global.content]`, and per-file rows say so.
+
 ## 2026-12-12
 
 - Changed — the `ZH` language preset carries the typographic forms of Traditional Chinese writing — exactly the CJK compatibility forms and small form variants a Chinese encoding carries (`︰`, `﹐`, the vertical brackets, the small variants), so they pass under `!(EN+ZH)`; the numbering symbols (`①`, `㈠`, `Ⅰ`) stay out: a Markdown list is `1.`. The configuration map's `[global.content]` row says so.

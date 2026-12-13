@@ -27,7 +27,8 @@ exclude = ["inbox"]
 [global.render]
 math_invalid = true          # false stops the KaTeX rule only
 mermaid_invalid = true       # false stops the Mermaid rule only
-latex_delimiters = { enabled = true, mode = "forbid" }   # a rule with options: the state next to them
+latex_delimiters = true      # false stops the LaTeX delimiter rule
+latex_math = false           # whether \(…\) and \[…\] are math for every rule
 dollar_math = { inline_double_dollar = "display" }       # how an inline $$…$$ decodes: display | single
 
 [global.reference]
@@ -38,8 +39,8 @@ forbidden_word = { ban = ["TODO", "FIXME"] }
 image_alt_short = { min_length = 0 }
 encoding_mismatch = { expected = "*" }      # any encoding; "utf-8" or "utf-16-le-bom" flags (and format stores) files not in it
 line_ending_mismatch = { expected = "*" }   # any line ending; "lf", "crlf", or "cr" flags (and format writes) files not that way
+frontmatter_format = "yaml"                 # yaml | toml | json — the declared frontmatter dialect
 read_encodings = ["utf-8"]                  # the default read chain itself: a mark-less file is strict UTF-8
-frontmatter_dialect = { format = "yaml" }   # yaml | toml | json
 frontmatter_missing_key = { required = ["title"] }
 required_title = { headings = [{ title = "Usage", level = 2, parent = "Guide" }] }
 
@@ -160,20 +161,13 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
-- **`latex_delimiters`** — `render.latex-delimiters`: LaTeX delimiters `\(…\)` and `\[…\]`: under `mode = "forbid"` every real occurrence, under `mode = "parse"` an unbalanced one
-  - default: `{ enabled = true, mode = "forbid" }`
+- **`latex_delimiters`** — `render.latex-delimiters`: LaTeX delimiters `\(…\)` and `\[…\]`: under `latex_math = false` every real occurrence, under `latex_math = true` an unbalanced one
+  - default: `true`
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
-    - `{ enabled = true | false, mode = … }` — the state next to the rule's options; an option left out keeps its default
-  - `mode` decides what the delimiters are for every rule, this one included when it is off: under `parse` they are math and KaTeX compiles them (`math_invalid`), under `forbid` they are plain text.
-  - Most Markdown readers do not render `\(…\)` as math, which is why the default forbids the delimiters.
-  - options
-    - **`mode`**
-      - default: `"forbid"`
-      - allowed values
-        - `"parse"` — the delimiters are math: shape-checked by `render.latex-delimiters`, compiled by KaTeX
-        - `"forbid"` — every real occurrence of `\(`, `\)`, `\[`, `\]` is an error; write `$…$` or `$$…$$` instead
+  - Whether `\(…\)` and `\[…\]` are math at all is `latex_math`: under `false` (the default) they are plain text and this rule forbids every occurrence; under `true` they are math — this rule checks balance and KaTeX compiles them (`math_invalid`).
+  - Most Markdown readers do not render `\(…\)` as math, which is why `latex_math` defaults to `false`.
 - **`math_invalid`** — `render.math-invalid`: a formula KaTeX cannot compile — every `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and `math` fence
   - default: `true`
   - allowed values
@@ -203,6 +197,12 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
       - `"display"` — an inline `$$…$$` is one display-math formula: compiled by KaTeX in display mode, masked whole, invisible to the `$$` delimiter count
       - `"single"` — single dollars are paired instead, so `$$x$$` is a literal `$`, the math `x`, and another literal `$`
     - Under either mode a double pair that fails the grammar falls back to the single-dollar attempt.
+- **`latex_math`**
+  - default: `false`
+  - allowed values
+    - `false` — `\(…\)` and `\[…\]` are plain text: KaTeX ignores them, and `render.latex-delimiters` forbids every real occurrence (write `$…$` or `$$…$$` instead)
+    - `true` — `\(…\)` and `\[…\]` are math: `render.latex-delimiters` checks their balance, and KaTeX compiles every balanced span
+  - Decides what `\(…\)` and `\[…\]` are for every rule — `render.latex-delimiters` and `render.math-invalid` (KaTeX) alike. Most Markdown readers do not render `\(…\)` as math, so it defaults to `false`.
 
 <!-- /md-check:keys -->
 
@@ -318,22 +318,14 @@ The storage keys govern one stage of the flow each. `read_encodings` says how md
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
-  - The declared dialect is `frontmatter_dialect.format`, read by this rule too whatever that rule's state.
+  - The declared dialect is `frontmatter_format` (default `yaml`).
 - **`frontmatter_dialect`** — `content.frontmatter-dialect`: a frontmatter block written in another dialect than the declared one
-  - default: `{ enabled = true, format = "yaml" }`
+  - default: `true`
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
-    - `{ enabled = true | false, format = … }` — the state next to the rule's options; an option left out keeps its default
   - `mdc format` fixes it: own formatter rewrites it in the declared dialect
-  - A block already valid in the declared dialect is never rewritten.
-  - options
-    - **`format`**
-      - default: `"yaml"`
-      - allowed values
-        - `"yaml"` — blocks open and close with `---`
-        - `"toml"` — blocks open and close with `+++`
-        - `"json"` — blocks open and close with `---` around a JSON body
+  - The declared dialect is `frontmatter_format` (default `yaml`). A block already valid in it is never rewritten.
 - **`frontmatter_missing_key`** — `content.frontmatter-missing-key`: a valid frontmatter block lacking a required key
   - default: `{ enabled = true, required = [] }`
   - allowed values
@@ -395,6 +387,13 @@ The storage keys govern one stage of the flow each. `read_encodings` says how md
         - `"crlf"` — every line ends with `\r\n`
         - `"cr"` — every line ends with `\r`
         - `"git"` — the line ending git gives the file in the working tree: the file's `eol` attribute, else its `text` attribute with `core.eol`, else `core.autocrlf` — where git converts nothing, any line ending is accepted, as under `"*"`
+- **`frontmatter_format`**
+  - default: `"yaml"`
+  - allowed values
+    - `"yaml"` — blocks open and close with `---`
+    - `"toml"` — blocks open and close with `+++`
+    - `"json"` — blocks open and close with `---` around a JSON body
+  - The project's declared frontmatter dialect, read by every frontmatter rule (`frontmatter_invalid`, `frontmatter_dialect`, and `frontmatter_missing_key`).
 - **`read_encodings`**
   - default: `["utf-8"]`
   - allowed values
@@ -491,7 +490,7 @@ markdownlint is one rule set next to md-check's own, and this is its section, pa
 
 <!-- /md-check:keys -->
 
-Front matter needs no key: markdownlint's built-in default strips the `---`, `+++`, and `{`…`}` block shapes md-check itself detects (driven by `frontmatter_dialect.format` under `[global.content]`), so front matter is never linted as Markdown.
+Front matter needs no key: markdownlint's built-in default strips the `---`, `+++`, and `{`…`}` block shapes md-check itself detects (driven by `frontmatter_format` under `[global.content]`), so front matter is never linted as Markdown.
 
 Keys steering file discovery, fixing, per-file patching, inline comments, or front-matter matching are rejected with the md-check job that owns them: `fix` (fixing belongs to `mdc format`), `globs` and `ignores` (file selection belongs to `[global.files]`), `overrides` (per-glob rule settings belong in `[per-file."<glob>".markdownlint]`), `noInlineConfig` (md-check always runs inline comments off — suppression is the `md-check-` directive family, and markdownlint's own comments are inert), `frontMatter` (the built-in default already covers the block shapes md-check detects). So is `config` — nothing nests under it, the rule settings sit directly in the table. Values must be JSON-representable (TOML dates are not).
 
@@ -654,10 +653,10 @@ math_invalid = false                             # skip KaTeX for these files
 | a list | replaces the earlier list as a whole |
 | `{ add = […] }` | appends to the earlier list |
 
-So `latex_delimiters = { mode = "parse" }` changes the mode and keeps the state it finds; `ignore = ["MD013"]` in a `[per-file]` table makes those files ignore MD013 alone, and `ignore = { add = ["MD013"] }` adds MD013 to what the global table ignores. Every key whose value is a list takes the extend form — `select`, `read_encodings`, a rule's list option (`forbidden_word = { ban = { add = ["WIP"] } }`), `extends` — and a `[per-file]` table's `select` list, once composed, is judged again for the files that match: `all` stands alone, so the global table selecting all and a per-file table adding to its list is a configuration error naming both.
+So `url_unreachable = { timeout_ms = 30000 }` changes the timeout and keeps the state and methods it finds; `ignore = ["MD013"]` in a `[per-file]` table makes those files ignore MD013 alone, and `ignore = { add = ["MD013"] }` adds MD013 to what the global table ignores. Every key whose value is a list takes the extend form — `select`, `read_encodings`, a rule's list option (`forbidden_word = { ban = { add = ["WIP"] } }`), `extends` — and a `[per-file]` table's `select` list, once composed, is judged again for the files that match: `all` stands alone, so the global table selecting all and a per-file table adding to its list is a configuration error naming both.
 
 Area by area:
 
-- **`render` / `reference` / `content`** — the rule above over the keys documented above: `latex_delimiters = false` turns the rule off and keeps the mode, `url_unreachable = { timeout_ms = 30000 }` keeps the methods. So a rule can be off everywhere except one subtree, a legacy directory can keep its own storage convention (`line_ending_mismatch = { expected = "crlf" }`), and it can be read its own way (`read_encodings = ["utf-8", "gbk"]`). A per-file rule that needs an npm package still obeys the no-degradation contract: the packages are ensured before checking starts.
+- **`render` / `reference` / `content`** — the rule above over the keys documented above: `url_unreachable = false` turns the rule off and keeps its options, `url_unreachable = { timeout_ms = 30000 }` keeps the methods. So a rule can be off everywhere except one subtree, a legacy directory can keep its own storage convention (`line_ending_mismatch = { expected = "crlf" }`), and it can be read its own way (`read_encodings = ["utf-8", "gbk"]`). A per-file rule that needs an npm package still obeys the no-degradation contract: the packages are ensured before checking starts.
 - **`lint`** — `select` and `ignore` are lists and `severity` a table of one level per rule id: a per-file `select` replaces the global list, a per-file `severity` entry replaces that rule's level and leaves the others (`ignore = ["markdownlint"]` keeps the files out of the markdownlint run entirely).
 - **`markdownlint`** — a rule-settings table carrying the keys `[global.markdownlint]` configures rules with — `default`, `extends`, rule ids, aliases, tags — read with the same checks (`customRules` and `modulePaths` load code for the whole run and exist only there), and read after the global table, not flattened into it. A rule's setting follows the rule above: a boolean writes the state alone and the options written before stay, a setting table merges option by option, and an array option in the extend form appends to the list read so far. An explicit state switches the rule (`MD013 = false`, `enabled = true`), so a per-file table can enable a rule the global table disabled or disable one it enabled; a settings table without `enabled` leaves the state it finds, and given to a rule that is off its options stay unused and are reported (the warning described under `[global.markdownlint]`). `extends` follows the list rule: a per-file table's plain list replaces the files the earlier tables extended — they are not read for the matching files, while the earlier tables' own entries still apply — and its extend form keeps them; a table's own files are always read before its own entries.

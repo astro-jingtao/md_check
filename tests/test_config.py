@@ -16,10 +16,8 @@ from md_check.config import (
     EncodingMismatch,
     ForbiddenWord,
     ForbiddenWordGroup,
-    FrontmatterDialect,
     FrontmatterMissingKey,
     ImageAltShort,
-    LatexDelimiters,
     LineEndingMismatch,
     MarkdownlintConfig,
     MarkdownlintLayer,
@@ -50,11 +48,9 @@ EXAMPLE = DOCS / "md-check.example.toml"
 #: The settings class of each own rule that takes options: its fields are the
 #: rule's default tree — a new option in the table is a new field here.
 SETTINGS_CLASSES = {
-    "render.latex-delimiters": LatexDelimiters,
     "reference.url-unreachable": UrlUnreachable,
     "content.forbidden-word": ForbiddenWord,
     "content.image-alt-short": ImageAltShort,
-    "content.frontmatter-dialect": FrontmatterDialect,
     "content.frontmatter-missing-key": FrontmatterMissingKey,
     "content.required-title": RequiredTitleRule,
     "content.encoding-mismatch": EncodingMismatch,
@@ -118,16 +114,20 @@ class TestRuleKeys:
     def test_a_rules_table_carries_its_state_and_its_options(self, tmp_path):
         config = load(
             tmp_path,
-            '[global.render]\nlatex_delimiters = { enabled = false, mode = "parse" }\n',
+            "[global.reference]\nurl_unreachable = { enabled = false, timeout_ms = 5000 }\n",
         )
-        assert config.render == {"latex_delimiters": {"enabled": False, "mode": "parse"}}
-        assert effective_render(config, "a.md").latex_delimiters == LatexDelimiters(False, "parse")
+        assert config.reference == {"url_unreachable": {"enabled": False, "timeout_ms": 5000}}
+        assert effective_reference(config, "a.md").url_unreachable == UrlUnreachable(
+            False, 5000, ["head", "get"]
+        )
 
     def test_an_option_left_out_keeps_its_default(self, tmp_path):
-        # Only the mode is written: the rule stays on, as an absent key leaves it.
-        config = load(tmp_path, '[global.render]\nlatex_delimiters = { mode = "parse" }\n')
-        assert config.render == {"latex_delimiters": {"mode": "parse"}}
-        assert effective_render(config, "a.md").latex_delimiters == LatexDelimiters(True, "parse")
+        # Only timeout_ms is written: the rule stays on, methods keeps its default.
+        config = load(tmp_path, "[global.reference]\nurl_unreachable = { timeout_ms = 5000 }\n")
+        assert config.reference == {"url_unreachable": {"timeout_ms": 5000}}
+        assert effective_reference(config, "a.md").url_unreachable == UrlUnreachable(
+            True, 5000, ["head", "get"]
+        )
 
     def test_only_the_state_written_leaves_the_options(self, tmp_path):
         config = load(tmp_path, "[global.reference]\nurl_unreachable = false\n")
@@ -148,14 +148,26 @@ class TestRuleKeys:
                 field.name for field in fields(settings_class)
             }, rule_id
 
-    def test_the_frontmatter_dialect_is_declared_once(self, tmp_path):
-        # The declared dialect is `frontmatter_dialect.format`; the option
-        # key of the old spelling is gone.
-        config = load(tmp_path, '[global.content]\nfrontmatter_dialect = { format = "toml" }\n')
-        dialect = effective_content(config, "a.md").frontmatter_dialect
-        assert dialect == FrontmatterDialect(True, "toml")
-        with pytest.raises(ConfigError, match=r"unknown keys \['frontmatter_format'\]"):
-            load(tmp_path, '[global.content]\nfrontmatter_format = "toml"\n')
+    def test_shared_declarations_stand_as_independent_keys(self, tmp_path):
+        # Settings read by more than one rule (`latex_math`, `frontmatter_format`)
+        # stand as their own keys; the rules reading them take only true/false.
+        config = load(
+            tmp_path,
+            "[global.render]\nlatex_math = true\nlatex_delimiters = false\n"
+            '[global.content]\nfrontmatter_format = "toml"\nfrontmatter_dialect = false\n',
+        )
+        render = effective_render(config, "a.md")
+        assert (render.latex_math, render.latex_delimiters) == (True, False)
+        content = effective_content(config, "a.md")
+        assert (content.frontmatter_format, content.frontmatter_dialect) == ("toml", False)
+        with pytest.raises(ConfigError, match=r"latex_delimiters: unknown keys \['mode'\]"):
+            load(tmp_path, '[global.render]\nlatex_delimiters = { mode = "parse" }\n')
+        with pytest.raises(ConfigError, match=r"frontmatter_dialect: unknown keys \['format'\]"):
+            load(tmp_path, '[global.content]\nfrontmatter_dialect = { format = "toml" }\n')
+        with pytest.raises(ConfigError, match=r"latex_math must be a boolean"):
+            load(tmp_path, '[global.render]\nlatex_math = "parse"\n')
+        with pytest.raises(ConfigError, match=r"frontmatter_format: 'ini' is not one of"):
+            load(tmp_path, '[global.content]\nfrontmatter_format = "ini"\n')
 
     def test_storage_conventions_are_the_rules_own_options(self, tmp_path):
         config = load(
@@ -174,49 +186,64 @@ class TestRuleKeys:
     def test_per_file_writes_onto_the_global_table_field_by_field(self, tmp_path):
         config = load(
             tmp_path,
-            '[global.render]\nlatex_delimiters = { enabled = false, mode = "parse" }\n'
-            '[per-file."docs/*.md".render]\nlatex_delimiters = { enabled = true }\n',
+            "[global.reference]\nurl_unreachable = { enabled = false, timeout_ms = 5000 }\n"
+            '[per-file."docs/*.md".reference]\nurl_unreachable = { enabled = true }\n',
         )
-        docs = effective_render(config, "docs/a.md").latex_delimiters
-        other = effective_render(config, "other.md").latex_delimiters
-        assert (docs, other) == (LatexDelimiters(True, "parse"), LatexDelimiters(False, "parse"))
+        docs = effective_reference(config, "docs/a.md").url_unreachable
+        other = effective_reference(config, "other.md").url_unreachable
+        assert (docs, other) == (
+            UrlUnreachable(True, 5000, ["head", "get"]),
+            UrlUnreachable(False, 5000, ["head", "get"]),
+        )
 
     def test_a_later_per_file_table_writes_on_the_earlier_one(self, tmp_path):
         config = load(
             tmp_path,
-            '[per-file."docs/*.md".render]\nlatex_delimiters = { mode = "parse" }\n'
-            '[per-file."docs/keep/*.md".render]\nlatex_delimiters = false\n',
+            '[per-file."docs/*.md".reference]\nurl_unreachable = { timeout_ms = 5000 }\n'
+            '[per-file."docs/keep/*.md".reference]\nurl_unreachable = false\n',
         )
-        assert effective_render(config, "docs/keep/a.md").latex_delimiters == LatexDelimiters(
-            False, "parse"
+        assert effective_reference(config, "docs/keep/a.md").url_unreachable == UrlUnreachable(
+            False, 5000, ["head", "get"]
         )
-        assert effective_render(config, "docs/other.md").latex_delimiters == LatexDelimiters(
-            True, "parse"
+        assert effective_reference(config, "docs/other.md").url_unreachable == UrlUnreachable(
+            True, 5000, ["head", "get"]
         )
-        assert effective_render(config, "a.md").latex_delimiters == LatexDelimiters(True, "forbid")
+        assert effective_reference(config, "a.md").url_unreachable == UrlUnreachable(
+            True, 10000, ["head", "get"]
+        )
 
     @pytest.mark.parametrize("value", [3, '"forbid"', ["forbid"]])
     def test_a_rule_takes_a_state_or_a_table(self, tmp_path, value):
         # A rule with options: a value that is none of its three spellings.
         with pytest.raises(ConfigError, match="must be true, false, or a table of enabled"):
-            load(tmp_path, f"[global.render]\nlatex_delimiters = {value}\n")
+            load(tmp_path, f"[global.reference]\nurl_unreachable = {value}\n")
         # A rule without options takes a state alone.
         with pytest.raises(ConfigError, match=r"must be true or false, not "):
             load(tmp_path, f"[global.render]\nmath_invalid = {value}\n")
 
     def test_an_option_naming_nothing_is_rejected(self, tmp_path):
-        with pytest.raises(ConfigError, match=r"unknown keys \['mde'\] \(allowed: enabled, mode\)"):
-            load(tmp_path, '[global.render]\nlatex_delimiters = { mde = "parse" }\n')
+        with pytest.raises(
+            ConfigError,
+            match=r"unknown keys \['timeout'\] \(allowed: enabled, methods, timeout_ms\)",
+        ):
+            load(tmp_path, "[global.reference]\nurl_unreachable = { timeout = 5000 }\n")
 
     def test_the_state_must_be_a_boolean(self, tmp_path):
-        with pytest.raises(ConfigError, match=r"latex_delimiters\.enabled must be a boolean"):
-            load(tmp_path, "[global.render]\nlatex_delimiters = { enabled = 1 }\n")
+        with pytest.raises(ConfigError, match=r"url_unreachable\.enabled must be a boolean"):
+            load(tmp_path, "[global.reference]\nurl_unreachable = { enabled = 1 }\n")
 
     def test_an_option_outside_its_allowed_values_is_rejected(self, tmp_path):
-        with pytest.raises(ConfigError, match=r"'ignore' is not one of \['forbid', 'parse'\]"):
-            load(tmp_path, '[global.render]\nlatex_delimiters = { mode = "ignore" }\n')
-        with pytest.raises(ConfigError, match=r"latex_delimiters\.mode: 'ignore' is not one of"):
-            load(tmp_path, '[per-file."x.md".render]\nlatex_delimiters = { mode = "ignore" }\n')
+        with pytest.raises(
+            ConfigError, match=r"'foo' is not one of \['\*', 'cr', 'crlf', 'git', 'lf'\]"
+        ):
+            load(tmp_path, '[global.content]\nline_ending_mismatch = { expected = "foo" }\n')
+        with pytest.raises(
+            ConfigError, match=r"line_ending_mismatch\.expected: 'foo' is not one of"
+        ):
+            load(
+                tmp_path,
+                '[per-file."x.md".content]\nline_ending_mismatch = { expected = "foo" }\n',
+            )
 
     def test_option_errors_name_the_key_and_the_option(self, tmp_path):
         # An option's errors read like a plain key's, under the rule's key.
@@ -467,7 +494,7 @@ class TestValidValues:
 [global.render]
 math_invalid = false
 mermaid_invalid = false
-latex_delimiters = { mode = "parse" }
+latex_math = true
 dollar_math = { allow_space = true }
 
 [global.reference]
@@ -484,7 +511,7 @@ exclude = ["inbox"]
 [global.content]
 forbidden_word = { ban = ["TODO", "FIXME"] }
 image_alt_short = { min_length = 4 }
-frontmatter_dialect = { format = "toml" }
+frontmatter_format = "toml"
 frontmatter_missing_key = { required = ["title"] }
 required_title = { headings = [{ title = "Usage", level = 2, parent = "Guide" }, { title = "License" }] }
 
@@ -513,7 +540,7 @@ url_unreachable = false
         assert config.render == {
             "math_invalid": {"enabled": False},
             "mermaid_invalid": {"enabled": False},
-            "latex_delimiters": {"mode": "parse"},
+            "latex_math": True,
             "dollar_math": {"allow_space": True},
         }
         assert config.reference == {"url_unreachable": {"timeout_ms": 5000, "methods": ["get"]}}
@@ -546,7 +573,8 @@ url_unreachable = false
         guides = effective_content(config, "docs/guides/a.md")
         assert guides.forbidden_word == ForbiddenWord(True, [ForbiddenWordGroup(words=("WIP",))])
         assert guides.image_alt_short == ImageAltShort(True, 4)
-        assert guides.frontmatter_dialect == FrontmatterDialect(True, "toml")
+        assert guides.frontmatter_format == "toml"
+        assert guides.frontmatter_dialect is True
 
 
 class TestLintSelection:
@@ -677,8 +705,8 @@ class TestLintSelection:
     def test_a_rule_table_takes_no_extend_form(self, tmp_path):
         # The extend form is a list's: a rule's table names enabled and its
         # options, and `add` is none of them.
-        with pytest.raises(ConfigError, match=r"latex_delimiters: unknown keys \['add'\]"):
-            load(tmp_path, "[global.render]\nlatex_delimiters = { add = [1] }\n")
+        with pytest.raises(ConfigError, match=r"url_unreachable: unknown keys \['add'\]"):
+            load(tmp_path, "[global.reference]\nurl_unreachable = { add = [1] }\n")
 
     def test_a_rule_options_list_takes_the_extend_form(self, tmp_path):
         # A rule's option whose value is a list is a list key like any other:
@@ -742,7 +770,8 @@ class TestExampleFile:
         assert config.files.exclude == ["inbox", "drafts/*.md"]
         render = effective_render(config, "docs/generated/a.md")
         assert (render.math_invalid, render.mermaid_invalid) == (False, False)
-        assert render.latex_delimiters == LatexDelimiters(True, "forbid")
+        assert render.latex_delimiters is True
+        assert render.latex_math is False
         assert effective_render(config, "a.md").math_invalid is True
         assert effective_reference(config, "CHANGELOG.md").url_unreachable.enabled is False
         assert effective_reference(config, "a.md").url_unreachable == UrlUnreachable(
@@ -764,7 +793,8 @@ class TestExampleFile:
             ],
         )
         assert content.required_title == RequiredTitleRule(True, [RequiredTitle("Usage", 2)])
-        assert content.frontmatter_dialect == FrontmatterDialect(True, "yaml")
+        assert content.frontmatter_dialect is True
+        assert content.frontmatter_format == "yaml"
         assert content.frontmatter_missing_key == FrontmatterMissingKey(True, ["title"])
         assert content.image_alt_short == ImageAltShort(True, 0)
         assert (content.encoding_mismatch.expected, content.line_ending_mismatch.expected) == (

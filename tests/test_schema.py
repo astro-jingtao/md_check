@@ -201,8 +201,8 @@ class TestConfigurationTable:
         first.append("content")
         assert schema.default("lint", "select") == ["all"]
         tree = schema.defaults("render")
-        tree["latex_delimiters"]["mode"] = "parse"
-        assert schema.defaults("render")["latex_delimiters"]["mode"] == "forbid"
+        tree["dollar_math"]["allow_space"] = True
+        assert schema.defaults("render")["dollar_math"]["allow_space"] is False
 
 
 class TestExportedPart:
@@ -322,13 +322,18 @@ class TestGeneratedEntries:
             "    - `false` — the rule does not run\n"
         ) in entry
         assert "- **`latex_delimiters`** — `render.latex-delimiters`: " in entry
-        assert '- default: `{ enabled = true, mode = "forbid" }`' in entry
+        assert "- **`latex_math`**\n  - default: `false`\n" in entry
+        reference = render_keys("reference")
         assert (
-            "    - **`mode`**\n"
-            '      - default: `"forbid"`\n'
+            '  - default: `{ enabled = true, timeout_ms = 10000, methods = ["head", "get"] }`'
+            in reference
+        )
+        assert (
+            "    - **`timeout_ms`**\n"
+            "      - default: `10000`\n"
             "      - allowed values\n"
-            '        - `"parse"` — the delimiters are math'
-        ) in entry
+            "        - `<integer>` — each request's bound, in milliseconds"
+        ) in reference
         content = render_keys("content")
         assert "- **`paragraph_multiline`** — `content.paragraph-multiline`" in content
         assert "  - default: `false`\n" in content

@@ -25,7 +25,7 @@ ignore = ["MD013", "content."]
 
 The complete configuration reference — every section and key, the markdownlint settings surface, and per-file matching — is [config.md](config.md). Two coarser switches exist next to the rule handling:
 
-- **Rule keys** — every rule of md-check's own is one key of its layer's table: `[global.render] math_invalid = false` stops the KaTeX rule alone, `[global.reference] url_unreachable = false` stops the URL check alone; a rule that takes options takes them next to its state (`latex_delimiters = { enabled = true, mode = "forbid" }`). Under `[per-file]` the same keys scope to the files a glob selects.
+- **Rule keys** — every rule of md-check's own is one key of its layer's table: `[global.render] math_invalid = false` stops the KaTeX rule alone, `[global.reference] url_unreachable = false` stops the URL check alone; a rule that takes options takes them next to its state (`url_unreachable = { enabled = true, timeout_ms = 10000, methods = ["head", "get"] }`). Under `[per-file]` the same keys scope to the files a glob selects.
 - **Layers** — `--no-render` / `--no-reference` / `--no-markdownlint` / `--no-content`, or `--layers render,reference`.
 
 The content rules are driven by their data as well as their state: an empty `forbidden_word.ban` runs no word scan, `image_alt_short = { min_length = 0 }` disables the alt-length rule, empty `frontmatter_missing_key.required` and `required_title.headings` lists check nothing, and `encoding_mismatch = { expected = "*" }` / `line_ending_mismatch = { expected = "*" }` (the defaults) accept any storage, so no storage convention is checked.
@@ -83,7 +83,7 @@ The render layer asks whether a math- and diagram-aware renderer (GitHub is the 
 | `render.fence-unclosed` | a fenced code block whose closing fence never appears | on | — |
 | `render.math-adjacency` | an inline math span `$…$` whose opening `$` directly follows a word character — every math-aware renderer swallows the span into math | on | — |
 | `render.math-delimiters` | an unpaired `$$` display-math delimiter | on | — |
-| `render.latex-delimiters` | LaTeX delimiters `\(…\)` and `\[…\]`: under `mode = "forbid"` every real occurrence, under `mode = "parse"` an unbalanced one | on | — |
+| `render.latex-delimiters` | LaTeX delimiters `\(…\)` and `\[…\]`: under `latex_math = false` every real occurrence, under `latex_math = true` an unbalanced one | on | — |
 | `render.math-invalid` | a formula KaTeX cannot compile — every `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and `math` fence | on (KaTeX) | — |
 | `render.mermaid-invalid` | a `mermaid` fence Mermaid cannot parse | on (Mermaid) | — |
 
@@ -127,25 +127,26 @@ Reported as: `doc.md:3: error: render.math-delimiters: unpaired $$ display-math 
 
 ### `render.latex-delimiters` — built-in
 
-Handles `\(`/`\[` (and their closers) according to `latex_delimiters` under `[global.render]` — most Markdown readers outside LaTeX-land do not render `\(…\)` as math at all, so a project picks one of two modes:
+Handles `\(`/`\[` (and their closers) according to `latex_math` under `[global.render]` — most Markdown readers outside LaTeX-land do not render `\(…\)` as math at all, so a project declares whether the delimiters are math:
 
-- **`parse`** — `\(…\)` and `\[…\]` are math: a `\)` or `\]` with no matching opener, and a `\(` or `\[` that is never closed, are flagged; balanced spans are compiled by KaTeX (`render.math-invalid`).
-- **`forbid`** (the default) — every real `\(`/`\)`/`\[`/`\]` occurrence is flagged as an error; write `$…$` or `$$…$$` instead.
+- **`latex_math = true`** — `\(…\)` and `\[…\]` are math: a `\)` or `\]` with no matching opener, and a `\(` or `\[` that is never closed, are flagged; balanced spans are compiled by KaTeX (`render.math-invalid`).
+- **`latex_math = false`** (the default) — every real `\(`/`\)`/`\[`/`\]` occurrence is flagged as an error; write `$…$` or `$$…$$` instead.
 
 ````markdown
 Cost is \(x^2\) here — rendered as literal text by most readers.
 ````
 
-Reported as (under `forbid`): `doc.md:1:5: error: render.latex-delimiters: LaTeX delimiter \( is forbidden (latex_delimiters.mode = "forbid"); use $…$ or $$…$$ instead`. Delimiters inside code spans, inline math, and code blocks are never seen; a double backslash (`\\(`) is a literal backslash before a bracket and does not count in any mode. The mode decides what the delimiters are for every rule, this one included when it is off: under `parse` KaTeX compiles them, under `forbid` they are plain text.
+Reported as (under `latex_math = false`): `doc.md:1:5: error: render.latex-delimiters: LaTeX delimiter \( is forbidden (latex_math = false); use $…$ or $$…$$ instead`. Delimiters inside code spans, inline math, and code blocks are never seen; a double backslash (`\\(`) is a literal backslash before a bracket and does not count. `latex_math` decides what the delimiters are for every rule, whether or not `latex_delimiters` itself is on: under `true` KaTeX compiles them, under `false` they are plain text.
 
 ```toml
 [global.render]
-latex_delimiters = { enabled = true, mode = "forbid" }   # true | false | { enabled, mode = "parse" | "forbid" }
+latex_delimiters = true   # true (default) | false
+latex_math = false        # false (default: plain text, forbidden) | true (math, balance-checked and compiled)
 ```
 
 ### `render.math-invalid` — KaTeX
 
-Compiles every formula in the document with real [KaTeX](https://katex.org/) — inline `$…$`, display `$$…$$`, `\(…\)` and `\[…\]` (while `latex_delimiters.mode = "parse"`), and ` ```math ` fences — and reports KaTeX's own error for each formula that fails to compile.
+Compiles every formula in the document with real [KaTeX](https://katex.org/) — inline `$…$`, display `$$…$$`, `\(…\)` and `\[…\]` (while `latex_math = true`), and ` ```math ` fences — and reports KaTeX's own error for each formula that fails to compile.
 
 ````markdown
 Broken fraction: $\frac{1{$ end
@@ -345,7 +346,7 @@ Content asks whether project rules on the document's content are satisfied. Each
 
 ### `content.frontmatter-invalid` — built-in
 
-Flags a frontmatter block that never closes, whose body does not parse under the project's declared dialect (`frontmatter_dialect.format` under `[global.content]`, default `yaml`), or that parses to something other than a mapping of keys to values. The body is parsed with the dialect's real parser (`yaml.safe_load`, `tomllib`, `json`), and a parse failure is reported with the parser's own defect wording, anchored at the offending line of the frontmatter body. A block opens with `---` (yaml, json) or `+++` (toml) and closes with the same delimiter (`---` also accepts the YAML `...`).
+Flags a frontmatter block that never closes, whose body does not parse under the project's declared dialect (`frontmatter_format` under `[global.content]`, default `yaml`), or that parses to something other than a mapping of keys to values. The body is parsed with the dialect's real parser (`yaml.safe_load`, `tomllib`, `json`), and a parse failure is reported with the parser's own defect wording, anchored at the offending line of the frontmatter body. A block opens with `---` (yaml, json) or `+++` (toml) and closes with the same delimiter (`---` also accepts the YAML `...`).
 
 ````markdown
 ---
@@ -357,11 +358,12 @@ Reported as: `doc.md:2: warn: content.frontmatter-invalid: frontmatter is not va
 
 ### `content.frontmatter-dialect` — built-in
 
-Flags a frontmatter block written in a dialect other than the declared one: a body that parses under the declared dialect but sits between the wrong delimiters, or a body only another dialect accepts — a TOML body under `---` fences, a `+++` block in a YAML project, YAML in a JSON project. The detected dialect is named in the message; `mdc format` rewrites the block in the declared dialect (a block already valid in it is never rewritten — comments, key order, and quoting survive). Required-key checks run on the parsed mapping either way.
+Flags a frontmatter block written in a dialect other than the declared one (`frontmatter_format` under `[global.content]`, default `yaml`): a body that parses under the declared dialect but sits between the wrong delimiters, or a body only another dialect accepts — a TOML body under `---` fences, a `+++` block in a YAML project, YAML in a JSON project. The detected dialect is named in the message; `mdc format` rewrites the block in the declared dialect (a block already valid in it is never rewritten — comments, key order, and quoting survive). Required-key checks run on the parsed mapping either way.
 
 ```toml
 [global.content]
-frontmatter_dialect = { format = "toml" }   # yaml (default) | toml | json
+frontmatter_format = "toml"   # yaml (default) | toml | json
+frontmatter_dialect = true    # true (default) | false
 ```
 
 Reported as: `doc.md:1: warn: content.frontmatter-dialect: frontmatter appears to be toml but the project format is yaml`.

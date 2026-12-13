@@ -104,7 +104,7 @@ MARKDOWNLINT_LOADING_KEYS = frozenset(
 #: suppression through its own ``md-check-`` directives, never needs a
 #: front-matter pattern — markdownlint's built-in default strips the
 #: ``---``/``+++``/``{`` block shapes md-check itself detects, the shape
-#: ``[global.content] frontmatter_dialect.format`` declares — and nests no
+#: ``[global.content] frontmatter_format`` declares — and nests no
 #: ``config`` key.
 _MARKDOWNLINT_RESERVED_REASONS = {
     "fix": "fixing belongs to mdc format, shaped by [format] not_format and would_format",
@@ -112,7 +112,7 @@ _MARKDOWNLINT_RESERVED_REASONS = {
     "ignores": "file selection belongs to md-check's [global.files] section",
     "frontMatter": "front matter is not pattern-matched — markdownlint's built-in "
     "default covers the ---/+++/{ block shapes md-check detects via "
-    "[global.content] frontmatter_dialect.format",
+    "[global.content] frontmatter_format",
     "overrides": 'per-glob rule settings belong in [per-file."<glob>".markdownlint]',
     "noInlineConfig": "md-check always sets it — inline suppression is the "
     "md-check- directive family, and markdownlint's own comments are inert",
@@ -130,14 +130,6 @@ def _default(section: str, key: str) -> Any:
     """The default the configuration table gives a key — the one place a
     default is written."""
     return schema.default(section, key)
-
-
-@dataclass(frozen=True)
-class LatexDelimiters:
-    """The effective setting of ``render.latex-delimiters``."""
-
-    enabled: bool
-    mode: str
 
 
 @dataclass(frozen=True)
@@ -163,15 +155,6 @@ class ImageAltShort:
 
     enabled: bool
     min_length: int
-
-
-@dataclass(frozen=True)
-class FrontmatterDialect:
-    """The effective setting of ``content.frontmatter-dialect``. ``format`` is
-    the declared dialect, read by ``content.frontmatter-invalid`` too."""
-
-    enabled: bool
-    format: str
 
 
 @dataclass(frozen=True)
@@ -209,15 +192,16 @@ class LineEndingMismatch:
 @dataclass(frozen=True)
 class RenderSettings:
     """The render settings one file runs under: every rule's state, the
-    LaTeX delimiter mode, and the inline ``$`` pairing grammar."""
+    inline ``$`` pairing grammar, and whether ``\\(…\\)``/``\\[…\\]`` are math."""
 
     fence_unclosed: bool
     math_adjacency: bool
     math_delimiters: bool
-    latex_delimiters: LatexDelimiters
+    latex_delimiters: bool
     math_invalid: bool
     mermaid_invalid: bool
     dollar_math: DollarMath
+    latex_math: bool
 
 
 @dataclass(frozen=True)
@@ -250,11 +234,12 @@ class ContentSettings:
     directive_misplaced: bool
     paragraph_multiline: bool
     frontmatter_invalid: bool
-    frontmatter_dialect: FrontmatterDialect
+    frontmatter_dialect: bool
     frontmatter_missing_key: FrontmatterMissingKey
     required_title: RequiredTitleRule
     encoding_mismatch: EncodingMismatch
     line_ending_mismatch: LineEndingMismatch
+    frontmatter_format: str
     read_encodings: list[str]
 
 
@@ -723,7 +708,7 @@ def effective_render(config: Config, file: str) -> RenderSettings:
         fence_unclosed=tree["fence_unclosed"]["enabled"],
         math_adjacency=tree["math_adjacency"]["enabled"],
         math_delimiters=tree["math_delimiters"]["enabled"],
-        latex_delimiters=LatexDelimiters(**tree["latex_delimiters"]),
+        latex_delimiters=tree["latex_delimiters"]["enabled"],
         math_invalid=tree["math_invalid"]["enabled"],
         mermaid_invalid=tree["mermaid_invalid"]["enabled"],
         dollar_math=DollarMath(
@@ -731,6 +716,7 @@ def effective_render(config: Config, file: str) -> RenderSettings:
             allow_digits=tree["dollar_math"]["allow_digits"],
             double_display=tree["dollar_math"]["inline_double_dollar"] == "display",
         ),
+        latex_math=tree["latex_math"],
     )
 
 
@@ -757,11 +743,12 @@ def effective_content(config: Config, file: str) -> ContentSettings:
         directive_misplaced=tree["directive_misplaced"]["enabled"],
         paragraph_multiline=tree["paragraph_multiline"]["enabled"],
         frontmatter_invalid=tree["frontmatter_invalid"]["enabled"],
-        frontmatter_dialect=FrontmatterDialect(**tree["frontmatter_dialect"]),
+        frontmatter_dialect=tree["frontmatter_dialect"]["enabled"],
         frontmatter_missing_key=FrontmatterMissingKey(**tree["frontmatter_missing_key"]),
         required_title=RequiredTitleRule(**tree["required_title"]),
         encoding_mismatch=EncodingMismatch(**tree["encoding_mismatch"]),
         line_ending_mismatch=LineEndingMismatch(**tree["line_ending_mismatch"]),
+        frontmatter_format=tree["frontmatter_format"],
         read_encodings=list(tree["read_encodings"]),
     )
 

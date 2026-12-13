@@ -12,12 +12,13 @@ template, never an order-free "must contain this title" with level and
 nesting constraints.
 
 Frontmatter runs under the project's declared dialect
-(``frontmatter_dialect.format``, default YAML), read by
-``frontmatter_invalid`` to judge a block and by ``frontmatter_dialect`` to
-compare it: a block written in another dialect — a TOML body under ``---``,
-an ``+++`` block in a YAML project — is detected (:func:`assess_frontmatter`)
-and flagged under ``content.frontmatter-dialect``; ``mdc format`` rewrites it
-in the declared dialect (:func:`emit_frontmatter`).
+(``frontmatter_format``, default YAML), read by every frontmatter rule:
+``frontmatter_invalid`` judges a block in it, ``frontmatter_dialect``
+compares against it, and ``frontmatter_missing_key`` checks required keys
+on the parsed mapping. A block written in another dialect — a TOML body
+under ``---``, an ``+++`` block in a YAML project — is detected
+(:func:`assess_frontmatter`) and flagged under ``content.frontmatter-dialect``;
+``mdc format`` rewrites it in the declared dialect (:func:`emit_frontmatter`).
 
 A project declares how its documents are stored with
 ``encoding_mismatch.expected`` and ``line_ending_mismatch.expected``
@@ -45,7 +46,6 @@ from md_check.config import (
     ANY_VALUE,
     Config,
     ContentSettings,
-    FrontmatterDialect,
     RequiredTitle,
     effective_content,
 )
@@ -95,7 +95,7 @@ class FrontmatterAssessment:
     findings: list[Finding]
 
 
-def assess_frontmatter(doc: Document, dialect: FrontmatterDialect) -> FrontmatterAssessment:
+def assess_frontmatter(doc: Document, declared: str) -> FrontmatterAssessment:
     """Parse a leading frontmatter block and classify it against the
     declared dialect: clean, wrong dialect (detected and named), or invalid.
 
@@ -125,7 +125,6 @@ def assess_frontmatter(doc: Document, dialect: FrontmatterDialect) -> Frontmatte
                 )
             ],
         )
-    declared = dialect.format
     body = doc.frontmatter_body() or ""
     value, error = parse_frontmatter_body(body, declared)
     if value is None and error is None:
@@ -324,10 +323,10 @@ def _check_line_endings(
 def _check_frontmatter(doc: Document, content: ContentSettings) -> list[Finding]:
     """Validate a leading frontmatter block and its required keys: each of
     the three frontmatter rules reports only while it is on."""
-    assessment = assess_frontmatter(doc, content.frontmatter_dialect)
+    assessment = assess_frontmatter(doc, content.frontmatter_format)
     on = {
         RULE_FRONTMATTER_INVALID: content.frontmatter_invalid,
-        RULE_FRONTMATTER_DIALECT: content.frontmatter_dialect.enabled,
+        RULE_FRONTMATTER_DIALECT: content.frontmatter_dialect,
     }
     findings = [finding for finding in assessment.findings if on[finding.rule]]
     required = content.frontmatter_missing_key

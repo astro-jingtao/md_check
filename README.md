@@ -51,7 +51,7 @@ The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's Ma
 | Render | `render.fence-unclosed` | built-in | a fenced code block whose closing fence never appears |
 | Render | `render.math-adjacency` | built-in | an inline `$…$` span whose opening `$` directly follows a word character — math-aware renderers (GitHub, Pandoc, Obsidian) swallow the span into math |
 | Render | `render.math-delimiters` | built-in | an unpaired `$$` display-math delimiter |
-| Render | `render.latex-delimiters` | built-in | `\(`/`\[` delimiters — every occurrence under `latex_delimiters.mode = "forbid"` (the default), an unbalanced one under `"parse"` (most Markdown readers do not render `\(…\)` as math) |
+| Render | `render.latex-delimiters` | built-in | `\(`/`\[` delimiters — every occurrence under `latex_math = false` (the default), an unbalanced one under `latex_math = true` (most Markdown readers do not render `\(…\)` as math) |
 | Render | `render.math-invalid` | KaTeX | every `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and ```math fence compiled by real KaTeX |
 | Render | `render.mermaid-invalid` | Mermaid | every ```mermaid fence parsed by real Mermaid (`mermaid.parse`, headless) |
 | Reference | `reference.link-missing` | built-in | a project-relative link or image target that does not resolve on disk |
@@ -82,7 +82,7 @@ exclude = ["inbox"]            # fnmatch patterns; * crosses directories
 
 [global.render]
 math_invalid = true            # every own rule is one key of its layer: true | false | { enabled, options }
-latex_delimiters = { mode = "parse" }
+latex_math = true              # whether \(…\) and \[…\] are math for every rule
 
 [global.markdownlint]          # markdownlint's own settings, embedded here
 MD047 = false                  # rule ids at this level, options nested

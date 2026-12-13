@@ -878,7 +878,7 @@ class TestFrontmatterRepair:
             tmp_path,
             capsys,
             "---\ntitle: T\n---\nbody\n",
-            config_extra='[global.content.frontmatter_dialect]\nformat = "toml"\n',
+            config_extra='[global.content]\nfrontmatter_format = "toml"\n',
         )
         assert code == 0
         assert text == '+++\ntitle = "T"\n+++\nbody\n'
@@ -888,7 +888,7 @@ class TestFrontmatterRepair:
             tmp_path,
             capsys,
             "---\ntitle: T\n---\nbody\n",
-            config_extra='[global.content.frontmatter_dialect]\nformat = "json"\n',
+            config_extra='[global.content]\nfrontmatter_format = "json"\n',
         )
         assert code == 0
         assert text == '---\n{\n  "title": "T"\n}\n---\nbody\n'

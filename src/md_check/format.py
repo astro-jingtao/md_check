@@ -102,11 +102,11 @@ def format_frontmatter(doc: Document, config: Config) -> str:
     if suppression_for(doc).suppressed(content.RULE_FRONTMATTER_DIALECT, 0):
         return doc.text
     effective = effective_content(config, str(doc.path))
-    assessment = content.assess_frontmatter(doc, effective.frontmatter_dialect)
+    assessment = content.assess_frontmatter(doc, effective.frontmatter_format)
     if not assessment.findings or assessment.data is None:
         return doc.text
     try:
-        block = content.emit_frontmatter(assessment.data, effective.frontmatter_dialect.format)
+        block = content.emit_frontmatter(assessment.data, effective.frontmatter_format)
     except (TypeError, ValueError):
         return doc.text
     lines = [*block, *doc.lines[doc.frontmatter_range[1] :]]
