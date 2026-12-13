@@ -27,9 +27,7 @@ EXAMPLE_TOML = DOCS / "md-check.example.toml"
 DOCUMENTED = tuple(SECTIONS)
 
 #: Every layer whose rules the rules reference documents with a table of its own.
-DOCUMENTED_LAYERS = tuple(
-    layer for layer, rule_ids in schema.OWN_RULES_BY_LAYER.items() if rule_ids
-)
+DOCUMENTED_LAYERS = schema.LAYERS
 
 
 def value_keys(section: str) -> list[schema.Key]:
@@ -235,6 +233,19 @@ class TestExportedPart:
         assert schema.rules_named("noBanner") == ()
         assert schema.rule_named("MD01") is None
         assert len(schema.MARKDOWNLINT_RULES) == 53
+        assert sum(rule.fixable for rule in schema.MARKDOWNLINT_RULES.values()) == 33
+
+    def test_markdownlint_fix_off_must_name_fixable_rules(self):
+        with pytest.raises(ValueError, match="names no markdownlint rule"):
+            schema._check_markdownlint_fix_off(frozenset({"MD999"}), schema.MARKDOWNLINT_RULES)
+        with pytest.raises(ValueError, match="carries no fixer"):
+            schema._check_markdownlint_fix_off(frozenset({"MD001"}), schema.MARKDOWNLINT_RULES)
+
+    def test_missing_or_non_boolean_fixable_in_exported_table_is_rejected(self):
+        with pytest.raises(ValueError, match=r"fixable: must be a boolean, not missing"):
+            schema._load_rule({"id": "MD001", "description": "x"}, {})
+        with pytest.raises(ValueError, match=r"fixable: must be a boolean, not a string"):
+            schema._load_rule({"id": "MD001", "description": "x", "fixable": "yes"}, {})
 
 
 def provider_rule_ids() -> set[str]:
@@ -262,12 +273,27 @@ class TestOwnRules:
         assert {rule for rule, _formatter in OWN_FORMATTERS} <= set(schema.OWN_RULES)
 
     def test_the_rule_tables_list_the_rules_of_their_layer(self):
-        # The rules reference's table of a layer is its rule keys, in the
-        # table's order: what each flags, the state of its check, and its fix.
-        for layer in DOCUMENTED_LAYERS:
+        # The rules reference's table of a layer is its rules, in the table's
+        # order: what each flags/checks, its check state (for own layers), and
+        # whether mdc format fixes it.
+        for layer, rule_ids in schema.OWN_RULES_BY_LAYER.items():
+            if not rule_ids:
+                continue
             rows = schema.render_rules(layer)
             listed = re.findall(r"^\| `([a-z]+\.[a-z-]+)` \|", rows, re.MULTILINE)
-            assert listed == list(schema.OWN_RULES_BY_LAYER[layer])
+            assert listed == list(rule_ids)
+        md_rows = schema.render_rules(schema.MARKDOWNLINT_LAYER)
+        md_listed = re.findall(r"^\| `markdownlint\.(MD\d+)` \|", md_rows, re.MULTILINE)
+        assert md_listed == list(schema.MARKDOWNLINT_RULES)
+        assert (
+            "| `markdownlint.MD001` | Heading levels should only increment by one level at a time | — |\n"
+            in md_rows
+        )
+        assert "| `markdownlint.MD004` | Unordered list style | yes |\n" in md_rows
+        assert (
+            "| `markdownlint.MD010` | Hard tabs | off by default — `would_format` opts in |\n"
+            in md_rows
+        )
         content = schema.render_rules("content")
         assert (
             "| `content.paragraph-multiline` | a paragraph written over more than one source line | off — `paragraph_multiline = true` turns it on | yes — own formatter joins the lines, hard breaks kept |\n"
@@ -292,7 +318,7 @@ class TestGeneratedEntries:
         documented = set(re.findall(re.escape("<!-- md-check:keys ") + r"([\w.]+)" + " -->", text))
         assert documented == set(DOCUMENTED) | {"markdownlint.options"}
 
-    def test_the_rules_reference_carries_one_table_per_own_layer(self):
+    def test_the_rules_reference_carries_one_table_per_layer(self):
         text = RULES_MD.read_text(encoding="utf-8")
         documented = set(re.findall(re.escape("<!-- md-check:keys ") + r"([\w.]+)" + " -->", text))
         assert documented == {f"rules.{layer}" for layer in DOCUMENTED_LAYERS}

@@ -8,7 +8,7 @@ Every rule md-check knows: its id, what it flags, whether `mdc check` reports it
 
 Exit code `2` never reports findings — it means usage, configuration, or environment failure.
 
-The rule tables of the three own layers are generated from the configuration table, as the key entries of [config.md](config.md) are (`python -m md_check.schema`); the markdownlint table is written by hand.
+All four rule tables are generated from the configuration table, as the key entries of [config.md](config.md) are (`python -m md_check.schema`) — the three own layers from `keys.yaml`, the markdownlint layer from `markdownlint.yaml` (exported from the library at the pinned version).
 
 Every rule can be re-leveled or disabled from `.md-check.toml` — globally, or per file:
 
@@ -252,6 +252,8 @@ Reported as: `doc.md:1: warn: reference.mailto-invalid: invalid mailto address: 
 
 This layer asks whether the writing follows Markdown conventions, and it is [markdownlint](https://github.com/DavidAnson/markdownlint)'s rule set entire — the library, driven directly; md-check adds no rule to it. All 53 rules (MD001 through MD060, gaps where markdownlint retired ids) report by default at `warn` — a convention violation is not a delivery defect until the project says so, via `[global.lint.severity]`. 33 of the 53 rules carry a fixer; the table's last column says whether `mdc format` applies it.
 
+<!-- md-check:keys rules.markdownlint -->
+
 | Rule | What it checks | `mdc format` fixes |
 | --- | --- | --- |
 | `markdownlint.MD001` | Heading levels should only increment by one level at a time | — |
@@ -307,6 +309,8 @@ This layer asks whether the writing follows Markdown conventions, and it is [mar
 | `markdownlint.MD058` | Tables should be surrounded by blank lines | yes |
 | `markdownlint.MD059` | Link text should be descriptive | — |
 | `markdownlint.MD060` | Table column style | yes |
+
+<!-- /md-check:keys -->
 
 The three opt-in fixers rewrite content by design: MD010 replaces each hard tab with a space (a single space per tab, inside code blocks too), MD014 strips `$` command prompts, MD044 re-spells proper names. Every other fixer preserves rendering.
 

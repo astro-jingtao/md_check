@@ -31,12 +31,15 @@
 # `layers` lists the layers of rule ids in the order the CLI names them. The
 # own rules are the rule keys of this file; markdownlint's rules are the
 # exported part's (markdownlint.yaml) — a layer without a rule, or a rule
-# whose layer is not listed, is an error at import.
+# whose layer is not listed, is an error at import. `markdownlint_fix_off`
+# lists the fixable markdownlint rules whose fixers rewrite content by design
+# and stay off in `mdc format` until `[format] would_format` names them.
 #
 # A key may not repeat anywhere in this file: the loader refuses it, where a
 # plain YAML loader would keep the last one silently.
 
 layers: [render, reference, markdownlint, content]
+markdownlint_fix_off: [MD010, MD014, MD044]
 
 shared:
   rule-patterns:

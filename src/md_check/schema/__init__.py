@@ -22,8 +22,7 @@ through the table — a key that is present is validated by the parser its
 states, and a key the table does not list is a configuration error — and
 ``docs/config.md`` carries the key entries rendered from it
 (:func:`render_keys`), so the documented default and allowed values are the
-ones the code applies, and ``docs/rules.md`` the rule table of each own layer
-(:func:`render_rules`).
+ones the code applies, and ``docs/rules.md`` the rule table of each layer (:func:`render_rules`).
 """
 
 from __future__ import annotations
@@ -43,6 +42,7 @@ __all__ = [
     "ANY",
     "GIT",
     "LAYERS",
+    "MARKDOWNLINT_FIX_OFF",
     "MARKDOWNLINT_LAYER",
     "MARKDOWNLINT_NAMES",
     "MARKDOWNLINT_RULES",
@@ -247,10 +247,12 @@ class Option:
 class Rule:
     """One markdownlint rule: its id (``MD013``), the aliases its settings
     can be keyed by, the tags it carries, its description as the library
-    words it, and the options it takes."""
+    words it, whether the rule carries a fixer (``fixable``), and the options
+    it takes."""
 
     id: str
     description: str
+    fixable: bool = False
     aliases: tuple[str, ...] = ()
     tags: tuple[str, ...] = ()
     options: tuple[Option, ...] = ()
@@ -495,15 +497,19 @@ _KEY_FIELDS = (
 )
 
 
-def _load_own() -> tuple[dict[str, Section], tuple[str, ...], tuple[str, ...]]:
+def _load_own() -> tuple[dict[str, Section], tuple[str, ...], tuple[str, ...], frozenset[str]]:
     """The table's own part, read from its data file: the sections, the
-    layers, and md-check's own rule ids — the rule keys of the sections, in
-    the file's order. A rule id whose layer is not listed, or one two keys
-    configure, is a hand edit to name."""
+    layers, md-check's own rule ids (the rule keys of the sections, in the
+    file's order), and the fixable markdownlint rules left off by default in
+    ``mdc format`` until ``would_format`` names them. A rule id whose layer is
+    not listed, or one two keys configure, is a hand edit to name."""
     raw = _read_table(KEYS_FILE)
-    unknown = sorted(set(raw) - {"sections", "shared", "layers"})
+    unknown = sorted(set(raw) - {"sections", "shared", "layers", "markdownlint_fix_off"})
     if unknown:
-        msg = f"{KEYS_FILE}: unknown tables {unknown} (allowed: layers, sections, shared)"
+        msg = (
+            f"{KEYS_FILE}: unknown tables {unknown} "
+            "(allowed: layers, markdownlint_fix_off, sections, shared)"
+        )
         raise ValueError(msg)
     shared = {
         name: _load_values(
@@ -513,6 +519,10 @@ def _load_own() -> tuple[dict[str, Section], tuple[str, ...], tuple[str, ...]]:
     }
     sections = [_load_section(row, shared) for row in raw["sections"]]
     layers = tuple(raw.get("layers", ()))
+    fix_off_raw = raw.get("markdownlint_fix_off", [])
+    if not isinstance(fix_off_raw, list) or not all(isinstance(r, str) for r in fix_off_raw):
+        msg = f"{KEYS_FILE}: markdownlint_fix_off: must be a list of strings"
+        raise ValueError(msg)
     rules: list[str] = []
     for section in sections:
         for key in section.keys:
@@ -528,10 +538,15 @@ def _load_own() -> tuple[dict[str, Section], tuple[str, ...], tuple[str, ...]]:
                 msg = f"{KEYS_FILE}: rule {key.rule!r} is configured by two keys"
                 raise ValueError(msg)
             rules.append(key.rule)
-    return {section.path: section for section in sections}, layers, tuple(rules)
+    return (
+        {section.path: section for section in sections},
+        layers,
+        tuple(rules),
+        frozenset(fix_off_raw),
+    )
 
 
-SECTIONS, LAYERS, OWN_RULES = _load_own()
+SECTIONS, LAYERS, OWN_RULES, MARKDOWNLINT_FIX_OFF = _load_own()
 
 #: md-check's own rule ids by layer, in the data file's order.
 OWN_RULES_BY_LAYER: dict[str, tuple[str, ...]] = {
@@ -584,11 +599,22 @@ def _load_option(row: dict, where: str) -> Option:
 
 def _load_rule(row: dict, tags: dict[str, tuple[str, ...]]) -> Rule:
     where = f"rule {row.get('id')}"
-    fields = _fields(row, ("id", "description", "aliases", "options"), where, MARKDOWNLINT_FILE)
+    fields = _fields(
+        row, ("id", "description", "fixable", "aliases", "options"), where, MARKDOWNLINT_FILE
+    )
     rule_id = fields["id"]
+    if "fixable" not in fields or not isinstance(fields["fixable"], bool):
+        actual = (
+            "missing"
+            if "fixable" not in fields
+            else with_article(_kind_name(type(fields["fixable"])))
+        )
+        msg = f"{MARKDOWNLINT_FILE}: {where}.fixable: must be a boolean, not {actual}"
+        raise ValueError(msg)
     return Rule(
         id=rule_id,
         description=fields["description"],
+        fixable=fields["fixable"],
         aliases=tuple(fields.get("aliases", ())),
         tags=tuple(sorted(tag for tag, ids in tags.items() if rule_id in ids)),
         options=tuple(
@@ -628,6 +654,20 @@ if rule_layers != set(LAYERS):
         f"{KEYS_FILE}: layers {_unlisted} hold rules but are not listed; "
         f"layers {_empty} are listed but hold no rule"
     )
+
+
+def _check_markdownlint_fix_off(fix_off: frozenset[str], rules: dict[str, Rule]) -> None:
+    """Every id in ``markdownlint_fix_off`` must name a fixable markdownlint rule."""
+    for rule_id in sorted(fix_off):
+        if rule_id not in rules:
+            msg = f"{KEYS_FILE}: markdownlint_fix_off: {rule_id!r} names no markdownlint rule"
+            raise ValueError(msg)
+        if not rules[rule_id].fixable:
+            msg = f"{KEYS_FILE}: markdownlint_fix_off: {rule_id!r} carries no fixer"
+            raise ValueError(msg)
+
+
+_check_markdownlint_fix_off(MARKDOWNLINT_FIX_OFF, MARKDOWNLINT_RULES)
 
 #: Every key a markdownlint table accepts for a rule's setting, as the
 #: library spells it: the rule ids, their aliases, and the tags.
@@ -726,9 +766,29 @@ NO_FIX = "—"
 
 
 def render_rules(layer: str) -> str:
-    """The rules reference's table of ``layer``: one row per rule key of its
-    section, in the table's order — what the rule flags, how its check stands
-    by default, and whether ``mdc format`` fixes it."""
+    """The rules reference's table of ``layer``.
+
+    For one of md-check's own layers: one row per rule key of its section, in
+    the table's order — what the rule flags, how its check stands by default,
+    and whether ``mdc format`` fixes it. For the ``markdownlint`` layer: one
+    row per rule of the exported part — its id, its description as the library
+    words it, and whether ``mdc format`` fixes it (with
+    :data:`MARKDOWNLINT_FIX_OFF` marked opt-in under ``would_format``).
+    """
+    if layer == MARKDOWNLINT_LAYER:
+        lines = [
+            "| Rule | What it checks | `mdc format` fixes |",
+            "| --- | --- | --- |",
+        ]
+        for rule in MARKDOWNLINT_RULES.values():
+            if not rule.fixable:
+                fixed = NO_FIX
+            elif rule.id in MARKDOWNLINT_FIX_OFF:
+                fixed = "off by default — `would_format` opts in"
+            else:
+                fixed = "yes"
+            lines.append(f"| `{MARKDOWNLINT_LAYER}.{rule.id}` | {rule.description} | {fixed} |")
+        return "\n".join(lines) + "\n"
     lines = [
         "| Rule | What it flags | Check | Fixed by `mdc format` |",
         "| --- | --- | --- | --- |",
@@ -923,15 +983,11 @@ def _default_cell(option: Option) -> str:
 
 #: The renderers of a document's generated blocks, by the name in the
 #: opening marker: each section's key entries, the rules reference's table of
-#: each own layer, and the table of markdownlint's rule options.
+#: each layer, and the table of markdownlint's rule options.
 GENERATED_BLOCKS: dict[str, Callable[[], str]] = {
     path: partial(render_keys, path) for path in SECTIONS
 }
-GENERATED_BLOCKS.update(
-    (f"rules.{layer}", partial(render_rules, layer))
-    for layer, rule_ids in OWN_RULES_BY_LAYER.items()
-    if rule_ids
-)
+GENERATED_BLOCKS.update((f"rules.{layer}", partial(render_rules, layer)) for layer in LAYERS)
 GENERATED_BLOCKS["markdownlint.options"] = render_markdownlint_options
 
 

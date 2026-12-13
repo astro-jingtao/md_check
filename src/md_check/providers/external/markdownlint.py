@@ -98,9 +98,11 @@ from md_check.util import did_you_mean, scratch_dir
 #: markdownlint rules whose fixes rewrite content by design — off for
 #: ``format`` unless ``[format] would_format`` names them: MD010 replaces
 #: hard tabs with spaces (inside code blocks too), MD014 strips ``$``
-#: command prompts, MD044 rewrites proper names. Every other markdownlint
+#: command prompts, MD044 rewrites proper names. Declared in
+#: ``schema/keys.yaml`` (:data:`md_check.schema.MARKDOWNLINT_FIX_OFF`) so the
+#: fixer and ``docs/rules.md`` read one source. Every other markdownlint
 #: fixer preserves rendering and fixes by default.
-FIX_OFF_RULES = frozenset({"MD010", "MD014", "MD044"})
+FIX_OFF_RULES = schema.MARKDOWNLINT_FIX_OFF
 
 #: Documents per shim invocation (keeps payloads and timeouts bounded).
 BATCH_SIZE = 50
