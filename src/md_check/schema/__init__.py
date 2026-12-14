@@ -42,6 +42,7 @@ __all__ = [
     "ANY",
     "GIT",
     "LAYERS",
+    "MARKDOWNLINT_ALIASES",
     "MARKDOWNLINT_FIX_OFF",
     "MARKDOWNLINT_LAYER",
     "MARKDOWNLINT_NAMES",
@@ -62,6 +63,7 @@ __all__ = [
     "Rule",
     "Section",
     "Value",
+    "alias_canonical",
     "default",
     "defaults",
     "dump_table",
@@ -632,12 +634,14 @@ def _load_markdownlint() -> tuple[
     dict[str, tuple[str, ...]],
     dict[str, tuple[str, ...]],
     dict[str, str],
+    dict[str, str],
 ]:
     """The exported part, read from its data file: the library's version,
     its rules by id, every name a rule's settings can be keyed by (its id
     and its aliases, upper-cased — the library matches names without regard
-    to case) mapped to the id, and each tag mapped to the rules carrying it
-    (both upper-cased and by canonical spelling) plus upper-cased-to-canonical."""
+    to case) mapped to the id, each tag mapped to the rules carrying it
+    (both upper-cased and by canonical spelling), and each of a tag and an
+    alias mapped upper-cased to its canonical spelling."""
     raw = _read_table(MARKDOWNLINT_FILE)
     unknown = sorted(set(raw) - {"version", "tags", "rules"})
     if unknown:
@@ -646,6 +650,7 @@ def _load_markdownlint() -> tuple[
     tags = {tag: tuple(ids) for tag, ids in raw.get("tags", {}).items()}
     rules = {rule.id: rule for rule in (_load_rule(row, tags) for row in raw["rules"])}
     names = {name.upper(): rule.id for rule in rules.values() for name in (rule.id, *rule.aliases)}
+    aliases = {alias.upper(): alias for rule in rules.values() for alias in rule.aliases}
     return (
         raw["version"],
         rules,
@@ -653,6 +658,7 @@ def _load_markdownlint() -> tuple[
         {tag.upper(): ids for tag, ids in tags.items()},
         tags,
         {tag.upper(): tag for tag in tags},
+        aliases,
     )
 
 
@@ -663,7 +669,16 @@ def _load_markdownlint() -> tuple[
     MARKDOWNLINT_TAGS,
     MARKDOWNLINT_TAGS_BY_NAME,
     _MARKDOWNLINT_TAG_NAMES,
+    _MARKDOWNLINT_ALIAS_NAMES,
 ) = _load_markdownlint()
+
+#: Every alias a built-in markdownlint rule's settings can be keyed by, in
+#: its canonical spelling, mapped to the rule's id: a rule pattern names a
+#: rule by an alias exactly as a settings key does (``line-length`` is
+#: ``MD013``).
+MARKDOWNLINT_ALIASES: dict[str, str] = {
+    alias: rule.id for rule in MARKDOWNLINT_RULES.values() for alias in rule.aliases
+}
 
 rule_layers = {rule_id.split(".", 1)[0] for rule_id in OWN_RULES}
 if MARKDOWNLINT_RULES:
@@ -720,6 +735,12 @@ def tag_canonical(name: str) -> str | None:
     """The canonical spelling of a built-in markdownlint tag, matched without
     regard to case; None when ``name`` names no tag."""
     return _MARKDOWNLINT_TAG_NAMES.get(name.upper())
+
+
+def alias_canonical(name: str) -> str | None:
+    """The canonical spelling of a built-in markdownlint rule's alias, matched
+    without regard to case; None when ``name`` names no alias."""
+    return _MARKDOWNLINT_ALIAS_NAMES.get(name.upper())
 
 
 def rules_named(key: str) -> tuple[str, ...]:

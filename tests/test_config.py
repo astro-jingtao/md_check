@@ -1099,11 +1099,11 @@ class TestRuleNames:
             ),
             (
                 '[global.lint]\nselect = ["markdownlint.MD01"]\n',
-                "'markdownlint.MD01' names no markdownlint rule or tag — did you mean",
+                "'markdownlint.MD01' names no markdownlint rule, alias, or tag — did you mean",
             ),
             (
                 '[global.lint]\nignore = ["MD0144"]\n',
-                "'MD0144' names no markdownlint rule or tag — did you mean MD014 or MD044?",
+                "'MD0144' names no markdownlint rule, alias, or tag — did you mean MD014 or MD044?",
             ),
             ('[global.lint]\nignore = ["MD999"]\n', "ignore: 'MD999' names no markdownlint rule"),
             (
@@ -1111,18 +1111,23 @@ class TestRuleNames:
                 "names no markdownlint rule as its findings carry it — did you mean markdownlint.MD013?",
             ),
             (
-                '[global.lint]\nignore = ["markdownlint.line-length"]\n',
-                "names a rule by an alias; a rule pattern names each rule as its findings "
-                "carry it — markdownlint.MD013",
+                '[global.lint]\nignore = ["markdownlint.Line-Length"]\n',
+                "names no markdownlint alias as spelled — did you mean markdownlint.line-length?",
             ),
             (
-                '[global.lint.severity]\n"markdownlint.line-length" = "warn"\n',
-                "names a rule by an alias; a rule pattern names each rule as its findings "
-                "carry it — markdownlint.MD013",
+                '[global.lint.severity]\n"Line-Length" = "warn"\n',
+                "'Line-Length' is not a rule pattern — did you mean line-length?",
             ),
             (
                 '[global.lint]\nignore = ["markdownlint.WHITESPACE"]\n',
                 "names no markdownlint tag as spelled — did you mean markdownlint.whitespace?",
+            ),
+            (
+                '[global.lint]\nignore = ["no-hard-tab"]\n',
+                "'no-hard-tab' is not a rule pattern (a rule id <layer>.<name>, "
+                "a rule's bare name such as forbidden-word or MD013, a markdownlint alias such as "
+                "line-length, a markdownlint tag such as whitespace, a layer — render, reference, "
+                "markdownlint, content — or all) — did you mean no-hard-tabs?",
             ),
         ],
     )
@@ -1156,6 +1161,36 @@ class TestRuleNames:
             for pattern in (tag, f"{schema.MARKDOWNLINT_LAYER}.{tag}"):
                 config = load(tmp_path, f'[global.lint.severity]\n"{pattern}" = "warn"\n')
                 assert config.lint["severity"] == expected
+        # So is an alias: it names the one rule whose settings it keys.
+        for alias, rule_id in schema.MARKDOWNLINT_ALIASES.items():
+            for pattern in (alias, f"{schema.MARKDOWNLINT_LAYER}.{alias}"):
+                config = load(tmp_path, f'[global.lint]\nignore = ["{pattern}"]\n')
+                assert config.lint == {"ignore": [pattern]}
+                config = load(tmp_path, f'[global.lint.severity]\n"{pattern}" = "warn"\n')
+                assert config.lint["severity"] == {f"{schema.MARKDOWNLINT_LAYER}.{rule_id}": "warn"}
+
+    def test_an_alias_relevels_and_selects_its_rule(self, tmp_path):
+        config = load(tmp_path, '[global.lint.severity]\n"line-length" = "error"\n')
+        findings = [make("markdownlint.MD009"), make("markdownlint.MD013")]
+        assert [f.severity for f in apply_lint_handling(findings, config)] == [
+            Severity.WARN,
+            Severity.ERROR,
+        ]
+        config = load(tmp_path, '[global.lint]\nignore = ["markdownlint.no-trailing-spaces"]\n')
+        kept = apply_lint_handling(findings, config)
+        assert [f.rule for f in kept] == ["markdownlint.MD013"]
+        config = load(tmp_path, '[global.lint]\nselect = ["no-hard-tabs"]\n')
+        kept = apply_lint_handling([make("markdownlint.MD013"), make("markdownlint.MD010")], config)
+        assert [f.rule for f in kept] == ["markdownlint.MD010"]
+        config = load(tmp_path, '[format]\nnot_format = ["no-trailing-spaces"]\n')
+        assert config.format.not_format == ["no-trailing-spaces"]
+        # An alias next to its rule id in one table is the same rule twice.
+        config = load(tmp_path, '[global.lint.severity]\nline-length = "error"\n"MD013" = "warn"\n')
+        assert config.warnings == [
+            "warning: [global.lint.severity]: 'MD013' sets markdownlint.MD013 again "
+            "(already set by 'line-length') — the later entry wins"
+        ]
+        assert config.lint["severity"] == {"markdownlint.MD013": "warn"}
 
     def test_a_tag_relevels_and_selects_its_rules(self, tmp_path):
         config = load(tmp_path, '[global.lint.severity]\n"whitespace" = "error"\n')
@@ -1217,6 +1252,15 @@ class TestRuleNames:
         assert load(tmp_path, '[global.lint]\nignore = ["markdownlint.code"]\n').lint == {
             "ignore": ["markdownlint.code"]
         }
+        # A bare alias colliding the same way is refused the same way.
+        monkeypatch.setitem(schema.MARKDOWNLINT_ALIASES, "code", "MD058")
+        with pytest.raises(
+            ConfigError, match=r"'code' names render\.code and markdownlint (tag|alias)"
+        ):
+            load(tmp_path, '[global.lint]\nignore = ["code"]\n')
+        monkeypatch.delitem(schema.MARKDOWNLINT_TAGS_BY_NAME, "code")
+        with pytest.raises(ConfigError, match=r"'code' names render\.code and markdownlint alias"):
+            load(tmp_path, '[global.lint]\nignore = ["code"]\n')
 
     def test_the_bare_name_of_one_own_rule_is_a_pattern(self, tmp_path):
         # `anchor-missing` is `reference.anchor-missing`: a bare name is

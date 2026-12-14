@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from md_check.finding import (
     Finding,
+    LoadedNames,
     Severity,
     apply_selection,
     relevel,
+    rule_matches,
     selection_admits_layer,
 )
 
@@ -75,10 +77,21 @@ class TestApplySelection:
             make("markdownlint.no-banana", Severity.WARN),
             make("markdownlint.MD013", Severity.WARN),
         ]
-        assert [
-            f.rule
-            for f in apply_selection(custom, ["fruit"], [], extra_tags={"fruit": ("no-banana",)})
-        ] == ["markdownlint.no-banana"]
+        loaded = LoadedNames(rules=("no-banana",), tags={"fruit": ("no-banana",)})
+        assert [f.rule for f in apply_selection(custom, ["fruit"], [], loaded=loaded)] == [
+            "markdownlint.no-banana"
+        ]
+
+    def test_an_alias_matches_its_rule(self):
+        # Built-in aliases come from the configuration table; a loaded
+        # custom rule's aliases from the rules once they load.
+        assert rule_matches("line-length", "markdownlint.MD013")
+        assert rule_matches("markdownlint.line-length", "markdownlint.MD013")
+        assert not rule_matches("line-length", "markdownlint.MD009")
+        loaded = LoadedNames(rules=("no-banana",), aliases={"banana": "no-banana"})
+        assert rule_matches("banana", "markdownlint.no-banana", loaded=loaded)
+        assert rule_matches("markdownlint.banana", "markdownlint.no-banana", loaded=loaded)
+        assert not rule_matches("banana", "markdownlint.no-banana")
 
     def test_ignore_all_vetoes_everything(self):
         # "all" is the every-rule selector everywhere it is accepted, not

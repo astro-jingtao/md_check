@@ -57,6 +57,7 @@ from md_check.finding import (
     MD_RULE_ID_RE,
     SEVERITY_VALUES,
     Finding,
+    LoadedNames,
     pattern_tag,
     relevel,
     rule_admitted,
@@ -846,7 +847,7 @@ def apply_lint_handling(
     findings: list[Finding],
     config: Config,
     *,
-    extra_tags: Mapping[str, Collection[str]] | None = None,
+    loaded: LoadedNames | None = None,
 ) -> list[Finding]:
     """Filter findings by global and per-file selection, then re-level.
 
@@ -861,10 +862,10 @@ def apply_lint_handling(
         cached = effective.get(original.file)
         if cached is None:
             rules = effective_lint(config, original.file)
-            cached = (rules, _effective_severity(rules.severity, extra_tags))
+            cached = (rules, _effective_severity(rules.severity, loaded))
             effective[original.file] = cached
         rules, levels = cached
-        if not rule_admitted(original.rule, rules.select, rules.ignore, extra_tags=extra_tags):
+        if not rule_admitted(original.rule, rules.select, rules.ignore, loaded=loaded):
             continue
         override = levels.get(original.rule)
         finding = original
@@ -874,19 +875,23 @@ def apply_lint_handling(
     return sorted(result, key=lambda f: (f.file, f.line, f.rule))
 
 
-def _effective_severity(
-    severity: dict[str, str], extra_tags: Mapping[str, Collection[str]] | None
-) -> dict[str, str]:
-    """Expand any loaded custom-rule tags in ``severity`` in insertion order."""
-    if not extra_tags:
+def _effective_severity(severity: dict[str, str], loaded: LoadedNames | None) -> dict[str, str]:
+    """Expand the tags and aliases of loaded custom rules in ``severity`` in
+    insertion order: a key naming one re-levels every rule id it denotes."""
+    if loaded is None or not (loaded.tags or loaded.aliases):
         return severity
     ml_prefix = f"{schema.MARKDOWNLINT_LAYER}."
     expanded: dict[str, str] = {}
     for key, level in severity.items():
         expanded[key] = level
-        if key.startswith(ml_prefix):
-            for custom_id in extra_tags.get(key.removeprefix(ml_prefix), ()):
-                expanded[f"{ml_prefix}{custom_id}"] = level
+        if not key.startswith(ml_prefix):
+            continue
+        name = key.removeprefix(ml_prefix)
+        for custom_id in (
+            *loaded.tags.get(name, ()),
+            *((loaded.aliases[name],) if name in loaded.aliases else ()),
+        ):
+            expanded[f"{ml_prefix}{custom_id}"] = level
     return expanded
 
 
@@ -1174,11 +1179,11 @@ def _layer_of_pattern(pattern: str) -> str | None:
 def _check_pattern(path: Path, pattern: str, where: str, has_custom: bool) -> None:
     """Reject a rule pattern that addresses no rule: an unknown layer, an id
     no rule of its layer carries, or a bare word that is neither ``all``, a
-    layer, one md-check rule's name, a markdownlint rule's id, nor a
-    markdownlint tag. A bare name is unambiguous: a name two of md-check's
-    rules share, or an own rule and a markdownlint tag share, is rejected
-    naming both. An id or tag under markdownlint that names no built-in rule
-    or tag stands when custom rules are loaded — it may be theirs."""
+    layer, one md-check rule's name, a markdownlint rule's id, alias, nor
+    tag. A bare name is unambiguous: a name two of md-check's rules share,
+    or an own rule and a markdownlint alias or tag share, is rejected naming
+    both. An id, alias, or tag under markdownlint that names no built-in
+    rule stands when custom rules are loaded — it may be theirs."""
     if pattern == "all" or _layer_of_pattern(pattern) is not None:
         return
     if "." in pattern:
@@ -1207,12 +1212,18 @@ def _check_qualified_pattern(path: Path, pattern: str, where: str, has_custom: b
 
 
 def _check_bare_pattern(path: Path, pattern: str, where: str, has_custom: bool) -> None:
-    """Validate a bare word rule pattern (own rule name, tag, or custom rule)."""
+    """Validate a bare word rule pattern (own rule name, alias, tag, or custom rule)."""
     own = schema.OWN_RULES_BY_NAME.get(pattern, [])
-    is_tag = pattern in schema.MARKDOWNLINT_TAGS_BY_NAME
-    if own and is_tag:
+    kind = (
+        "alias"
+        if pattern in schema.MARKDOWNLINT_ALIASES
+        else "tag"
+        if pattern in schema.MARKDOWNLINT_TAGS_BY_NAME
+        else None
+    )
+    if own and kind is not None:
         msg = (
-            f"{path}: {where}: {pattern!r} names {' and '.join(own)} and markdownlint tag "
+            f"{path}: {where}: {pattern!r} names {' and '.join(own)} and markdownlint {kind} "
             f"{pattern!r} — write the full rule id or {schema.MARKDOWNLINT_LAYER}.{pattern}"
         )
         raise ConfigError(msg)
@@ -1222,16 +1233,18 @@ def _check_bare_pattern(path: Path, pattern: str, where: str, has_custom: bool) 
             "name one rule; write the rule id"
         )
         raise ConfigError(msg)
-    if own or is_tag or has_custom:
+    if own or kind is not None or has_custom:
         return
-    if (canon := schema.tag_canonical(pattern)) is not None:
-        raise ConfigError(
-            f"{path}: {where}: {pattern!r} is not a rule pattern — did you mean {canon}?"
-        )
+    for canon in (schema.tag_canonical(pattern), schema.alias_canonical(pattern)):
+        if canon is not None:
+            raise ConfigError(
+                f"{path}: {where}: {pattern!r} is not a rule pattern — did you mean {canon}?"
+            )
     raise ConfigError(
         f"{path}: {where}: {pattern!r} is not a rule pattern (a rule id <layer>.<name>, "
-        "a rule's bare name such as forbidden-word or MD013, a markdownlint tag such as "
-        f"whitespace, a layer — {', '.join(LAYER_NAMES)} — or all)"
+        "a rule's bare name such as forbidden-word or MD013, a markdownlint alias such as "
+        f"line-length, a markdownlint tag such as whitespace, a layer — {', '.join(LAYER_NAMES)} — or all)"
+        f"{did_you_mean(pattern, [*schema.OWN_RULES_BY_NAME, *schema.MARKDOWNLINT_VOCABULARY])}"
     )
 
 
@@ -1239,10 +1252,15 @@ def _check_markdownlint_rule(
     path: Path, pattern: str, name: str, where: str, has_custom: bool
 ) -> None:
     """Reject ``pattern``, whose ``name`` under the markdownlint layer is
-    neither a built-in rule id as a finding carries it nor a built-in tag:
-    unknown, a case variant, or an alias — which keys settings, not rules. A
-    custom rule's name or tag passes when custom rules are loaded."""
-    if has_custom or name in schema.MARKDOWNLINT_RULES or name in schema.MARKDOWNLINT_TAGS_BY_NAME:
+    neither a built-in rule id as a finding carries it, nor a built-in
+    alias, nor a built-in tag: unknown, or a case variant of one. A custom
+    rule's name, alias, or tag passes when custom rules are loaded."""
+    if (
+        has_custom
+        or name in schema.MARKDOWNLINT_RULES
+        or name in schema.MARKDOWNLINT_ALIASES
+        or name in schema.MARKDOWNLINT_TAGS_BY_NAME
+    ):
         return
     rule = schema.rule_named(name)
     if rule is not None and rule.id.upper() == name.upper():
@@ -1255,18 +1273,15 @@ def _check_markdownlint_rule(
             f"{path}: {where}: {pattern!r} names no markdownlint tag as spelled"
             f" — did you mean {schema.MARKDOWNLINT_LAYER}.{canon}?"
         )
-    elif rule is not None:
-        ids = schema.rules_named(name)
+    elif (canon := schema.alias_canonical(name)) is not None:
         msg = (
-            f"{path}: {where}: {pattern!r} names a rule by an alias; a rule pattern "
-            "names each rule as its findings carry it — "
-            + ", ".join(f"{schema.MARKDOWNLINT_LAYER}.{rule_id}" for rule_id in ids)
+            f"{path}: {where}: {pattern!r} names no markdownlint alias as spelled"
+            f" — did you mean {schema.MARKDOWNLINT_LAYER}.{canon}?"
         )
     else:
-        candidates = sorted(schema.MARKDOWNLINT_RULES) + sorted(schema.MARKDOWNLINT_TAGS_BY_NAME)
         msg = (
-            f"{path}: {where}: {pattern!r} names no markdownlint rule or tag"
-            f"{did_you_mean(name, candidates)}"
+            f"{path}: {where}: {pattern!r} names no markdownlint rule, alias, or tag"
+            f"{did_you_mean(name, schema.MARKDOWNLINT_VOCABULARY)}"
         )
     raise ConfigError(msg)
 
@@ -2051,11 +2066,17 @@ def _warn_duplicates(
 
 
 def _canonical_rule_id(pattern: str) -> str:
-    """The single full rule id a specific rule pattern names."""
+    """The single full rule id a specific rule pattern names — a markdownlint
+    alias naming the rule it keys (``line-length`` → ``markdownlint.MD013``)."""
     if "." in pattern:
+        layer, name = pattern.split(".", 1)
+        if layer == schema.MARKDOWNLINT_LAYER and name in schema.MARKDOWNLINT_ALIASES:
+            return f"{layer}.{schema.MARKDOWNLINT_ALIASES[name]}"
         return pattern
     if MD_RULE_ID_RE.fullmatch(pattern):
         return f"{schema.MARKDOWNLINT_LAYER}.{pattern}"
+    if (alias := schema.MARKDOWNLINT_ALIASES.get(pattern)) is not None:
+        return f"{schema.MARKDOWNLINT_LAYER}.{alias}"
     own = schema.OWN_RULES_BY_NAME.get(pattern)
     if own is not None:
         return own[0]

@@ -8,7 +8,7 @@ record, rule-pattern matching, and selection. Per-file composition lives in
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 import re
 
@@ -34,6 +34,20 @@ class Severity(StrEnum):
 #: Severity values accepted in the ``[global.lint.severity]`` config table.
 #: Disabling a rule is not a severity — ``[global.lint] ignore`` owns that.
 SEVERITY_VALUES = frozenset(Severity)
+
+
+@dataclass(frozen=True)
+class LoadedNames:
+    """What the custom rules ``customRules`` loads add to the rule-pattern
+    vocabulary, known only once the rules have loaded: each rule's primary
+    name (the name a finding carries under ``markdownlint.``), each tag with
+    the rule ids carrying it, and each alias (every other name of a rule)
+    mapped to the rule id it names. The built-in rules' aliases and tags
+    come from the configuration table."""
+
+    rules: Collection[str] = ()
+    tags: Mapping[str, Collection[str]] = field(default_factory=dict)
+    aliases: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -70,16 +84,17 @@ def apply_selection(
     select: list[str],
     ignore: list[str],
     *,
-    extra_tags: Mapping[str, Collection[str]] | None = None,
+    loaded: LoadedNames | None = None,
 ) -> list[Finding]:
     """Keep findings whose rule the selection admits.
 
     Both lists hold rule patterns: exact ids (``content.forbidden-word``),
-    bare markdownlint names (``MD013``), markdownlint tags (``whitespace``,
-    ``markdownlint.whitespace``), or layer prefixes (``content``). ``select``
-    (default ``["all"]``) admits; ``ignore`` vetoes what it selected.
+    bare markdownlint names (``MD013``, the alias ``line-length``),
+    markdownlint tags (``whitespace``, ``markdownlint.whitespace``), or layer
+    prefixes (``content``). ``select`` (default ``["all"]``) admits;
+    ``ignore`` vetoes what it selected.
     """
-    return [f for f in findings if rule_admitted(f.rule, select, ignore, extra_tags=extra_tags)]
+    return [f for f in findings if rule_admitted(f.rule, select, ignore, loaded=loaded)]
 
 
 def rule_admitted(
@@ -87,37 +102,56 @@ def rule_admitted(
     select: list[str],
     ignore: list[str],
     *,
-    extra_tags: Mapping[str, Collection[str]] | None = None,
+    loaded: LoadedNames | None = None,
 ) -> bool:
     """True when select admits the rule and no ignore pattern vetoes it."""
     if "all" not in select and not any(
-        rule_matches(pattern, rule, extra_tags=extra_tags) for pattern in select
+        rule_matches(pattern, rule, loaded=loaded) for pattern in select
     ):
         return False
-    return not any(rule_matches(pattern, rule, extra_tags=extra_tags) for pattern in ignore)
+    return not any(rule_matches(pattern, rule, loaded=loaded) for pattern in ignore)
 
 
-def pattern_tag(
-    pattern: str, extra_tags: Mapping[str, Collection[str]] | None = None
-) -> str | None:
-    """The markdownlint tag a rule pattern names (``whitespace`` or
-    ``markdownlint.whitespace``), or None when it names no tag."""
+def _markdownlint_name(pattern: str) -> str | None:
+    """The name a rule pattern addresses under the markdownlint layer:
+    anything under the ``markdownlint.`` prefix, or a bare word that is no
+    layer, no own rule's name, and no MD id. None otherwise."""
     ml_prefix = f"{schema.MARKDOWNLINT_LAYER}."
     if pattern.startswith(ml_prefix):
-        candidate = pattern.removeprefix(ml_prefix)
-    elif (
+        return pattern.removeprefix(ml_prefix)
+    if (
         "." not in pattern
         and pattern != "all"
         and pattern not in LAYER_NAMES
         and pattern not in schema.OWN_RULES_BY_NAME
         and not MD_RULE_ID_RE.fullmatch(pattern)
     ):
-        candidate = pattern
-    else:
+        return pattern
+    return None
+
+
+def pattern_alias(pattern: str, loaded: LoadedNames | None = None) -> str | None:
+    """The markdownlint rule name a rule pattern names by an alias —
+    ``line-length`` or ``markdownlint.line-length`` is ``MD013`` — built-in
+    or a loaded custom rule's; None when it names no alias."""
+    candidate = _markdownlint_name(pattern)
+    if candidate is None:
+        return None
+    if (rule_id := schema.MARKDOWNLINT_ALIASES.get(candidate)) is not None:
+        return rule_id
+    return loaded.aliases.get(candidate) if loaded is not None else None
+
+
+def pattern_tag(pattern: str, loaded: LoadedNames | None = None) -> str | None:
+    """The markdownlint tag a rule pattern names (``whitespace`` or
+    ``markdownlint.whitespace``), built-in or a loaded custom rule's; None
+    when it names no tag."""
+    candidate = _markdownlint_name(pattern)
+    if candidate is None:
         return None
     if candidate in schema.MARKDOWNLINT_TAGS_BY_NAME:
         return candidate
-    if extra_tags and candidate in extra_tags:
+    if loaded is not None and candidate in loaded.tags:
         return candidate
     return None
 
@@ -126,12 +160,13 @@ def rule_matches(
     pattern: str,
     rule: str,
     *,
-    extra_tags: Mapping[str, Collection[str]] | None = None,
+    loaded: LoadedNames | None = None,
 ) -> bool:
     """True when a rule pattern selects a rule id.
 
     Exact ids match themselves, a bare name matches the same name under any
-    layer (``MD013`` → ``markdownlint.MD013``), a markdownlint tag matches
+    layer (``MD013`` → ``markdownlint.MD013``), an alias names its rule
+    (``line-length`` → ``markdownlint.MD013``), a markdownlint tag matches
     every markdownlint rule carrying it (``whitespace`` or
     ``markdownlint.whitespace``), and a prefix matches the rules under it
     (``content`` or ``content.`` → every content rule). ``all`` is the
@@ -143,19 +178,27 @@ def rule_matches(
     prefix = pattern if pattern.endswith(".") else pattern + "."
     if rule == pattern or rule.startswith(prefix) or rule.endswith("." + pattern):
         return True
-    tag = pattern_tag(pattern, extra_tags)
-    if tag is None:
-        return False
-    ml_prefix = f"{schema.MARKDOWNLINT_LAYER}."
-    if rule.startswith(ml_prefix):
-        rule_name = rule.removeprefix(ml_prefix)
-    elif "." not in rule and rule not in LAYER_NAMES and rule not in schema.OWN_RULES_BY_NAME:
-        rule_name = rule
-    else:
+    if (alias := pattern_alias(pattern, loaded)) is not None:
+        return rule == f"{schema.MARKDOWNLINT_LAYER}.{alias}"
+    tag = pattern_tag(pattern, loaded)
+    rule_name = _markdownlint_rule_name(rule)
+    if tag is None or rule_name is None:
         return False
     if (tagged := schema.MARKDOWNLINT_TAGS_BY_NAME.get(tag)) is not None and rule_name in tagged:
         return True
-    return bool(extra_tags and (custom := extra_tags.get(tag)) is not None and rule_name in custom)
+    return loaded is not None and rule_name in loaded.tags.get(tag, ())
+
+
+def _markdownlint_rule_name(rule: str) -> str | None:
+    """The bare name of a markdownlint rule id, or of a bare word that is no
+    layer and no own rule's name (a rule pattern compared against a stored
+    pattern); None otherwise."""
+    ml_prefix = f"{schema.MARKDOWNLINT_LAYER}."
+    if rule.startswith(ml_prefix):
+        return rule.removeprefix(ml_prefix)
+    if "." not in rule and rule not in LAYER_NAMES and rule not in schema.OWN_RULES_BY_NAME:
+        return rule
+    return None
 
 
 def selection_admits_layer(select: list[str], ignore: list[str], layer: str) -> bool:

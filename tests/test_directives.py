@@ -17,7 +17,7 @@ from md_check.document.directives import (
     misplaced_file_verbs,
     suppression_for,
 )
-from md_check.finding import Finding, Severity
+from md_check.finding import Finding, LoadedNames, Severity
 from md_check.providers import content
 from tests.conftest import make_context, write_doc
 
@@ -453,12 +453,29 @@ class TestFileVerb:
 
     def test_a_custom_tag_is_known_once_the_rules_load(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "<!-- md-check-disable-next-line fruit -->\na banana\n")
-        extra = {"fruit": ("no-banana",)}
+        loaded = LoadedNames(rules=("no-banana",), tags={"fruit": ("no-banana",)})
         assert not suppression_for(doc).suppressed("markdownlint.no-banana", 1)
-        assert suppression_for(doc, extra_tags=extra).suppressed("markdownlint.no-banana", 1)
-        assert markdownlint_suppression(doc, ("no-banana",), extra_tags=extra) == {
+        assert suppression_for(doc, loaded=loaded).suppressed("markdownlint.no-banana", 1)
+        assert markdownlint_suppression(doc, ("no-banana",), loaded=loaded) == {
             "no-banana": [[1, 2]]
         }
+
+    def test_an_alias_in_a_directive_covers_its_rule(self, tmp_path):
+        doc = write_doc(
+            tmp_path,
+            "a.md",
+            "<!-- md-check-disable-next-line line-length -->\n"
+            "<!-- md-check-disable-next-line markdownlint.no-hard-tabs -->\nx\n",
+        )
+        sup = suppression_for(doc)
+        assert is_suppressed(sup, "markdownlint.MD013", 1)  # line 0's directive covers line 1
+        assert is_suppressed(sup, "markdownlint.MD010", 2)  # line 1's directive covers line 2
+        assert not is_suppressed(sup, "markdownlint.MD009", 1)
+        # A loaded custom rule's alias names the rule too.
+        doc = write_doc(tmp_path, "b.md", "<!-- md-check-disable-next-line banana -->\na banana\n")
+        loaded = LoadedNames(rules=("no-banana",), aliases={"banana": "no-banana"})
+        assert not suppression_for(doc).suppressed("markdownlint.no-banana", 1)
+        assert suppression_for(doc, loaded=loaded).suppressed("markdownlint.no-banana", 1)
 
     def test_payload_omits_a_misplaced_file_verb(self, tmp_path):
         # The fix-side filter sees exactly the verbs the check side does.

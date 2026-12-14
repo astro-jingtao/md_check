@@ -481,6 +481,39 @@ class TestUnknownMarkdownlintKeys:
         assert main(["--no-color", "--config", str(config), str(doc)]) == 0
         assert "markdownlint.no-banana" not in capsys.readouterr().out
 
+    def test_a_custom_rule_alias_works_in_severity_ignore_and_directives(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # `banana` is the custom rule's second name — an alias of no-banana.
+        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8")
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n\na banana\n", encoding="utf-8")
+        config = tmp_path / "config.toml"
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        config.write_text(
+            '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\nno-banana = true\n'
+            '[global.lint.severity]\n"markdownlint.banana" = "error"\n',
+            encoding="utf-8",
+        )
+        assert main(["--no-color", "--config", str(config), str(doc)]) == 1
+        assert "error: markdownlint.no-banana" in capsys.readouterr().out
+        config.write_text(
+            '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\nno-banana = true\n'
+            '[global.lint]\nignore = ["banana"]\n',
+            encoding="utf-8",
+        )
+        assert main(["--no-color", "--config", str(config), str(doc)]) == 0
+        assert "markdownlint.no-banana" not in capsys.readouterr().out
+        config.write_text(
+            '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\nno-banana = true\n',
+            encoding="utf-8",
+        )
+        doc.write_text(
+            "# T\n\n<!-- md-check-disable-next-line banana -->\na banana\n", encoding="utf-8"
+        )
+        assert main(["--no-color", "--config", str(config), str(doc)]) == 0
+        assert "markdownlint.no-banana" not in capsys.readouterr().out
+
 
 class TestRuleState:
     """A settings table carries options and never turns a rule on. The
@@ -1823,6 +1856,26 @@ class TestDiscoveredConfigPolicy:
         assert code == 0
         assert "\t" not in (tmp_path / "doc.md").read_text(encoding="utf-8")
 
+    def test_aliases_shape_select_not_format_and_would_format(self, run_format, tmp_path):
+        # An alias names its one rule exactly as a tag names its rules.
+        config = tmp_path / "alias-notfmt.toml"
+        config.write_text('[format]\nnot_format = ["no-trailing-spaces"]\n', encoding="utf-8")
+        code, _, _ = run_format("# Title\n\nsome text   ", extra_args=["--config", str(config)])
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text   \n"
+        config.write_text(
+            '[global.lint]\nselect = ["markdownlint.no-trailing-spaces"]\n', encoding="utf-8"
+        )
+        code, _, _ = run_format("# Title\n\nsome text   ", extra_args=["--config", str(config)])
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text"
+        config.write_text(
+            '[format]\nwould_format = ["markdownlint.no-hard-tabs"]\n', encoding="utf-8"
+        )
+        code, _, _ = run_format("```\n\ttabbed code\n```\n", extra_args=["--config", str(config)])
+        assert code == 0
+        assert "\t" not in (tmp_path / "doc.md").read_text(encoding="utf-8")
+
 
 class TestDirectiveUnification:
     """md-check- comments govern the markdownlint layer; markdownlint- comments are inert."""
@@ -1865,6 +1918,19 @@ class TestDirectiveUnification:
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == (
             "# T\n\n<!-- md-check-disable-next-line whitespace -->\nkept   \ngone\n"
+        )
+
+    def test_md_check_directive_with_alias_gates_check_and_fixer(self, run, run_format, tmp_path):
+        text = "# T\n\n<!-- md-check-disable-next-line no-trailing-spaces -->\nkept   \ngone   \n"
+        code, out = run(text)
+        assert code == 0
+        md009 = [line for line in out.splitlines() if "MD009" in line]
+        assert len(md009) == 1
+        assert ":5:" in md009[0]
+        code, _, _ = run_format(text)
+        assert code == 0
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == (
+            "# T\n\n<!-- md-check-disable-next-line no-trailing-spaces -->\nkept   \ngone\n"
         )
 
     def test_markdownlint_comment_no_longer_protects_from_fixing(self, run_format, tmp_path):
