@@ -12,25 +12,23 @@ heading sequence against a template, never an order-free "must contain
 this title" with level and nesting constraints.
 
 How a frontmatter block may be *written* is ``read_frontmatter`` (default
-``["*"]``: any of the three dialects, tried strictest first) — a setting no
-rule owns, read by every frontmatter rule, like ``read_encodings`` for a
-file's bytes. What the project *expects* is ``frontmatter_dialect.expected``
-— a storage convention like ``encoding_mismatch.expected``, ``"*"`` by
-default, under which each block keeps the dialect it was read with:
-``frontmatter_invalid`` judges whether a block is readable at all,
-``frontmatter_dialect`` compares what was read against the expectation, and
-``frontmatter_missing_key`` checks required keys on the parsed mapping. A
-block written in another dialect than expected is flagged under
-``content.frontmatter-dialect``; ``mdc format`` rewrites it in the expected
-dialect (:func:`emit_frontmatter`).
+``["json", "toml", "yaml"]``, tried strictest first) — a setting no rule
+owns, read by every frontmatter rule, like ``read_encodings`` for a file's
+bytes. What the project *expects* is ``frontmatter_dialect.expected``
+(``"yaml"`` by default) — a storage convention like
+``encoding_mismatch.expected``: ``frontmatter_invalid`` judges whether a
+block is readable at all, ``frontmatter_dialect`` compares what was read
+against the expectation, and ``frontmatter_missing_key`` checks required
+keys on the parsed mapping. A block written in another dialect than
+expected is flagged under ``content.frontmatter-dialect``; ``mdc format``
+rewrites it in the expected dialect (:func:`emit_frontmatter`).
 
 A project declares how its documents are stored with
-``encoding_mismatch.expected``, ``line_ending_mismatch.expected``, and
-``frontmatter_dialect.expected`` (``"*"``, the default, accepts any storage
-and the rules report nothing); a document stored otherwise is flagged and
-``mdc format`` writes it the convention's way
-(:func:`md_check.format._target_storage`) unless ``[format] not_format``
-vetoes the conversion.
+``encoding_mismatch.expected`` and ``line_ending_mismatch.expected``
+(``"*"``, the default, accepts any storage and the rules report nothing);
+a document stored otherwise is flagged and ``mdc format`` writes it the
+convention's way (:func:`md_check.format._target_storage`) unless
+``[format] not_format`` vetoes the conversion.
 """
 
 from __future__ import annotations
@@ -55,7 +53,6 @@ from md_check.config import (
 from md_check.document.directives import directive_lines, misplaced_file_verbs
 from md_check.document.git_eol import GitLineEnding, working_tree_line_endings
 from md_check.document.model import (
-    FRONTMATTER_DIALECTS,
     Document,
     FrontmatterError,
     canonical_frontmatter_opener,
@@ -108,8 +105,7 @@ def assess_frontmatter(doc: Document, expected: str, read: list[str]) -> Frontma
     block no dialect of ``read`` parses to a mapping is an invalid finding.
     A block that reads cleanly but does not conform to ``expected`` — wrong
     delimiters or another dialect — is a dialect finding carrying the parsed
-    mapping so ``mdc format`` can re-emit it in the expected dialect. Under
-    ``expected = "*"`` no dialect is judged and every readable block passes.
+    mapping so ``mdc format`` can re-emit it in the expected dialect.
     Every finding is returned whatever the rules' states; which are reported
     is the caller's decision (:func:`_check_frontmatter`).
     """
@@ -136,27 +132,26 @@ def assess_frontmatter(doc: Document, expected: str, read: list[str]) -> Frontma
         return _assess_empty_frontmatter(doc, expected, read)
     dialect, data, results = read_frontmatter(body, read)
     if dialect is None:
-        finding = _invalid_frontmatter_finding(doc, body, expected, results)
+        finding = _invalid_frontmatter_finding(doc, results)
         return FrontmatterAssessment(dialect=None, data=None, findings=[finding])
     findings: list[Finding] = []
-    if expected != ANY_VALUE:
-        opener = canonical_frontmatter_opener(expected)
-        if doc.frontmatter_opener != opener or dialect != expected:
-            message = (
-                f"frontmatter is valid {expected} but is "
-                f"{doc.frontmatter_opener}-delimited, not {opener}"
-                if dialect == expected
-                else f"frontmatter appears to be {dialect} but the project format is {expected}"
+    opener = canonical_frontmatter_opener(expected)
+    if doc.frontmatter_opener != opener or dialect != expected:
+        message = (
+            f"frontmatter is valid {expected} but is "
+            f"{doc.frontmatter_opener}-delimited, not {opener}"
+            if dialect == expected
+            else f"frontmatter appears to be {dialect} but the project format is {expected}"
+        )
+        findings.append(
+            Finding(
+                file=file,
+                line=start + 1,
+                severity=Severity.WARN,
+                rule=RULE_FRONTMATTER_DIALECT,
+                message=message,
             )
-            findings.append(
-                Finding(
-                    file=file,
-                    line=start + 1,
-                    severity=Severity.WARN,
-                    rule=RULE_FRONTMATTER_DIALECT,
-                    message=message,
-                )
-            )
+        )
     return FrontmatterAssessment(dialect=dialect, data=data, findings=findings)
 
 
@@ -164,11 +159,9 @@ def _assess_empty_frontmatter(
     doc: Document, expected: str, read: list[str]
 ) -> FrontmatterAssessment:
     """Assess an empty closed frontmatter block (``---\\n---`` or ``+++\\n+++``)."""
-    order = FRONTMATTER_DIALECTS if tuple(read) == (ANY_VALUE,) else tuple(read)
+    order = tuple(read)
     opener = doc.frontmatter_opener or "---"
     dialect = next((d for d in order if canonical_frontmatter_opener(d) == opener), order[0])
-    if expected == ANY_VALUE:
-        return FrontmatterAssessment(dialect=dialect, data={}, findings=[])
     expected_opener = canonical_frontmatter_opener(expected)
     if opener != expected_opener:
         start = doc.frontmatter_range[0]
@@ -193,20 +186,11 @@ def _assess_empty_frontmatter(
 
 def _invalid_frontmatter_finding(
     doc: Document,
-    body: str,
-    expected: str,
     results: dict[str, tuple[object | None, FrontmatterError | None]],
 ) -> Finding:
-    """Pick the clearest invalid-frontmatter finding from the tried dialects.
-
-    A body some tried dialect parses — to a scalar or a list — is a mapping
-    problem; one no tried dialect parses quotes a parser's own wording: the
-    expected dialect's when it was tried, else the dialect whose delimiters
-    the block carries, else the first tried.
-    """
+    """Report a frontmatter block no configured dialect parsed to a mapping."""
     file = str(doc.path)
     start = doc.frontmatter_range[0]
-    opener = doc.frontmatter_opener or "---"
     if any(error is None for _, error in results.values()):
         return Finding(
             file=file,
@@ -215,28 +199,13 @@ def _invalid_frontmatter_finding(
             rule=RULE_FRONTMATTER_INVALID,
             message="frontmatter must be a mapping of keys to values",
         )
-    matching = [d for d in results if canonical_frontmatter_opener(d) == opener]
-    if expected != ANY_VALUE and expected in results:
-        candidates = [expected]
-    else:
-        candidates = matching or list(results)
-    if body.lstrip().startswith("{") and "json" in candidates:
-        chosen = "json"
-    else:
-        chosen_idx = max(
-            range(len(candidates)),
-            key=lambda idx: ((results[candidates[idx]][1].line or 0), idx),
-        )
-        chosen = candidates[chosen_idx]
-    error = results[chosen][1]
-    assert error is not None
-    line = start + 1 + error.line if error.line is not None else start + 1
+    dialects = ", ".join(results)
     return Finding(
         file=file,
-        line=line,
+        line=start + 1,
         severity=Severity.WARN,
         rule=RULE_FRONTMATTER_INVALID,
-        message=f"frontmatter is not valid {chosen.upper()}: {error.detail}",
+        message=f"frontmatter could not be parsed as any configured dialect ({dialects})",
     )
 
 

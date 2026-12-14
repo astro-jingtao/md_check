@@ -120,20 +120,19 @@ def _toml_error_line(message: str) -> int | None:
 
 
 def read_frontmatter(
-    body: str, dialects: Sequence[str] = ("*",)
+    body: str, dialects: Sequence[str] = FRONTMATTER_DIALECTS
 ) -> tuple[str | None, dict | None, dict[str, tuple[object | None, FrontmatterError | None]]]:
     """Read a frontmatter body under the first of ``dialects`` that parses
     it to a mapping.
 
     ``dialects`` is the ``read_frontmatter`` setting: the dialects tried in
-    the order written, or — under ``["*"]`` — every dialect strictest first
-    (:data:`FRONTMATTER_DIALECTS`). Returns ``(dialect, mapping, results)``
-    where ``results`` maps every tried dialect to its ``(value, error)``
-    outcome so callers can distinguish a non-mapping from a syntax error.
+    the order written (default :data:`FRONTMATTER_DIALECTS`, strictest first).
+    Returns ``(dialect, mapping, results)`` where ``results`` maps every
+    tried dialect to its ``(value, error)`` outcome so callers can
+    distinguish a non-mapping from a syntax error.
     """
-    order = FRONTMATTER_DIALECTS if tuple(dialects) == ("*",) else tuple(dialects)
     results: dict[str, tuple[object | None, FrontmatterError | None]] = {}
-    for dialect in order:
+    for dialect in dialects:
         value, error = parse_frontmatter_body(body, dialect)
         results[dialect] = (value, error)
         if error is None and isinstance(value, dict):

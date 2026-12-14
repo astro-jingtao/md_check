@@ -84,12 +84,11 @@ GLOBAL_SECTION_NAMES = frozenset(
     path for path, section in SECTIONS.items() if not section.top_level and "." not in path
 )
 
-#: The any-value of the storage conventions ``encoding_mismatch.expected``,
-#: ``line_ending_mismatch.expected``, and ``frontmatter_dialect.expected``
-#: under ``[global.content]``: every encoding, line ending, or readable
-#: frontmatter dialect is accepted, no convention is checked, and each file
-#: keeps what it was read with. It is the default — an absent option is this
-#: value.
+#: The any-value of the storage conventions ``encoding_mismatch.expected``
+#: and ``line_ending_mismatch.expected`` under ``[global.content]``: every
+#: encoding or line ending is accepted, no convention is checked, and each
+#: file keeps what it was read with. It is the default — an absent option is
+#: this value.
 ANY_VALUE = schema.ANY
 
 #: Keys of the markdownlint section that load code or files for the whole run
@@ -172,9 +171,7 @@ class FrontmatterMissingKey:
 class FrontmatterDialect:
     """The effective setting of ``content.frontmatter-dialect``:
     ``expected`` is the dialect every frontmatter block is stored in —
-    a storage convention like ``encoding_mismatch.expected`` — or
-    :data:`ANY_VALUE`, under which each block keeps the dialect it was read
-    with and the rule reports nothing."""
+    a storage convention like ``encoding_mismatch.expected``."""
 
     enabled: bool
     expected: str
@@ -826,25 +823,8 @@ def effective_reference(config: Config, file: str) -> ReferenceSettings:
 
 
 def effective_content(config: Config, file: str) -> ContentSettings:
-    """The content settings one file runs under.
-
-    ``read_frontmatter`` composed across ``[global.content]`` and matching
-    ``[per-file]`` sections is judged again: ``"*"`` stands alone.
-    """
+    """The content settings one file runs under."""
     tree = merged(config, "content", file)
-    read_fm = list(tree["read_frontmatter"])
-    if ANY_VALUE in read_fm and len(read_fm) > 1:
-        writers = ["[global.content]"] + [
-            f'[per-file."{glob}".content]'
-            for glob, entry in matching_sections(file, config.per_file)
-            if entry.content is not None and "read_frontmatter" in entry.content
-        ]
-        msg = (
-            f'{_at(config)}{file}: read_frontmatter cannot combine "*" with dialects '
-            f"({', '.join(writers)} write it); a list written plain replaces the "
-            "earlier one, { add = […] } extends it"
-        )
-        raise ConfigError(msg)
     return ContentSettings(
         forbidden_word=ForbiddenWord(**tree["forbidden_word"]),
         image_alt_short=ImageAltShort(**tree["image_alt_short"]),
@@ -857,7 +837,7 @@ def effective_content(config: Config, file: str) -> ContentSettings:
         required_title=RequiredTitleRule(**tree["required_title"]),
         encoding_mismatch=EncodingMismatch(**tree["encoding_mismatch"]),
         line_ending_mismatch=LineEndingMismatch(**tree["line_ending_mismatch"]),
-        read_frontmatter=read_fm,
+        read_frontmatter=list(tree["read_frontmatter"]),
         read_encodings=list(tree["read_encodings"]),
     )
 
@@ -1365,18 +1345,11 @@ FRONTMATTER_DIALECTS = ("json", "toml", "yaml")
 def _parse_frontmatter_dialects(
     path: Path, table: dict, section: Section, key: Key, where: str
 ) -> list[str]:
-    """The ``read_frontmatter`` list: ``["*"]`` alone, or the dialects a
-    frontmatter block is tried under, in the order written — each a valid
-    dialect name, and the list not empty."""
+    """The ``read_frontmatter`` list: dialects a frontmatter block is tried
+    under, in the order written — each a valid dialect name, non-empty."""
     values = _str_list(path, table, key.name, where)
     if not values:
         raise ConfigError(f"{path}: {where}.{key.name} must not be empty")
-    if ANY_VALUE in values:
-        if len(values) > 1:
-            raise ConfigError(
-                f'{path}: {where}.{key.name} = ["*"] cannot be combined with dialects'
-            )
-        return [ANY_VALUE]
     unknown = [value for value in values if value not in FRONTMATTER_DIALECTS]
     if unknown:
         raise ConfigError(

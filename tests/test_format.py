@@ -858,8 +858,9 @@ class TestConfig:
 
 class TestFrontmatterRepair:
     """format rewrites a misdialected frontmatter block in the project's
-    expected dialect; under the default "*" every dialect is untouched, and
-    a block already valid in the expected dialect is left byte-identical."""
+    expected dialect (YAML by default); a block already valid in the expected
+    dialect is left byte-identical, and an off rule leaves every block
+    untouched."""
 
     YAML = '[global.content]\nfrontmatter_dialect = { expected = "yaml" }\n'
 
@@ -872,13 +873,24 @@ class TestFrontmatterRepair:
         captured = capsys.readouterr()
         return code, captured.err, doc.read_text(encoding="utf-8")
 
-    def test_default_star_leaves_every_dialect_untouched(self, tmp_path, capsys):
+    def test_the_default_expects_yaml(self, tmp_path, capsys):
+        yaml_block = "---\ntitle: T\n---\nbody\n"
+        for original in ('+++\ntitle = "T"\n+++\nbody\n', '---\n{"title": "T"}\n---\nbody\n'):
+            code, err, text = self.repair(tmp_path, capsys, original)
+            assert (code, text) == (0, yaml_block)
+            assert err == "reformatted 1 file\n"
+        code, err, text = self.repair(tmp_path, capsys, yaml_block)
+        assert (code, err, text) == (0, "", yaml_block)
+
+    def test_an_off_rule_leaves_every_dialect_untouched(self, tmp_path, capsys):
         for original in (
             '+++\ntitle = "T"\n+++\nbody\n',
             '---\n{"title": "T"}\n---\nbody\n',
             "---\ntitle: T\n---\nbody\n",
         ):
-            code, err, text = self.repair(tmp_path, capsys, original)
+            code, err, text = self.repair(
+                tmp_path, capsys, original, "[global.content]\nfrontmatter_dialect = false\n"
+            )
             assert (code, err, text) == (0, "", original)
 
     def test_toml_body_under_yaml_fences_becomes_yaml(self, tmp_path, capsys):

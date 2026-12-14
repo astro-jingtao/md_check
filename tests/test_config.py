@@ -178,24 +178,19 @@ class TestRuleKeys:
             load(tmp_path, '[global.render]\nlatex_delimiters_syntax = "parse"\n')
         with pytest.raises(ConfigError, match=r"read_frontmatter: unknown dialects \['ini'\]"):
             load(tmp_path, '[global.content]\nread_frontmatter = ["ini"]\n')
-        with pytest.raises(ConfigError, match=r'read_frontmatter = \["\*"\] cannot be combined'):
+        with pytest.raises(ConfigError, match=r"read_frontmatter: unknown dialects \['\*'\]"):
             load(tmp_path, '[global.content]\nread_frontmatter = ["*", "yaml"]\n')
         with pytest.raises(ConfigError, match=r"read_frontmatter must not be empty"):
             load(tmp_path, "[global.content]\nread_frontmatter = []\n")
-        # The default accepts every dialect, strictest first.
-        assert effective_content(Config(), "a.md").read_frontmatter == ["*"]
+        with pytest.raises(ConfigError, match=r"frontmatter_dialect\.expected: '\*' is not one of"):
+            load(tmp_path, '[global.content]\nfrontmatter_dialect = { expected = "*" }\n')
+        # The default reads every dialect, strictest first, and expects YAML.
+        assert effective_content(Config(), "a.md").read_frontmatter == ["json", "toml", "yaml"]
         assert effective_content(Config(), "a.md").frontmatter_dialect == FrontmatterDialect(
-            True, "*"
+            True, "yaml"
         )
 
-    def test_a_composed_read_frontmatter_cannot_combine_star_with_dialects(self, tmp_path):
-        config = load(
-            tmp_path,
-            '[per-file."docs/*.md".content]\nread_frontmatter = { add = ["yaml"] }\n',
-        )
-        with pytest.raises(ConfigError, match=r"cannot combine"):
-            effective_content(config, "docs/a.md")
-        assert effective_content(config, "other.md").read_frontmatter == ["*"]
+    def test_a_composed_read_frontmatter_extends_and_warns_on_duplicates(self, tmp_path):
         # Extending an explicit global list works, and duplicates warn.
         config = load(
             tmp_path,
@@ -840,8 +835,8 @@ class TestExampleFile:
             ],
         )
         assert content.required_title == RequiredTitleRule(True, [RequiredTitle("Usage", 2)])
-        assert content.frontmatter_dialect == FrontmatterDialect(True, "*")
-        assert content.read_frontmatter == ["*"]
+        assert content.frontmatter_dialect == FrontmatterDialect(True, "yaml")
+        assert content.read_frontmatter == ["json", "toml", "yaml"]
         assert content.frontmatter_missing_key == FrontmatterMissingKey(True, ["title"])
         assert content.image_alt_short == ImageAltShort(True, 0)
         assert (content.encoding_mismatch.expected, content.line_ending_mismatch.expected) == (

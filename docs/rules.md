@@ -340,7 +340,7 @@ Content asks whether project rules on the document's content are satisfied. Each
 | `content.directive-misplaced` | a rendered `md-check-disable-file` comment below the top of the document body, where it suppresses nothing | on | — |
 | `content.paragraph-multiline` | a paragraph written over more than one source line | off — `paragraph_multiline = true` turns it on | yes — own formatter joins the lines, hard breaks kept |
 | `content.frontmatter-invalid` | a leading frontmatter block that never closes, does not parse under any dialect `read_frontmatter` admits, or is not a mapping | on | — |
-| `content.frontmatter-dialect` | a frontmatter block not stored in the declared dialect | on unless `frontmatter_dialect.expected = "*"` (the default) | yes — own formatter rewrites it in the declared dialect |
+| `content.frontmatter-dialect` | a frontmatter block not stored in the declared dialect | on | yes — own formatter rewrites it in the declared dialect |
 | `content.frontmatter-missing-key` | a readable frontmatter block lacking a required key | on when `frontmatter_missing_key.required` is non-empty | — |
 | `content.required-title` | a required heading no heading satisfies — absent, at the wrong level, or not nested under the required parent | on when `required_title.headings` is non-empty | — |
 | `content.encoding-mismatch` | a file not stored in the declared encoding | on unless `encoding_mismatch.expected = "*"` (the default) | yes — the write-back stores the file in the declared encoding |
@@ -350,7 +350,7 @@ Content asks whether project rules on the document's content are satisfied. Each
 
 ### `content.frontmatter-invalid` — built-in
 
-Flags a frontmatter block that never closes, whose body does not parse under any dialect `read_frontmatter` admits (`[global.content]`, default `["*"]` — `json`, `toml`, `yaml`, strictest first), or that parses to something other than a mapping of keys to values. The body is parsed with each dialect's real parser (`json`, `tomllib`, `yaml.safe_load`) in the list's order, and the first that yields a mapping reads the block; a parse failure is reported with a parser's own defect wording, anchored at the offending line of the frontmatter body. A block opens with `---` (yaml, json) or `+++` (toml) and closes with the same delimiter (`---` also accepts the YAML `...`).
+Flags a frontmatter block that never closes, whose body does not parse under any dialect `read_frontmatter` admits (`[global.content]`, default `["json", "toml", "yaml"]`, strictest first), or that parses to something other than a mapping of keys to values. The body is parsed with each dialect's real parser (`json`, `tomllib`, `yaml.safe_load`) in the list's order, and the first that yields a mapping reads the block; a body no listed dialect parses is reported as such, naming the dialects tried, anchored at the block's opening line. A block opens with `---` (yaml, json) or `+++` (toml) and closes with the same delimiter (`---` also accepts the YAML `...`).
 
 ````markdown
 ---
@@ -358,15 +358,15 @@ title: [unclosed flow
 ---
 ````
 
-Reported as: `doc.md:2: warn: content.frontmatter-invalid: frontmatter is not valid YAML: expected ',' or ']', but got '<stream end>'`.
+Reported as: `doc.md:1: warn: content.frontmatter-invalid: frontmatter could not be parsed as any configured dialect (json, toml, yaml)`.
 
 ### `content.frontmatter-dialect` — built-in
 
-Flags a frontmatter block not stored in the dialect the project expects (`frontmatter_dialect.expected` under `[global.content]`, default `"*"` — any readable dialect, nothing flagged): a body that parses under the expected dialect but sits between another dialect's delimiters, or a body only another dialect accepts — a TOML body under `---` fences, a `+++` block in a YAML project, YAML in a JSON project. The dialect actually read is named in the message; `mdc format` rewrites the block in the expected dialect (a block already valid in it is never rewritten — comments, key order, and quoting survive). Required-key checks run on the parsed mapping either way.
+Flags a frontmatter block not stored in the dialect the project expects (`frontmatter_dialect.expected` under `[global.content]`, default `"yaml"`): a body that parses under the expected dialect but sits between another dialect's delimiters, or a body only another dialect accepts — a TOML body under `---` fences, a `+++` block in a YAML project, YAML in a JSON project. The dialect actually read is named in the message; `mdc format` rewrites the block in the expected dialect (a block already valid in it is never rewritten — comments, key order, and quoting survive). A project that stores frontmatter in any dialect turns the rule off (`frontmatter_dialect = false`). Required-key checks run on the parsed mapping either way.
 
 ```toml
 [global.content]
-frontmatter_dialect = { expected = "toml" }   # "*" (default) | yaml | toml | json
+frontmatter_dialect = { expected = "toml" }   # yaml (default) | toml | json
 ```
 
 Reported as: `doc.md:1: warn: content.frontmatter-dialect: frontmatter appears to be toml but the project format is yaml`.

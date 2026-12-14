@@ -520,18 +520,17 @@ sections:
         format: —
         notes:
           - >-
-            How a block is read is `read_frontmatter` (default `["*"]` —
-            `json`, `toml`, then `yaml`, strictest first); when no tried
+            How a block is read is `read_frontmatter` (default
+            `["json", "toml", "yaml"]`, strictest first); when no tried
             dialect parses the block to a mapping, a non-mapping reports the
-            mapping requirement and an unparsable block quotes the parser
-            error of the expected dialect (or of the dialect matching its
-            delimiters).
+            mapping requirement and an unparsable block reports that none of
+            the configured dialects could parse it.
 
       - name: frontmatter_dialect
         rule: content.frontmatter-dialect
         description: a frontmatter block not stored in the declared dialect
         enabled: true
-        check: on unless `frontmatter_dialect.expected = "*"` (the default)
+        check: "on"
         format: own formatter rewrites it in the declared dialect
         notes:
           - >-
@@ -543,12 +542,8 @@ sections:
         options:
           - name: expected
             kind: enum
-            default: "*"
+            default: yaml
             allowed:
-              - spelling: "*"
-                meaning: >-
-                  any dialect; each block keeps the dialect it was read
-                  with and the rule reports nothing
               - spelling: yaml
                 meaning: blocks open and close with `---`, the body YAML
               - spelling: toml
@@ -676,26 +671,20 @@ sections:
 
       - name: read_frontmatter
         kind: frontmatter-dialects
-        default: ["*"]
+        default: [json, toml, yaml]
         notes:
           - >-
             How md-check reads a frontmatter block, independent of what it
             expects (`frontmatter_dialect.expected`): the dialects a block
-            is tried under, strictest first — `json`, `toml`, `yaml` — and the
-            first that parses it to a mapping reads it. `["*"]`, the default,
-            tries all three in that order: any well-formed block is read, and
-            `frontmatter_dialect.expected` alone judges its dialect. A narrower
-            list restricts reading: `["yaml"]` reads YAML only, so a TOML block
-            is flagged by `frontmatter_invalid` instead of read.
+            is tried under, in the order written, and the first that parses
+            it to a mapping reads it. The default `["json", "toml", "yaml"]`
+            tries all three strictest first: any well-formed block is read,
+            and `frontmatter_dialect.expected` alone judges its dialect. A
+            narrower list restricts reading: `["yaml"]` reads YAML only, so a
+            TOML block is flagged by `frontmatter_invalid` instead of read.
           - >-
-            The list is not empty; `*` stands alone, and the dialects are
-            `yaml`, `toml`, and `json`.
+            The list is not empty; entries are `json`, `toml`, or `yaml`.
         allowed:
-          - spelling: '["*"]'
-            meaning: >-
-              any dialect — json, toml, then yaml, strictest first; the
-              first that parses the block to a mapping reads it
-            placeholder: true
           - spelling: '["<dialect>", …]'
             meaning: >-
               the dialects a block is tried under, in the order written; the

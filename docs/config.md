@@ -39,8 +39,8 @@ forbidden_word = { ban = ["TODO", "FIXME"] }
 image_alt_short = { min_length = 0 }
 encoding_mismatch = { expected = "*" }      # any encoding; "utf-8" or "utf-16-le-bom" flags (and format stores) files not in it
 line_ending_mismatch = { expected = "*" }   # any line ending; "lf", "crlf", or "cr" flags (and format writes) files not that way
-frontmatter_dialect = { expected = "*" }    # any dialect; "yaml", "toml", or "json" flags (and format rewrites) blocks not in it
-read_frontmatter = ["*"]                    # json, toml, yaml strictest first; or an explicit dialect list tried in order
+frontmatter_dialect = { expected = "yaml" }  # the dialect every block is stored in; "toml", "json" flag (and format rewrites) blocks not in it
+read_frontmatter = ["json", "toml", "yaml"]  # the dialects a block is tried under, strictest first; or an explicit list in the order written
 read_encodings = ["utf-8"]                  # the default read chain itself: a mark-less file is strict UTF-8
 frontmatter_missing_key = { required = ["title"] }
 required_title = { headings = [{ title = "Usage", level = 2, parent = "Guide" }] }
@@ -321,9 +321,9 @@ The storage keys govern one stage of the flow each. `read_encodings` and `read_f
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
-  - How a block is read is `read_frontmatter` (default `["*"]` — `json`, `toml`, then `yaml`, strictest first); when no tried dialect parses the block to a mapping, a non-mapping reports the mapping requirement and an unparsable block quotes the parser error of the expected dialect (or of the dialect matching its delimiters).
+  - How a block is read is `read_frontmatter` (default `["json", "toml", "yaml"]`, strictest first); when no tried dialect parses the block to a mapping, a non-mapping reports the mapping requirement and an unparsable block reports that none of the configured dialects could parse it.
 - **`frontmatter_dialect`** — `content.frontmatter-dialect`: a frontmatter block not stored in the declared dialect
-  - default: `{ enabled = true, expected = "*" }`
+  - default: `{ enabled = true, expected = "yaml" }`
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
@@ -332,9 +332,8 @@ The storage keys govern one stage of the flow each. `read_encodings` and `read_f
   - A block conforms when it parses under the declared dialect and sits between that dialect's delimiters (`---` for yaml and json, `+++` for toml); a block `read_frontmatter` could not read is `frontmatter_invalid`'s, never this rule's. A block already valid in the declared dialect is never rewritten.
   - options
     - **`expected`**
-      - default: `"*"`
+      - default: `"yaml"`
       - allowed values
-        - `"*"` — any dialect; each block keeps the dialect it was read with and the rule reports nothing
         - `"yaml"` — blocks open and close with `---`, the body YAML
         - `"toml"` — blocks open and close with `+++`, the body TOML
         - `"json"` — blocks open and close with `---`, the body JSON
@@ -400,13 +399,12 @@ The storage keys govern one stage of the flow each. `read_encodings` and `read_f
         - `"cr"` — every line ends with `\r`
         - `"git"` — the line ending git gives the file in the working tree: the file's `eol` attribute, else its `text` attribute with `core.eol`, else `core.autocrlf` — where git converts nothing, any line ending is accepted, as under `"*"`
 - **`read_frontmatter`**
-  - default: `["*"]`
+  - default: `["json", "toml", "yaml"]`
   - allowed values
-    - `["*"]` — any dialect — json, toml, then yaml, strictest first; the first that parses the block to a mapping reads it
     - `["<dialect>", …]` — the dialects a block is tried under, in the order written; the first that parses it to a mapping reads it
     - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
-  - How md-check reads a frontmatter block, independent of what it expects (`frontmatter_dialect.expected`): the dialects a block is tried under, strictest first — `json`, `toml`, `yaml` — and the first that parses it to a mapping reads it. `["*"]`, the default, tries all three in that order: any well-formed block is read, and `frontmatter_dialect.expected` alone judges its dialect. A narrower list restricts reading: `["yaml"]` reads YAML only, so a TOML block is flagged by `frontmatter_invalid` instead of read.
-  - The list is not empty; `*` stands alone, and the dialects are `yaml`, `toml`, and `json`.
+  - How md-check reads a frontmatter block, independent of what it expects (`frontmatter_dialect.expected`): the dialects a block is tried under, in the order written, and the first that parses it to a mapping reads it. The default `["json", "toml", "yaml"]` tries all three strictest first: any well-formed block is read, and `frontmatter_dialect.expected` alone judges its dialect. A narrower list restricts reading: `["yaml"]` reads YAML only, so a TOML block is flagged by `frontmatter_invalid` instead of read.
+  - The list is not empty; entries are `json`, `toml`, or `yaml`.
 - **`read_encodings`**
   - default: `["utf-8"]`
   - allowed values

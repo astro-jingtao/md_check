@@ -60,13 +60,15 @@ class TestFrontmatter:
     def test_invalid_yaml_warns(self, tmp_path):
         result = check(tmp_path, "---\n: :\n[]\n---\n")
         assert [r for r, _ in result] == ["content.frontmatter-invalid"]
-        assert "YAML" in result[0][1]
+        assert "could not be parsed" in result[0][1]
 
-    def test_invalid_yaml_anchors_at_error_line(self, tmp_path):
+    def test_invalid_yaml_anchors_at_the_block(self, tmp_path):
+        # No parser's wording is quoted, so the finding sits on the opening
+        # line and names every dialect that was tried.
         findings = check_findings(tmp_path, "---\ntitle: T\nbad: [unclosed\n---\n")
         assert findings[0].rule == "content.frontmatter-invalid"
-        assert findings[0].line == 3  # the flow-sequence error is on body line 2
-        assert "expected" in findings[0].message
+        assert findings[0].line == 1
+        assert findings[0].message.endswith("(json, toml, yaml)")
 
     def test_non_mapping_frontmatter_warns(self, tmp_path):
         result = check(tmp_path, "---\n- a\n- b\n---\n")
@@ -559,20 +561,16 @@ class TestPerFileContent:
 
 class TestFrontmatterDialects:
     """Reading (``read_frontmatter``) is one setting; the expected dialect
-    (``frontmatter_dialect.expected``) is the rule's own — `"*"` by default,
-    under which every readable block passes."""
+    (``frontmatter_dialect.expected``) is the rule's own — `"yaml"` by
+    default."""
 
     YAML_PROJECT = {"frontmatter_dialect": {"expected": "yaml"}}
 
-    def test_no_dialect_is_expected_by_default(self, tmp_path):
-        # Under the default "*" a TOML block, a JSON block, and a YAML block
-        # all pass: each keeps the dialect it was read with.
-        for text in (
-            '+++\ntitle = "T"\n+++\n',
-            '---\n{"title": "T"}\n---\n',
-            "---\ntitle: T\n---\n",
-        ):
-            assert check(tmp_path, text) == []
+    def test_yaml_is_expected_by_default(self, tmp_path):
+        # A TOML block and a JSON block are dialect findings; YAML passes.
+        for text in ('+++\ntitle = "T"\n+++\n', '---\n{"title": "T"}\n---\n'):
+            assert [r for r, _ in check(tmp_path, text)] == ["content.frontmatter-dialect"]
+        assert check(tmp_path, "---\ntitle: T\n---\n") == []
 
     def test_toml_block_in_yaml_project_is_dialect_finding(self, tmp_path):
         result = check(tmp_path, '+++\ntitle = "T"\n+++\n\n# H\n', self.YAML_PROJECT)
@@ -631,22 +629,17 @@ class TestFrontmatterDialects:
         assert [r for r, _ in result] == ["content.frontmatter-invalid"]
         assert "mapping" in result[0][1]
 
-    def test_invalid_toml_reports_declared_error(self, tmp_path):
-        cfg = {"frontmatter_dialect": {"expected": "toml"}}
-        # A leading unterminated quote fails every dialect, so the declared
-        # dialect's own wording is reported.
-        result = check(tmp_path, '+++\n"title\n+++\n', cfg)
-        assert [r for r, _ in result] == ["content.frontmatter-invalid"]
-        assert "TOML" in result[0][1]
-
-    def test_an_invalid_block_under_default_quotes_the_delimiters_dialect(self, tmp_path):
-        # No expected dialect: the wording comes from the dialect whose
-        # delimiters the block carries.
-        result = check(tmp_path, '+++\n"title\n+++\n')
-        assert [r for r, _ in result] == ["content.frontmatter-invalid"]
-        assert "TOML" in result[0][1]
-        result = check(tmp_path, "---\ntitle: [unclosed\n---\n")
-        assert "YAML" in result[0][1]
+    def test_an_unparsable_block_reports_that_no_dialect_parsed_it(self, tmp_path):
+        # A body every tried dialect rejects is reported as such — no
+        # parser's wording is quoted — naming the dialects that were tried,
+        # whatever the expected dialect or the block's delimiters.
+        for text in ('+++\n"title\n+++\n', "---\ntitle: [unclosed\n---\n"):
+            for cfg in ({}, {"frontmatter_dialect": {"expected": "toml"}}):
+                result = check(tmp_path, text, cfg)
+                assert [r for r, _ in result] == ["content.frontmatter-invalid"]
+                assert result[0][1] == (
+                    "frontmatter could not be parsed as any configured dialect (json, toml, yaml)"
+                )
 
     def test_toml_garbage_that_is_a_yaml_scalar_reports_mapping(self, tmp_path):
         cfg = {"frontmatter_dialect": {"expected": "toml"}}
@@ -655,14 +648,17 @@ class TestFrontmatterDialects:
         assert "mapping" in result[0][1]
 
     def test_required_keys_checked_in_toml_block(self, tmp_path):
-        cfg = {"frontmatter_missing_key": {"required": ["title"]}}
+        cfg = {
+            "frontmatter_dialect": {"expected": "toml"},
+            "frontmatter_missing_key": {"required": ["title"]},
+        }
         result = check(tmp_path, '+++\nauthor = "X"\n+++\n', cfg)
         assert [r for r, _ in result] == ["content.frontmatter-missing-key"]
 
     def test_toml_block_body_excluded_from_prose_scan(self, tmp_path):
-        cfg = {"forbidden_word": {"ban": ban("TODO")}}
+        cfg = {"frontmatter_dialect": {"expected": "toml"}, "forbidden_word": {"ban": ban("TODO")}}
         result = check(tmp_path, '+++\nnote = "TODO"\n+++\n\nprose\n', cfg)
-        # The block's body is not prose, and no dialect is expected.
+        # The block's body is not prose.
         assert result == []
 
 
@@ -689,13 +685,13 @@ class TestReadFrontmatter:
         cfg = {"read_frontmatter": ["json", "yaml"], "frontmatter_dialect": {"expected": "json"}}
         assert check(tmp_path, '---\n{"title": "T"}\n---\n', cfg) == []
 
-    def test_a_narrow_read_quotes_its_own_parsers_wording(self, tmp_path):
-        # Only TOML is read: a YAML scalar is TOML's to reject, with TOML's
-        # own wording — no other parser is consulted.
+    def test_an_unparsable_block_names_the_dialects_tried(self, tmp_path):
+        # Only TOML is read: a YAML scalar is TOML's to reject, and the
+        # finding names TOML alone as the dialect that was tried.
         cfg = {"read_frontmatter": ["toml"]}
         result = check(tmp_path, "---\njust-a-string\n---\n", cfg)
         assert [r for r, _ in result] == ["content.frontmatter-invalid"]
-        assert "TOML" in result[0][1]
+        assert result[0][1] == ("frontmatter could not be parsed as any configured dialect (toml)")
         # Under the default read every dialect is tried, so the same body
         # parses (as a YAML scalar) and the finding is the mapping one.
         result = check(tmp_path, "---\njust-a-string\n---\n")
@@ -704,11 +700,14 @@ class TestReadFrontmatter:
     def test_toml_value_with_colon_is_read_as_toml_not_corrupted_by_yaml(self, tmp_path):
         # Strictest-first order tries TOML before YAML, so `url = "a: b"` is
         # parsed cleanly as TOML rather than misread by YAML as `{'url = "a': 'b"'}`.
-        cfg = {"frontmatter_missing_key": {"required": ["url"]}}
+        cfg = {
+            "frontmatter_dialect": {"expected": "toml"},
+            "frontmatter_missing_key": {"required": ["url"]},
+        }
         assert check(tmp_path, '+++\nurl = "a: b"\n+++\n', cfg) == []
 
     def test_an_empty_block_passes_under_every_expectation(self, tmp_path):
-        for expected in ("yaml", "toml", "json", "*"):
+        for expected in ("yaml", "toml", "json"):
             cfg = {"frontmatter_dialect": {"expected": expected}}
             opener = "+++" if expected == "toml" else "---"
             assert check(tmp_path, f"{opener}\n{opener}\n", cfg) == []

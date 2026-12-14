@@ -93,20 +93,19 @@ def format_frontmatter(doc: Document, config: Config) -> str:
     """Rewrite a misdialected frontmatter block in the project's expected
     dialect.
 
-    Only blocks the check flow flags change: under the default
-    ``frontmatter_dialect.expected = "*"`` nothing is rewritten, and a block
-    already valid in the declared dialect is left byte-identical (comments,
-    key order, and quoting style survive). A mapping the target dialect
-    cannot serialize (a TOML date into JSON) skips the repair; the finding
-    stays for the check flow to report. A ``md-check-disable-file`` covering
-    the rule skips the repair too — the fix is whole-block, so only the file
-    verb can suppress it, and a suppressed finding is exactly an unfixed one.
+    Only blocks the check flow flags change; a block already valid in the
+    declared dialect is left byte-identical (comments, key order, and
+    quoting style survive). A mapping the target dialect cannot serialize (a
+    TOML date into JSON) skips the repair; the finding stays for the check
+    flow to report. A ``md-check-disable-file`` covering the rule skips the
+    repair too — the fix is whole-block, so only the file verb can suppress
+    it, and a suppressed finding is exactly an unfixed one.
     """
     if suppression_for(doc).suppressed(content.RULE_FRONTMATTER_DIALECT, 0):
         return doc.text
     effective = effective_content(config, str(doc.path))
     expected = effective.frontmatter_dialect.expected
-    if not effective.frontmatter_dialect.enabled or expected == ANY_VALUE:
+    if not effective.frontmatter_dialect.enabled:
         return doc.text
     assessment = content.assess_frontmatter(doc, expected, effective.read_frontmatter)
     if (
