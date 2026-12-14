@@ -60,7 +60,7 @@ uses plus the rules md-check's own handling vetoes, disabled for the fix.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 import errno
 from importlib.resources import files
@@ -88,6 +88,7 @@ from md_check.finding import (
     MD_RULE_ID_RE,
     Finding,
     Severity,
+    pattern_tag,
     rule_admitted,
     selection_admits_layer,
 )
@@ -291,11 +292,15 @@ def markdownlint_fix_vetoed(fmt: FormatConfig) -> bool:
     )
 
 
-def _format_disables(fmt: FormatConfig) -> set[str]:
+def _format_disables(
+    fmt: FormatConfig,
+    extra_tags: Mapping[str, Collection[str]] | None = None,
+    custom_names: Collection[str] = (),
+) -> set[str]:
     """markdownlint rules the format constraints turn off."""
-    disables = _disabled_ids(fmt.not_format)
+    disables = _disabled_ids(fmt.not_format, extra_tags, custom_names)
     for rule in FIX_OFF_RULES:
-        if not rule_admitted(f"markdownlint.{rule}", fmt.would_format, []):
+        if not rule_admitted(f"markdownlint.{rule}", fmt.would_format, [], extra_tags=extra_tags):
             disables.add(rule)
     return disables
 
@@ -305,57 +310,97 @@ def _fixable(docs: list[Document], config: Config) -> list[Document]:
     fixable selection.
 
     A select that admits markdownlint's whole layer needs no translation; a
-    narrower one must name at least one markdownlint id the selection still
-    admits — the resolved configuration turns off every rule but the
+    narrower one must name at least one markdownlint id or tag the selection
+    still admits — the resolved configuration turns off every rule but the
     selected ids, so a select whose every id is ignore-vetoed leaves
-    markdownlint nothing it may fix.
+    markdownlint nothing it may fix. When custom rules are declared, custom
+    rule names and tags are resolved once loaded in :func:`_config_groups`.
     """
 
     def fixable(doc: Document) -> bool:
         rules = effective_lint(config, str(doc.path))
         return selection_admits_layer(rules.select, rules.ignore, "markdownlint") and (
-            _select_admits_all(rules.select) or bool(_selected_rule_ids(rules))
+            _select_admits_all(rules.select)
+            or bool(_selected_rule_ids(rules))
+            or bool(config.markdownlint.custom_rules)
         )
 
     return [doc for doc in docs if fixable(doc)]
 
 
-def _selected_rule_ids(rules: EffectiveLint) -> set[str]:
-    """The exact markdownlint ids a selection admits (bare or layer-prefixed).
-
-    Only exact ids translate to markdownlint rule names: layer prefixes and
-    ``all`` are full spellings, and a partial id matches no rule at check
-    level either (:func:`rule_matches` matches at dot boundaries only).
-    """
+def _expand_markdownlint_patterns(
+    patterns: Iterable[str],
+    extra_tags: Mapping[str, Collection[str]] | None = None,
+    custom_names: Collection[str] = (),
+) -> set[str]:
+    """Markdownlint rule names addressed by rule patterns: exact ids,
+    built-in tags, custom tags, and loaded custom rule primary names."""
     ids: set[str] = set()
-    for pattern in rules.select:
-        bare = pattern.removeprefix("markdownlint.")
-        if MD_RULE_ID_RE.fullmatch(bare) and rule_admitted(
-            f"markdownlint.{bare}", rules.select, rules.ignore
-        ):
+    ml_prefix = f"{schema.MARKDOWNLINT_LAYER}."
+    for pattern in patterns:
+        if (tag := pattern_tag(pattern, extra_tags)) is not None:
+            ids.update(schema.MARKDOWNLINT_TAGS_BY_NAME.get(tag, ()))
+            if extra_tags:
+                ids.update(extra_tags.get(tag, ()))
+            continue
+        if pattern.startswith(ml_prefix):
+            bare = pattern.removeprefix(ml_prefix)
+        elif "." not in pattern:
+            bare = pattern
+        else:
+            continue
+        if MD_RULE_ID_RE.fullmatch(bare) or bare in custom_names:
             ids.add(bare)
     return ids
+
+
+def _selected_rule_ids(
+    rules: EffectiveLint,
+    extra_tags: Mapping[str, Collection[str]] | None = None,
+    custom_names: Collection[str] = (),
+) -> set[str]:
+    """The markdownlint rule names a selection admits (exact ids or tags,
+    bare or layer-prefixed)."""
+    return {
+        rule_id
+        for rule_id in _expand_markdownlint_patterns(rules.select, extra_tags, custom_names)
+        if rule_admitted(
+            f"markdownlint.{rule_id}", rules.select, rules.ignore, extra_tags=extra_tags
+        )
+    }
 
 
 def _select_admits_all(select: list[str]) -> bool:
     """True when a select list admits every markdownlint rule.
 
-    ``["all"]`` and markdownlint-only spellings (``markdownlint``,
-    ``markdownlint.``) admit markdownlint's whole layer; anything else
-    narrows to specific rules.
+    ``"all"`` or a layer-wide markdownlint spelling (``markdownlint``,
+    ``markdownlint.``) admits markdownlint's whole layer; anything else
+    narrows to specific rules or tags.
     """
-    return "all" in select or all(
+    return "all" in select or any(
         pattern in ("markdownlint", "markdownlint.") for pattern in select
     )
 
 
-def _disabled_ids(ignore: list[str]) -> set[str]:
-    """Exact markdownlint ids in an ignore or not_format list (bare or layer-prefixed)."""
-    return {
-        bare
-        for pattern in ignore
-        if MD_RULE_ID_RE.fullmatch(bare := pattern.removeprefix("markdownlint."))
-    }
+def _disabled_ids(
+    ignore: list[str],
+    extra_tags: Mapping[str, Collection[str]] | None = None,
+    custom_names: Collection[str] = (),
+) -> set[str]:
+    """Markdownlint rule names in an ignore or not_format list (exact ids or
+    tags, bare or layer-prefixed)."""
+    return _expand_markdownlint_patterns(ignore, extra_tags, custom_names)
+
+
+def custom_rule_tags(context: CheckContext) -> dict[str, tuple[str, ...]]:
+    """Map each tag declared by loaded custom rules to their primary rule names."""
+    if not context.markdownlint_custom_rules:
+        return {}
+    by_tag: dict[str, list[str]] = {}
+    for names, tags in context.markdownlint_custom_rules:
+        for tag in tags:
+            by_tag.setdefault(tag, []).append(names[0])
+    return {tag: tuple(ids) for tag, ids in by_tag.items()}
 
 
 def _markdownlint_targets(docs: list[Document], config: Config) -> list[Document]:
@@ -608,6 +653,8 @@ def _config_groups(docs: list[Document], context: CheckContext, fix: bool) -> li
             _custom_rule_duplicates(resolved, context.markdownlint_custom_rules)
         ):
             context.notify(warning)
+    extra_tags = custom_rule_tags(context)
+    custom_names = {names[0] for names, _ in (context.markdownlint_custom_rules or ())}
     grouped: dict[str, _ConfigGroup] = {}
     for doc in docs:
         layers = _file_layers(context.config, str(doc.path), resolved)
@@ -616,8 +663,13 @@ def _config_groups(docs: list[Document], context: CheckContext, fix: bool) -> li
         if fix:
             rules = effective_lint(context.config, str(doc.path))
             if not _select_admits_all(rules.select):
-                only = sorted(_selected_rule_ids(rules))
-            off = sorted(_disabled_ids(rules.ignore) | _format_disables(context.config.format))
+                only = sorted(_selected_rule_ids(rules, extra_tags, custom_names))
+                if not only:
+                    continue
+            off = sorted(
+                _disabled_ids(rules.ignore, extra_tags, custom_names)
+                | _format_disables(context.config.format, extra_tags, custom_names)
+            )
         folded = fold(layers, vocabulary, only=only, off=off)
         _reject_unknown_entries(folded.unknown, vocabulary)
         key = json.dumps(folded.config, sort_keys=True)
@@ -930,8 +982,12 @@ def _invoke(
         "fix": fix,
     }
     if fix:
+        extra_tags = custom_rule_tags(context)
         payload["suppress"] = {
-            str(doc.absolute_path): markdownlint_suppression(doc, group.config) for doc in batch
+            str(doc.absolute_path): markdownlint_suppression(
+                doc, group.config, extra_tags=extra_tags
+            )
+            for doc in batch
         }
     with scratch_dir() as scratch:
         input_path = scratch / "markdownlint_input.json"

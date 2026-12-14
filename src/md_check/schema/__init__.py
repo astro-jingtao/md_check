@@ -47,6 +47,7 @@ __all__ = [
     "MARKDOWNLINT_NAMES",
     "MARKDOWNLINT_RULES",
     "MARKDOWNLINT_TAGS",
+    "MARKDOWNLINT_TAGS_BY_NAME",
     "MARKDOWNLINT_VERSION",
     "MARKDOWNLINT_VOCABULARY",
     "NO_FIX",
@@ -72,6 +73,7 @@ __all__ = [
     "rule_named",
     "rules_named",
     "sync_keys",
+    "tag_canonical",
     "tag_named",
     "toml_literal",
     "written_default",
@@ -623,12 +625,19 @@ def _load_rule(row: dict, tags: dict[str, tuple[str, ...]]) -> Rule:
     )
 
 
-def _load_markdownlint() -> tuple[str, dict[str, Rule], dict[str, str], dict[str, tuple[str, ...]]]:
+def _load_markdownlint() -> tuple[
+    str,
+    dict[str, Rule],
+    dict[str, str],
+    dict[str, tuple[str, ...]],
+    dict[str, tuple[str, ...]],
+    dict[str, str],
+]:
     """The exported part, read from its data file: the library's version,
     its rules by id, every name a rule's settings can be keyed by (its id
     and its aliases, upper-cased — the library matches names without regard
-    to case) mapped to the id, and each tag, upper-cased likewise, mapped to
-    the rules carrying it."""
+    to case) mapped to the id, and each tag mapped to the rules carrying it
+    (both upper-cased and by canonical spelling) plus upper-cased-to-canonical."""
     raw = _read_table(MARKDOWNLINT_FILE)
     unknown = sorted(set(raw) - {"version", "tags", "rules"})
     if unknown:
@@ -637,12 +646,24 @@ def _load_markdownlint() -> tuple[str, dict[str, Rule], dict[str, str], dict[str
     tags = {tag: tuple(ids) for tag, ids in raw.get("tags", {}).items()}
     rules = {rule.id: rule for rule in (_load_rule(row, tags) for row in raw["rules"])}
     names = {name.upper(): rule.id for rule in rules.values() for name in (rule.id, *rule.aliases)}
-    return raw["version"], rules, names, {tag.upper(): ids for tag, ids in tags.items()}
+    return (
+        raw["version"],
+        rules,
+        names,
+        {tag.upper(): ids for tag, ids in tags.items()},
+        tags,
+        {tag.upper(): tag for tag in tags},
+    )
 
 
-MARKDOWNLINT_VERSION, MARKDOWNLINT_RULES, MARKDOWNLINT_NAMES, MARKDOWNLINT_TAGS = (
-    _load_markdownlint()
-)
+(
+    MARKDOWNLINT_VERSION,
+    MARKDOWNLINT_RULES,
+    MARKDOWNLINT_NAMES,
+    MARKDOWNLINT_TAGS,
+    MARKDOWNLINT_TAGS_BY_NAME,
+    _MARKDOWNLINT_TAG_NAMES,
+) = _load_markdownlint()
 
 rule_layers = {rule_id.split(".", 1)[0] for rule_id in OWN_RULES}
 if MARKDOWNLINT_RULES:
@@ -693,6 +714,12 @@ def tag_named(name: str) -> tuple[str, ...] | None:
     """The rules a markdownlint configuration key names as one of their
     tags, in any case; None when it names no tag."""
     return MARKDOWNLINT_TAGS.get(name.upper())
+
+
+def tag_canonical(name: str) -> str | None:
+    """The canonical spelling of a built-in markdownlint tag, matched without
+    regard to case; None when ``name`` names no tag."""
+    return _MARKDOWNLINT_TAG_NAMES.get(name.upper())
 
 
 def rules_named(key: str) -> tuple[str, ...]:

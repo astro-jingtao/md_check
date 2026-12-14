@@ -234,8 +234,9 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
     for provider in _providers(layers):
         findings.extend(provider.check_documents(documents, context))
 
-    findings = apply_directives(findings, documents)
-    findings = apply_lint_handling(findings, config)
+    custom_tags = markdownlint.custom_rule_tags(context)
+    findings = apply_directives(findings, documents, extra_tags=custom_tags)
+    findings = apply_lint_handling(findings, config, extra_tags=custom_tags)
     color = not args.no_color and sys.stdout.isatty()
     if args.json:
         emit(render_json(findings, messages))

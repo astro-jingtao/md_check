@@ -2,6 +2,8 @@
 
 ## 2026-12-14
 
+- Added — a markdownlint tag is a rule pattern everywhere a rule id is: `[global.lint] select` / `ignore`, `[format] not_format` / `would_format`, `[global.lint.severity]` keys, and the `md-check-disable` directives. `whitespace` or `markdownlint.whitespace` names every markdownlint rule carrying the tag (a bare tag is refused when an own rule or a layer carries the same name, naming both); a tag a custom rule declares works the same way once `customRules` loads it. A tag followed by one of its rules in a `severity` table is a normal override; writing the same tag twice warns. The configuration map's `[global.lint]` row says so.
+
 - Changed — md-check's own rules report the same "options given while off" warning that markdownlint rules report: when an earlier table turns an own rule off and a later table supplies options without `enabled = true`, the rule stays off and a warning names both tables. The facts section's options-while-off bullet covers both own and markdownlint rules now.
 
 - **BREAKING** — settings consumed by more than one rule stand as independent keys rather than one rule's options: `[global.render] latex_delimiters.mode` (`forbid` | `parse`) is `[global.render] latex_math` (`false` | `true`, default `false`), and `[global.content] frontmatter_dialect.format` (`yaml` | `toml` | `json`) is `[global.content] frontmatter_format` (default `"yaml"`). `latex_delimiters` and `frontmatter_dialect` are plain boolean rule switches (`true` | `false`). The configuration map's `[global.render]`, `[global.content]`, and per-file rows say so.

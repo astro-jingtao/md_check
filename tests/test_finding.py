@@ -53,6 +53,33 @@ class TestApplySelection:
         assert apply_selection(findings, ["all"], ["MD013"]) == []
         assert apply_selection(findings, ["MD013"], []) == findings
 
+    def test_markdownlint_tag_matches_its_rules(self):
+        findings = [
+            make("markdownlint.MD009", Severity.WARN),
+            make("markdownlint.MD010", Severity.WARN),
+            make("markdownlint.MD013", Severity.WARN),
+            make("content.forbidden-word", Severity.WARN),
+        ]
+        assert [f.rule for f in apply_selection(findings, ["whitespace"], [])] == [
+            "markdownlint.MD009",
+            "markdownlint.MD010",
+        ]
+        assert [
+            f.rule for f in apply_selection(findings, ["all"], ["markdownlint.whitespace"])
+        ] == [
+            "markdownlint.MD013",
+            "content.forbidden-word",
+        ]
+        # Custom tags match once loaded rules supply them.
+        custom = [
+            make("markdownlint.no-banana", Severity.WARN),
+            make("markdownlint.MD013", Severity.WARN),
+        ]
+        assert [
+            f.rule
+            for f in apply_selection(custom, ["fruit"], [], extra_tags={"fruit": ("no-banana",)})
+        ] == ["markdownlint.no-banana"]
+
     def test_ignore_all_vetoes_everything(self):
         # "all" is the every-rule selector everywhere it is accepted, not
         # only in a select list.

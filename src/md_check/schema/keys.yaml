@@ -63,6 +63,12 @@ shared:
       - spelling: MD###
         meaning: a bare markdownlint rule name; `MD013` is `markdownlint.MD013`
         placeholder: true
+      - spelling: markdownlint.<tag>
+        meaning: >-
+          every markdownlint rule carrying `<tag>`, for example
+          `markdownlint.whitespace`; a bare `<tag>` (`whitespace`) is accepted
+          when no rule of md-check's own or layer carries that name
+        placeholder: true
 
 sections:
   - path: runtime
@@ -721,13 +727,15 @@ sections:
         notes:
           - >-
             A table: each key is a rule pattern — a rule id, the bare name of
-            one rule, a layer, or `all` — read in the order written and
-            expanded to the rule ids a finding carries, a later key winning
-            for a rule two of them name; there is no `off` value. Setting the
-            same specific rule id twice in one table (such as
-            `"markdownlint.MD013"` and `"MD013"`) warns; a broad key (`all` or
-            a layer) followed by a specific rule id is normal and does not. A
-            custom rule is named by its own id.
+            one rule, a markdownlint tag (`whitespace` or
+            `markdownlint.whitespace`), a layer, or `all` — read in the order
+            written and expanded to the rule ids a finding carries, a later key
+            winning for a rule two of them name; there is no `off` value.
+            Setting the same specific rule id or tag twice in one table (such
+            as `"markdownlint.MD013"` and `"MD013"`, or `"whitespace"` and
+            `"markdownlint.whitespace"`) warns; a broad key (`all`, a layer, or
+            a tag) followed by a specific rule id is normal and does not. A
+            custom rule is named by its own id or tag.
           - >-
             markdownlint findings default to `warn` — a convention violation
             is not a delivery defect until the project says so; md-check's own

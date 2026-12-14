@@ -35,14 +35,14 @@ on the check flow.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from itertools import pairwise
 import re
 
 from md_check import schema
 from md_check.document.model import Document, prose_lines
-from md_check.finding import Finding, rule_matches
+from md_check.finding import Finding, pattern_tag, rule_matches
 
 #: Directive prefix, spelled inside an HTML comment:
 #: ``<!-- md-check-disable content.forbidden-word -->``. The full tool name,
@@ -85,9 +85,15 @@ class Suppression:
     and full rule ids.
     """
 
-    def __init__(self, events: list[_Event]) -> None:
+    def __init__(
+        self,
+        events: list[_Event],
+        *,
+        extra_tags: Mapping[str, Collection[str]] | None = None,
+    ) -> None:
         """Index ``events`` for per-line and per-state queries."""
         self._events = events
+        self._extra_tags = extra_tags
         self._state: dict[int, tuple[bool, frozenset[str], frozenset[str]]] = {}
         self._on_line: dict[int, list[tuple[str, ...]]] = {}
         self._after_line: dict[int, list[tuple[str, ...]]] = {}
@@ -112,8 +118,12 @@ class Suppression:
             if self._covers(patterns, rule):
                 return True
         all_off, off, on = self.state_at(line)
-        disabled = all_off or any(rule_matches(pattern, rule) for pattern in off)
-        return disabled and not any(rule_matches(pattern, rule) for pattern in on)
+        disabled = all_off or any(
+            rule_matches(pattern, rule, extra_tags=self._extra_tags) for pattern in off
+        )
+        return disabled and not any(
+            rule_matches(pattern, rule, extra_tags=self._extra_tags) for pattern in on
+        )
 
     def state_at(self, line: int) -> tuple[bool, frozenset[str], frozenset[str]]:
         """The disable state in effect at ``line``, memoized per line.
@@ -140,7 +150,11 @@ class Suppression:
                 if event.patterns:
                     off = off | frozenset(event.patterns)
                     on = frozenset(
-                        p for p in on if not any(rule_matches(pat, p) for pat in event.patterns)
+                        p
+                        for p in on
+                        if not any(
+                            _pattern_covers(pat, p, self._extra_tags) for pat in event.patterns
+                        )
                     )
                 else:
                     all_off = True
@@ -148,7 +162,11 @@ class Suppression:
             elif event.verb == "enable":
                 if event.patterns:
                     off = frozenset(
-                        p for p in off if not any(rule_matches(pat, p) for pat in event.patterns)
+                        p
+                        for p in off
+                        if not any(
+                            _pattern_covers(pat, p, self._extra_tags) for pat in event.patterns
+                        )
                     )
                     if all_off or off:
                         on = on | frozenset(event.patterns)
@@ -160,10 +178,11 @@ class Suppression:
         self._state[line] = result
         return result
 
-    @staticmethod
-    def _covers(patterns: tuple[str, ...], rule: str) -> bool:
+    def _covers(self, patterns: tuple[str, ...], rule: str) -> bool:
         """True when the pattern list is empty (every rule) or names ``rule``."""
-        return not patterns or any(rule_matches(pattern, rule) for pattern in patterns)
+        return not patterns or any(
+            rule_matches(pattern, rule, extra_tags=self._extra_tags) for pattern in patterns
+        )
 
     def suppressed_spans(self, rule: str, total: int) -> bool | list[list[int]]:
         """Where ``rule`` is suppressed over ``total`` lines: True when at
@@ -176,8 +195,12 @@ class Suppression:
             return True
         spans: list[tuple[int, int]] = []
         for start, end, all_off, off, on in _state_segments(self, self._events, total):
-            disabled = all_off or any(rule_matches(pattern, rule) for pattern in off)
-            if disabled and not any(rule_matches(pattern, rule) for pattern in on):
+            disabled = all_off or any(
+                rule_matches(pattern, rule, extra_tags=self._extra_tags) for pattern in off
+            )
+            if disabled and not any(
+                rule_matches(pattern, rule, extra_tags=self._extra_tags) for pattern in on
+            ):
                 spans.append((start, end))
         for line, lists in self._on_line.items():
             if any(self._covers(patterns, rule) for patterns in lists):
@@ -188,9 +211,25 @@ class Suppression:
         return _merge_spans(spans)
 
 
-def suppression_for(doc: Document) -> Suppression:
+def _pattern_covers(
+    pat: str, target: str, extra_tags: Mapping[str, Collection[str]] | None
+) -> bool:
+    """True when directive pattern ``pat`` supersedes stored pattern ``target``."""
+    if rule_matches(pat, target, extra_tags=extra_tags):
+        return True
+    target_tag = pattern_tag(target, extra_tags)
+    if target_tag is None:
+        return False
+    if pat in (schema.MARKDOWNLINT_LAYER, f"{schema.MARKDOWNLINT_LAYER}."):
+        return True
+    return pattern_tag(pat, extra_tags) == target_tag
+
+
+def suppression_for(
+    doc: Document, *, extra_tags: Mapping[str, Collection[str]] | None = None
+) -> Suppression:
     """Parse one document's HTML comments into a :class:`Suppression`."""
-    return Suppression([event for _, event in _directive_comments(doc)])
+    return Suppression([event for _, event in _directive_comments(doc)], extra_tags=extra_tags)
 
 
 def _directive_comments(doc: Document) -> Iterator[tuple[re.Match, _Event]]:
@@ -342,7 +381,12 @@ def _prose_span_map(doc: Document) -> dict[int, list[tuple[int, int]]]:
     return {line.index: list(line.spans) for line in prose_lines(doc)}
 
 
-def apply(findings: list[Finding], documents: list[Document]) -> list[Finding]:
+def apply(
+    findings: list[Finding],
+    documents: list[Document],
+    *,
+    extra_tags: Mapping[str, Collection[str]] | None = None,
+) -> list[Finding]:
     """Drop findings an inline directive suppresses.
 
     Every layer is governed — markdownlint findings filter through the same
@@ -360,7 +404,7 @@ def apply(findings: list[Finding], documents: list[Document]) -> list[Finding]:
             continue
         suppression = suppressions.get(finding.file)
         if suppression is None:
-            suppression = suppression_for(doc)
+            suppression = suppression_for(doc, extra_tags=extra_tags)
             suppressions[finding.file] = suppression
         if suppression.suppressed(finding.rule, finding.line - 1):
             continue
@@ -376,7 +420,10 @@ _CLEAR_STATE = (False, frozenset(), frozenset())
 
 
 def markdownlint_suppression(
-    doc: Document, rules: Iterable[str] | None = None
+    doc: Document,
+    rules: Iterable[str] | None = None,
+    *,
+    extra_tags: Mapping[str, Collection[str]] | None = None,
 ) -> dict[str, bool | list[list[int]]]:
     """The markdownlint fixer's suppression payload: for each rule that any
     directive of ``doc`` suppresses, where it is suppressed — ``True`` at
@@ -394,7 +441,7 @@ def markdownlint_suppression(
     events = [event for _, event in _directive_comments(doc)]
     if not events:
         return {}
-    suppression = Suppression(events)
+    suppression = Suppression(events, extra_tags=extra_tags)
     rule_names = tuple(schema.MARKDOWNLINT_RULES) if rules is None else tuple(dict.fromkeys(rules))
     spans = {
         name: suppression.suppressed_spans(f"{schema.MARKDOWNLINT_LAYER}.{name}", len(doc.lines))

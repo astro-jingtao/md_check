@@ -908,8 +908,8 @@ class TestInvalidValues:
             ('[per-file."x.md".lint]\nignore = ["lint"]\n', "'lint' is not a rule pattern"),
             ('[global.lint.severity]\n"lint.MD013" = "error"\n', "unknown layer 'lint'"),
             (
-                '[global.lint.severity]\n"markdownlint.whitespace" = "error"\n',
-                "names rules by an alias or a tag",
+                '[global.lint.severity]\n"markdownlint.nosuchtag" = "error"\n',
+                "names no markdownlint",
             ),
             ('[per-file."x.md"]\nignore = ["MD013"]\n', "unknown keys"),
             ('[per-file."x.md".lint]\nignore = "MD013"\n', "list of strings"),
@@ -1059,11 +1059,11 @@ class TestRuleNames:
             ),
             (
                 '[global.lint]\nselect = ["markdownlint.MD01"]\n',
-                "'markdownlint.MD01' names no markdownlint rule — did you mean",
+                "'markdownlint.MD01' names no markdownlint rule or tag — did you mean",
             ),
             (
                 '[global.lint]\nignore = ["MD0144"]\n',
-                "'MD0144' names no markdownlint rule — did you mean MD014 or MD044?",
+                "'MD0144' names no markdownlint rule or tag — did you mean MD014 or MD044?",
             ),
             ('[global.lint]\nignore = ["MD999"]\n', "ignore: 'MD999' names no markdownlint rule"),
             (
@@ -1071,14 +1071,18 @@ class TestRuleNames:
                 "names no markdownlint rule as its findings carry it — did you mean markdownlint.MD013?",
             ),
             (
-                '[global.lint]\nignore = ["markdownlint.whitespace"]\n',
-                "names rules by an alias or a tag; a rule pattern names each rule as its findings "
-                "carry it — markdownlint.MD009",
+                '[global.lint]\nignore = ["markdownlint.line-length"]\n',
+                "names a rule by an alias; a rule pattern names each rule as its findings "
+                "carry it — markdownlint.MD013",
             ),
             (
                 '[global.lint.severity]\n"markdownlint.line-length" = "warn"\n',
-                "names rules by an alias or a tag; a rule pattern names each rule as its findings "
+                "names a rule by an alias; a rule pattern names each rule as its findings "
                 "carry it — markdownlint.MD013",
+            ),
+            (
+                '[global.lint]\nignore = ["markdownlint.WHITESPACE"]\n',
+                "names no markdownlint tag as spelled — did you mean markdownlint.whitespace?",
             ),
         ],
     )
@@ -1104,6 +1108,75 @@ class TestRuleNames:
                 assert config.lint == {"ignore": [pattern]}
             config = load(tmp_path, f'[global.lint.severity]\n"{full}" = "warn"\n')
             assert config.lint == {"severity": {full: "warn"}}
+        # A tag is a rule pattern too, bare and under the layer's prefix.
+        for tag, ids in schema.MARKDOWNLINT_TAGS_BY_NAME.items():
+            config = load(tmp_path, f'[global.lint]\nignore = ["{tag}"]\n')
+            assert config.lint == {"ignore": [tag]}
+            expected = {f"{schema.MARKDOWNLINT_LAYER}.{rule_id}": "warn" for rule_id in ids}
+            for pattern in (tag, f"{schema.MARKDOWNLINT_LAYER}.{tag}"):
+                config = load(tmp_path, f'[global.lint.severity]\n"{pattern}" = "warn"\n')
+                assert config.lint["severity"] == expected
+
+    def test_a_tag_relevels_and_selects_its_rules(self, tmp_path):
+        config = load(tmp_path, '[global.lint.severity]\n"whitespace" = "error"\n')
+        findings = [
+            make("markdownlint.MD009"),
+            make("markdownlint.MD047"),
+            make("markdownlint.MD040"),
+            make("content.forbidden-word"),
+        ]
+        assert [f.severity for f in apply_lint_handling(findings, config)] == [
+            Severity.WARN,
+            Severity.ERROR,
+            Severity.WARN,
+            Severity.WARN,
+        ]
+        config = load(tmp_path, '[global.lint]\nselect = ["whitespace"]\n')
+        kept = apply_lint_handling(
+            [
+                make("markdownlint.MD009"),
+                make("markdownlint.MD013"),
+                make("content.forbidden-word"),
+            ],
+            config,
+        )
+        assert [f.rule for f in kept] == ["markdownlint.MD009"]
+        config = load(tmp_path, '[global.lint]\nignore = ["markdownlint.whitespace"]\n')
+        kept = apply_lint_handling([make("markdownlint.MD009"), make("markdownlint.MD013")], config)
+        assert [f.rule for f in kept] == ["markdownlint.MD013"]
+
+    def test_a_tag_then_its_rule_later_wins_and_only_same_kind_duplicates_warn(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[global.lint.severity]\nwhitespace = "error"\n"markdownlint.whitespace" = "warn"\n'
+            '"MD009" = "info"\n',
+        )
+        assert config.warnings == [
+            "warning: [global.lint.severity]: 'markdownlint.whitespace' sets tag whitespace again "
+            "(already set by 'whitespace') — the later entry wins"
+        ]
+        levels = config.lint["severity"]
+        assert levels["markdownlint.MD009"] == "info"
+        assert levels["markdownlint.MD012"] == "warn"
+        config = load(
+            tmp_path, '[global.lint]\nignore = ["whitespace", "markdownlint.whitespace"]\n'
+        )
+        assert config.warnings == [
+            "warning: [global.lint] ignore: 'markdownlint.whitespace' duplicates 'whitespace' "
+            "(both name markdownlint tag whitespace)"
+        ]
+        # A tag next to a rule inside it is intentional layering and does not warn.
+        clean = load(tmp_path, '[global.lint.severity]\nwhitespace = "error"\n"MD009" = "info"\n')
+        assert clean.warnings == []
+
+    def test_a_bare_tag_name_colliding_with_an_own_rule_is_rejected(self, tmp_path, monkeypatch):
+        monkeypatch.setitem(schema.OWN_RULES_BY_NAME, "code", ["render.code"])
+        with pytest.raises(ConfigError, match=r"'code' names render\.code and markdownlint tag"):
+            load(tmp_path, '[global.lint]\nignore = ["code"]\n')
+        # The prefixed spelling stays the tag's.
+        assert load(tmp_path, '[global.lint]\nignore = ["markdownlint.code"]\n').lint == {
+            "ignore": ["markdownlint.code"]
+        }
 
     def test_the_bare_name_of_one_own_rule_is_a_pattern(self, tmp_path):
         # `anchor-missing` is `reference.anchor-missing`: a bare name is

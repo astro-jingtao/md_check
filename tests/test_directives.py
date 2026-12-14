@@ -428,6 +428,38 @@ class TestFileVerb:
         )
         assert payload == {"MD010": True}
 
+    def test_a_tag_in_a_directive_covers_every_rule_carrying_it(self, tmp_path):
+        # A markdownlint tag is a rule pattern here as in select/ignore lists.
+        sup = suppression(tmp_path, "<!-- md-check-disable-next-line whitespace -->\nx   \n")
+        assert is_suppressed(sup, "markdownlint.MD009", 1)
+        assert is_suppressed(sup, "markdownlint.MD010", 1)
+        assert not is_suppressed(sup, "markdownlint.MD013", 1)
+        sup = suppression(tmp_path, "<!-- md-check-disable markdownlint.whitespace -->\nx   \n")
+        assert is_suppressed(sup, "markdownlint.MD038", 0)
+
+    def test_an_enable_narrows_a_tag_disable_to_its_rules(self, tmp_path):
+        # `enable` naming one rule inside a disabled tag re-admits that rule
+        # alone; a tag-level enable lifts the tag's whole disable.
+        sup = suppression(
+            tmp_path, "<!-- md-check-disable whitespace -->\n<!-- md-check-enable MD009 -->\nx   \n"
+        )
+        assert not is_suppressed(sup, "markdownlint.MD009", 2)
+        assert is_suppressed(sup, "markdownlint.MD010", 2)
+        sup = suppression(
+            tmp_path,
+            "<!-- md-check-disable markdownlint.whitespace -->\n<!-- md-check-enable whitespace -->\nx   \n",
+        )
+        assert not is_suppressed(sup, "markdownlint.MD009", 2)
+
+    def test_a_custom_tag_is_known_once_the_rules_load(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "<!-- md-check-disable-next-line fruit -->\na banana\n")
+        extra = {"fruit": ("no-banana",)}
+        assert not suppression_for(doc).suppressed("markdownlint.no-banana", 1)
+        assert suppression_for(doc, extra_tags=extra).suppressed("markdownlint.no-banana", 1)
+        assert markdownlint_suppression(doc, ("no-banana",), extra_tags=extra) == {
+            "no-banana": [[1, 2]]
+        }
+
     def test_payload_omits_a_misplaced_file_verb(self, tmp_path):
         # The fix-side filter sees exactly the verbs the check side does.
         payload = markdownlint_suppression(
