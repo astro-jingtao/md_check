@@ -39,7 +39,8 @@ forbidden_word = { ban = ["TODO", "FIXME"] }
 image_alt_short = { min_length = 0 }
 encoding_mismatch = { expected = "*" }      # any encoding; "utf-8" or "utf-16-le-bom" flags (and format stores) files not in it
 line_ending_mismatch = { expected = "*" }   # any line ending; "lf", "crlf", or "cr" flags (and format writes) files not that way
-frontmatter_format = "yaml"                 # yaml | toml | json — the declared frontmatter dialect
+frontmatter_dialect = { expected = "*" }    # any dialect; "yaml", "toml", or "json" flags (and format rewrites) blocks not in it
+read_frontmatter = ["*"]                    # json, toml, yaml strictest first; or an explicit dialect list tried in order
 read_encodings = ["utf-8"]                  # the default read chain itself: a mark-less file is strict UTF-8
 frontmatter_missing_key = { required = ["title"] }
 required_title = { headings = [{ title = "Usage", level = 2, parent = "Guide" }] }
@@ -261,7 +262,7 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
 
 ## `[global.content]` — project content rules
 
-The storage keys govern one stage of the flow each. `read_encodings` says how md-check **reads** a file; `encoding_mismatch.expected` and `line_ending_mismatch.expected` say what every document is **expected** to be stored in; whether `mdc format` **fixes** a flagged file is `[format]`'s decision — on by default, `not_format` vetoes it. A conversion a convention asks for gets its own line in the preview: `would reformat` under `--check`; under `--diff` the change in words (`<file>: gbk, crlf line endings -> utf-8, lf line endings`) above the patch; its `storage` field under `--json` ([cli.md](cli.md)).
+The storage keys govern one stage of the flow each. `read_encodings` and `read_frontmatter` say how md-check **reads** a file — its bytes, and its frontmatter block; `encoding_mismatch.expected`, `line_ending_mismatch.expected`, and `frontmatter_dialect.expected` say what every document is **expected** to be stored in; whether `mdc format` **fixes** a flagged file is `[format]`'s decision — on by default, `not_format` vetoes it. A conversion a convention asks for gets its own line in the preview: `would reformat` under `--check`; under `--diff` the change in words (`<file>: gbk, crlf line endings -> utf-8, lf line endings`) above the patch; its `storage` field under `--json` ([cli.md](cli.md)).
 
 <!-- md-check:keys content -->
 
@@ -315,20 +316,29 @@ The storage keys govern one stage of the flow each. `read_encodings` says how md
     - `false` — the rule does not run
   - `mdc format` fixes it: own formatter joins the lines, hard breaks kept
   - It contradicts markdownlint's MD013; turn MD013 off when this is on.
-- **`frontmatter_invalid`** — `content.frontmatter-invalid`: a leading frontmatter block that never closes, does not parse in the declared dialect, or is not a mapping
+- **`frontmatter_invalid`** — `content.frontmatter-invalid`: a leading frontmatter block that never closes, does not parse under any dialect `read_frontmatter` admits, or is not a mapping
   - default: `true`
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
-  - The declared dialect is `frontmatter_format` (default `yaml`).
-- **`frontmatter_dialect`** — `content.frontmatter-dialect`: a frontmatter block written in another dialect than the declared one
-  - default: `true`
+  - How a block is read is `read_frontmatter` (default `["*"]` — `json`, `toml`, then `yaml`, strictest first); when no tried dialect parses the block to a mapping, a non-mapping reports the mapping requirement and an unparsable block quotes the parser error of the expected dialect (or of the dialect matching its delimiters).
+- **`frontmatter_dialect`** — `content.frontmatter-dialect`: a frontmatter block not stored in the declared dialect
+  - default: `{ enabled = true, expected = "*" }`
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
+    - `{ enabled = true | false, expected = … }` — the state next to the rule's options; an option left out keeps its default
   - `mdc format` fixes it: own formatter rewrites it in the declared dialect
-  - The declared dialect is `frontmatter_format` (default `yaml`). A block already valid in it is never rewritten.
-- **`frontmatter_missing_key`** — `content.frontmatter-missing-key`: a valid frontmatter block lacking a required key
+  - A block conforms when it parses under the declared dialect and sits between that dialect's delimiters (`---` for yaml and json, `+++` for toml); a block `read_frontmatter` could not read is `frontmatter_invalid`'s, never this rule's. A block already valid in the declared dialect is never rewritten.
+  - options
+    - **`expected`**
+      - default: `"*"`
+      - allowed values
+        - `"*"` — any dialect; each block keeps the dialect it was read with and the rule reports nothing
+        - `"yaml"` — blocks open and close with `---`, the body YAML
+        - `"toml"` — blocks open and close with `+++`, the body TOML
+        - `"json"` — blocks open and close with `---`, the body JSON
+- **`frontmatter_missing_key`** — `content.frontmatter-missing-key`: a readable frontmatter block lacking a required key
   - default: `{ enabled = true, required = [] }`
   - allowed values
     - `true` — the rule runs
@@ -389,13 +399,14 @@ The storage keys govern one stage of the flow each. `read_encodings` says how md
         - `"crlf"` — every line ends with `\r\n`
         - `"cr"` — every line ends with `\r`
         - `"git"` — the line ending git gives the file in the working tree: the file's `eol` attribute, else its `text` attribute with `core.eol`, else `core.autocrlf` — where git converts nothing, any line ending is accepted, as under `"*"`
-- **`frontmatter_format`**
-  - default: `"yaml"`
+- **`read_frontmatter`**
+  - default: `["*"]`
   - allowed values
-    - `"yaml"` — blocks open and close with `---`
-    - `"toml"` — blocks open and close with `+++`
-    - `"json"` — blocks open and close with `---` around a JSON body
-  - The project's declared frontmatter dialect, read by every frontmatter rule (`frontmatter_invalid`, `frontmatter_dialect`, and `frontmatter_missing_key`).
+    - `["*"]` — any dialect — json, toml, then yaml, strictest first; the first that parses the block to a mapping reads it
+    - `["<dialect>", …]` — the dialects a block is tried under, in the order written; the first that parses it to a mapping reads it
+    - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
+  - How md-check reads a frontmatter block, independent of what it expects (`frontmatter_dialect.expected`): the dialects a block is tried under, strictest first — `json`, `toml`, `yaml` — and the first that parses it to a mapping reads it. `["*"]`, the default, tries all three in that order: any well-formed block is read, and `frontmatter_dialect.expected` alone judges its dialect. A narrower list restricts reading: `["yaml"]` reads YAML only, so a TOML block is flagged by `frontmatter_invalid` instead of read.
+  - The list is not empty; `*` stands alone, and the dialects are `yaml`, `toml`, and `json`.
 - **`read_encodings`**
   - default: `["utf-8"]`
   - allowed values
@@ -494,7 +505,7 @@ markdownlint is one rule set next to md-check's own, and this is its section, pa
 
 <!-- /md-check:keys -->
 
-Front matter needs no key: markdownlint's built-in default strips the `---`, `+++`, and `{`…`}` block shapes md-check itself detects (driven by `frontmatter_format` under `[global.content]`), so front matter is never linted as Markdown.
+Front matter needs no key: markdownlint's built-in default strips the `---`, `+++`, and `{`…`}` block shapes md-check itself detects (read via `read_frontmatter` under `[global.content]`), so front matter is never linted as Markdown.
 
 Keys steering file discovery, fixing, per-file patching, inline comments, or front-matter matching are rejected with the md-check job that owns them: `fix` (fixing belongs to `mdc format`), `globs` and `ignores` (file selection belongs to `[global.files]`), `overrides` (per-glob rule settings belong in `[per-file."<glob>".markdownlint]`), `noInlineConfig` (md-check always runs inline comments off — suppression is the `md-check-` directive family, and markdownlint's own comments are inert), `frontMatter` (the built-in default already covers the block shapes md-check detects). So is `config` — nothing nests under it, the rule settings sit directly in the table. Values must be JSON-representable (TOML dates are not).
 

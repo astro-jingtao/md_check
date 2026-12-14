@@ -339,9 +339,9 @@ Content asks whether project rules on the document's content are satisfied. Each
 | `content.cjk-latin-spacing` | CJK text meeting Latin letters or digits without exactly one space between them | on | yes — own formatter inserts or collapses the space |
 | `content.directive-misplaced` | a rendered `md-check-disable-file` comment below the top of the document body, where it suppresses nothing | on | — |
 | `content.paragraph-multiline` | a paragraph written over more than one source line | off — `paragraph_multiline = true` turns it on | yes — own formatter joins the lines, hard breaks kept |
-| `content.frontmatter-invalid` | a leading frontmatter block that never closes, does not parse in the declared dialect, or is not a mapping | on | — |
-| `content.frontmatter-dialect` | a frontmatter block written in another dialect than the declared one | on | yes — own formatter rewrites it in the declared dialect |
-| `content.frontmatter-missing-key` | a valid frontmatter block lacking a required key | on when `frontmatter_missing_key.required` is non-empty | — |
+| `content.frontmatter-invalid` | a leading frontmatter block that never closes, does not parse under any dialect `read_frontmatter` admits, or is not a mapping | on | — |
+| `content.frontmatter-dialect` | a frontmatter block not stored in the declared dialect | on unless `frontmatter_dialect.expected = "*"` (the default) | yes — own formatter rewrites it in the declared dialect |
+| `content.frontmatter-missing-key` | a readable frontmatter block lacking a required key | on when `frontmatter_missing_key.required` is non-empty | — |
 | `content.required-title` | a required heading no heading satisfies — absent, at the wrong level, or not nested under the required parent | on when `required_title.headings` is non-empty | — |
 | `content.encoding-mismatch` | a file not stored in the declared encoding | on unless `encoding_mismatch.expected = "*"` (the default) | yes — the write-back stores the file in the declared encoding |
 | `content.line-ending-mismatch` | a file whose lines end in anything but the declared line ending, a mixed file included | on unless `line_ending_mismatch.expected = "*"` (the default) | yes — the write-back spells every line the declared way — under `expected = "git"`, the line ending git gives the file |
@@ -350,7 +350,7 @@ Content asks whether project rules on the document's content are satisfied. Each
 
 ### `content.frontmatter-invalid` — built-in
 
-Flags a frontmatter block that never closes, whose body does not parse under the project's declared dialect (`frontmatter_format` under `[global.content]`, default `yaml`), or that parses to something other than a mapping of keys to values. The body is parsed with the dialect's real parser (`yaml.safe_load`, `tomllib`, `json`), and a parse failure is reported with the parser's own defect wording, anchored at the offending line of the frontmatter body. A block opens with `---` (yaml, json) or `+++` (toml) and closes with the same delimiter (`---` also accepts the YAML `...`).
+Flags a frontmatter block that never closes, whose body does not parse under any dialect `read_frontmatter` admits (`[global.content]`, default `["*"]` — `json`, `toml`, `yaml`, strictest first), or that parses to something other than a mapping of keys to values. The body is parsed with each dialect's real parser (`json`, `tomllib`, `yaml.safe_load`) in the list's order, and the first that yields a mapping reads the block; a parse failure is reported with a parser's own defect wording, anchored at the offending line of the frontmatter body. A block opens with `---` (yaml, json) or `+++` (toml) and closes with the same delimiter (`---` also accepts the YAML `...`).
 
 ````markdown
 ---
@@ -362,19 +362,18 @@ Reported as: `doc.md:2: warn: content.frontmatter-invalid: frontmatter is not va
 
 ### `content.frontmatter-dialect` — built-in
 
-Flags a frontmatter block written in a dialect other than the declared one (`frontmatter_format` under `[global.content]`, default `yaml`): a body that parses under the declared dialect but sits between the wrong delimiters, or a body only another dialect accepts — a TOML body under `---` fences, a `+++` block in a YAML project, YAML in a JSON project. The detected dialect is named in the message; `mdc format` rewrites the block in the declared dialect (a block already valid in it is never rewritten — comments, key order, and quoting survive). Required-key checks run on the parsed mapping either way.
+Flags a frontmatter block not stored in the dialect the project expects (`frontmatter_dialect.expected` under `[global.content]`, default `"*"` — any readable dialect, nothing flagged): a body that parses under the expected dialect but sits between another dialect's delimiters, or a body only another dialect accepts — a TOML body under `---` fences, a `+++` block in a YAML project, YAML in a JSON project. The dialect actually read is named in the message; `mdc format` rewrites the block in the expected dialect (a block already valid in it is never rewritten — comments, key order, and quoting survive). Required-key checks run on the parsed mapping either way.
 
 ```toml
 [global.content]
-frontmatter_format = "toml"   # yaml (default) | toml | json
-frontmatter_dialect = true    # true (default) | false
+frontmatter_dialect = { expected = "toml" }   # "*" (default) | yaml | toml | json
 ```
 
 Reported as: `doc.md:1: warn: content.frontmatter-dialect: frontmatter appears to be toml but the project format is yaml`.
 
 ### `content.frontmatter-missing-key` — built-in
 
-Flags a valid frontmatter block that lacks a key listed in `frontmatter_missing_key.required`. Runs only when that list is non-empty and the document has frontmatter.
+Flags a readable frontmatter block that lacks a key listed in `frontmatter_missing_key.required`. Runs only when that list is non-empty and the document has frontmatter.
 
 ```toml
 [global.content]

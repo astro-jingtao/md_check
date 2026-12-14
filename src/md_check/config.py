@@ -84,11 +84,12 @@ GLOBAL_SECTION_NAMES = frozenset(
     path for path, section in SECTIONS.items() if not section.top_level and "." not in path
 )
 
-#: The any-value of the storage conventions ``encoding_mismatch.expected``
-#: and ``line_ending_mismatch.expected`` under ``[global.content]``: every
-#: encoding, every line ending is accepted, no convention is checked, and
-#: each file keeps the storage it was read with. It is the default — an
-#: absent option is this value.
+#: The any-value of the storage conventions ``encoding_mismatch.expected``,
+#: ``line_ending_mismatch.expected``, and ``frontmatter_dialect.expected``
+#: under ``[global.content]``: every encoding, line ending, or readable
+#: frontmatter dialect is accepted, no convention is checked, and each file
+#: keeps what it was read with. It is the default — an absent option is this
+#: value.
 ANY_VALUE = schema.ANY
 
 #: Keys of the markdownlint section that load code or files for the whole run
@@ -106,7 +107,7 @@ MARKDOWNLINT_LOADING_KEYS = frozenset(
 #: suppression through its own ``md-check-`` directives, never needs a
 #: front-matter pattern — markdownlint's built-in default strips the
 #: ``---``/``+++``/``{`` block shapes md-check itself detects, the shape
-#: ``[global.content] frontmatter_format`` declares — and nests no
+#: ``[global.content] read_frontmatter`` reads — and nests no
 #: ``config`` key.
 _MARKDOWNLINT_RESERVED_REASONS = {
     "fix": "fixing belongs to mdc format, shaped by [format] not_format and would_format",
@@ -114,7 +115,7 @@ _MARKDOWNLINT_RESERVED_REASONS = {
     "ignores": "file selection belongs to md-check's [global.files] section",
     "frontMatter": "front matter is not pattern-matched — markdownlint's built-in "
     "default covers the ---/+++/{ block shapes md-check detects via "
-    "[global.content] frontmatter_format",
+    "[global.content] read_frontmatter",
     "overrides": 'per-glob rule settings belong in [per-file."<glob>".markdownlint]',
     "noInlineConfig": "md-check always sets it — inline suppression is the "
     "md-check- directive family, and markdownlint's own comments are inert",
@@ -165,6 +166,18 @@ class FrontmatterMissingKey:
 
     enabled: bool
     required: list[str]
+
+
+@dataclass(frozen=True)
+class FrontmatterDialect:
+    """The effective setting of ``content.frontmatter-dialect``:
+    ``expected`` is the dialect every frontmatter block is stored in —
+    a storage convention like ``encoding_mismatch.expected`` — or
+    :data:`ANY_VALUE`, under which each block keeps the dialect it was read
+    with and the rule reports nothing."""
+
+    enabled: bool
+    expected: str
 
 
 @dataclass(frozen=True)
@@ -223,11 +236,13 @@ class ReferenceSettings:
 class ContentSettings:
     """The content settings one file runs under.
 
-    ``read_encodings`` says how md-check reads a file — it is no rule. The
+    ``read_encodings`` and ``read_frontmatter`` say how md-check reads a
+    file — its bytes, and its frontmatter block — and are no rule. The
     storage conventions (``encoding_mismatch.expected``,
-    ``line_ending_mismatch.expected``) are the check's: whether ``mdc format``
-    converts a file the rule reports is ``[format]``'s decision
-    (``not_format``), on by default.
+    ``line_ending_mismatch.expected``, ``frontmatter_dialect.expected``) are
+    the check's: whether ``mdc format`` converts a file or rewrites a block
+    the rule reports is ``[format]``'s decision (``not_format``), on by
+    default.
     """
 
     forbidden_word: ForbiddenWord
@@ -236,12 +251,12 @@ class ContentSettings:
     directive_misplaced: bool
     paragraph_multiline: bool
     frontmatter_invalid: bool
-    frontmatter_dialect: bool
+    frontmatter_dialect: FrontmatterDialect
     frontmatter_missing_key: FrontmatterMissingKey
     required_title: RequiredTitleRule
     encoding_mismatch: EncodingMismatch
     line_ending_mismatch: LineEndingMismatch
-    frontmatter_format: str
+    read_frontmatter: list[str]
     read_encodings: list[str]
 
 
@@ -811,8 +826,25 @@ def effective_reference(config: Config, file: str) -> ReferenceSettings:
 
 
 def effective_content(config: Config, file: str) -> ContentSettings:
-    """The content settings one file runs under."""
+    """The content settings one file runs under.
+
+    ``read_frontmatter`` composed across ``[global.content]`` and matching
+    ``[per-file]`` sections is judged again: ``"*"`` stands alone.
+    """
     tree = merged(config, "content", file)
+    read_fm = list(tree["read_frontmatter"])
+    if ANY_VALUE in read_fm and len(read_fm) > 1:
+        writers = ["[global.content]"] + [
+            f'[per-file."{glob}".content]'
+            for glob, entry in matching_sections(file, config.per_file)
+            if entry.content is not None and "read_frontmatter" in entry.content
+        ]
+        msg = (
+            f'{_at(config)}{file}: read_frontmatter cannot combine "*" with dialects '
+            f"({', '.join(writers)} write it); a list written plain replaces the "
+            "earlier one, { add = […] } extends it"
+        )
+        raise ConfigError(msg)
     return ContentSettings(
         forbidden_word=ForbiddenWord(**tree["forbidden_word"]),
         image_alt_short=ImageAltShort(**tree["image_alt_short"]),
@@ -820,12 +852,12 @@ def effective_content(config: Config, file: str) -> ContentSettings:
         directive_misplaced=tree["directive_misplaced"]["enabled"],
         paragraph_multiline=tree["paragraph_multiline"]["enabled"],
         frontmatter_invalid=tree["frontmatter_invalid"]["enabled"],
-        frontmatter_dialect=tree["frontmatter_dialect"]["enabled"],
+        frontmatter_dialect=FrontmatterDialect(**tree["frontmatter_dialect"]),
         frontmatter_missing_key=FrontmatterMissingKey(**tree["frontmatter_missing_key"]),
         required_title=RequiredTitleRule(**tree["required_title"]),
         encoding_mismatch=EncodingMismatch(**tree["encoding_mismatch"]),
         line_ending_mismatch=LineEndingMismatch(**tree["line_ending_mismatch"]),
-        frontmatter_format=tree["frontmatter_format"],
+        read_frontmatter=read_fm,
         read_encodings=list(tree["read_encodings"]),
     )
 
@@ -1061,6 +1093,7 @@ LIST_KINDS = frozenset(
         "str-list",
         "rule-patterns",
         "methods",
+        "frontmatter-dialects",
         "forbidden-words",
         "required-titles",
         "read-encodings",
@@ -1321,6 +1354,35 @@ def _parse_methods(path: Path, table: dict, section: Section, key: Key, where: s
         )
     if not values:
         raise ConfigError(f"{path}: {where}.{key.name} must not be empty")
+    return values
+
+
+#: The frontmatter dialects, strictest first: JSON is a YAML subset, and a
+#: body no dialect parses is reliably built from an unterminated quote.
+FRONTMATTER_DIALECTS = ("json", "toml", "yaml")
+
+
+def _parse_frontmatter_dialects(
+    path: Path, table: dict, section: Section, key: Key, where: str
+) -> list[str]:
+    """The ``read_frontmatter`` list: ``["*"]`` alone, or the dialects a
+    frontmatter block is tried under, in the order written — each a valid
+    dialect name, and the list not empty."""
+    values = _str_list(path, table, key.name, where)
+    if not values:
+        raise ConfigError(f"{path}: {where}.{key.name} must not be empty")
+    if ANY_VALUE in values:
+        if len(values) > 1:
+            raise ConfigError(
+                f'{path}: {where}.{key.name} = ["*"] cannot be combined with dialects'
+            )
+        return [ANY_VALUE]
+    unknown = [value for value in values if value not in FRONTMATTER_DIALECTS]
+    if unknown:
+        raise ConfigError(
+            f"{path}: {where}.{key.name}: unknown dialects {unknown}, "
+            f"allowed {sorted(FRONTMATTER_DIALECTS)}"
+        )
     return values
 
 
@@ -1858,6 +1920,7 @@ PARSERS: dict[str, _Parse] = {
     "rule-patterns": _parse_rule_patterns,
     "severity": _parse_severity,
     "methods": _parse_methods,
+    "frontmatter-dialects": _parse_frontmatter_dialects,
     "rule": _parse_rule,
     "table": _parse_table,
     "forbidden-words": _parse_forbidden_words,
@@ -2143,7 +2206,7 @@ def _warn_list_duplicates(
             warnings,
             label=_pattern_target_label,
         )
-    elif kind in ("str-list", "methods"):
+    elif kind in ("str-list", "methods", "frontmatter-dialects"):
         _warn_duplicates(where, [(item, repr(item)) for item in parsed], warnings)
     elif kind == "read-encodings":
         _warn_duplicates(

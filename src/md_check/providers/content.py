@@ -1,30 +1,33 @@
 """Content layer: project rules markdownlint does not cover.
 
 Frontmatter content, forbidden words and patterns in prose, image alt
-length, required titles, misplaced suppression directives, and the two
-storage conventions (encoding, line endings) are content rules; markdownlint
-stops at conventions. Each is one rule with one key under
-``[global.content]`` — ``true``, ``false``, or a table of ``enabled`` and the
-rule's options — and runs for a document when the document's effective
-settings turn it on. ``required_title`` covers what markdownlint's MD043
-cannot express: MD043 matches a document's whole heading sequence against a
-template, never an order-free "must contain this title" with level and
-nesting constraints.
+length, required titles, misplaced suppression directives, and the three
+storage conventions (encoding, line endings, frontmatter dialect) are
+content rules; markdownlint stops at conventions. Each is one rule with one
+key under ``[global.content]`` — ``true``, ``false``, or a table of
+``enabled`` and the rule's options — and runs for a document when the
+document's effective settings turn it on. ``required_title`` covers what
+markdownlint's MD043 cannot express: MD043 matches a document's whole
+heading sequence against a template, never an order-free "must contain
+this title" with level and nesting constraints.
 
-Frontmatter runs under the project's declared dialect
-(``frontmatter_format``, default YAML), read by every frontmatter rule:
-``frontmatter_invalid`` judges a block in it, ``frontmatter_dialect``
-compares against it, and ``frontmatter_missing_key`` checks required keys
-on the parsed mapping. A block written in another dialect — a TOML body
-under ``---``, an ``+++`` block in a YAML project — is detected
-(:func:`assess_frontmatter`) and flagged under ``content.frontmatter-dialect``;
-``mdc format`` rewrites it in the declared dialect (:func:`emit_frontmatter`).
+How a frontmatter block may be *written* is ``read_frontmatter`` (default
+``["*"]``: any of the three dialects, tried strictest first) — a setting no
+rule owns, read by every frontmatter rule, like ``read_encodings`` for a
+file's bytes. What the project *expects* is ``frontmatter_dialect.expected``
+— a storage convention like ``encoding_mismatch.expected``, ``"*"`` by
+default, under which each block keeps the dialect it was read with:
+``frontmatter_invalid`` judges whether a block is readable at all,
+``frontmatter_dialect`` compares what was read against the expectation, and
+``frontmatter_missing_key`` checks required keys on the parsed mapping. A
+block written in another dialect than expected is flagged under
+``content.frontmatter-dialect``; ``mdc format`` rewrites it in the expected
+dialect (:func:`emit_frontmatter`).
 
 A project declares how its documents are stored with
-``encoding_mismatch.expected`` and ``line_ending_mismatch.expected``
-(``"*"``, the default, accepts any storage and the two rules report
-nothing); a document stored otherwise is flagged under
-``content.encoding-mismatch`` or ``content.line-ending-mismatch``, and
+``encoding_mismatch.expected``, ``line_ending_mismatch.expected``, and
+``frontmatter_dialect.expected`` (``"*"``, the default, accepts any storage
+and the rules report nothing); a document stored otherwise is flagged and
 ``mdc format`` writes it the convention's way
 (:func:`md_check.format._target_storage`) unless ``[format] not_format``
 vetoes the conversion.
@@ -52,13 +55,14 @@ from md_check.config import (
 from md_check.document.directives import directive_lines, misplaced_file_verbs
 from md_check.document.git_eol import GitLineEnding, working_tree_line_endings
 from md_check.document.model import (
+    FRONTMATTER_DIALECTS,
     Document,
+    FrontmatterError,
     canonical_frontmatter_opener,
-    detect_frontmatter_dialect,
     iter_paragraphs,
-    parse_frontmatter_body,
     prose_line_spans,
     prose_lines,
+    read_frontmatter,
 )
 from md_check.document.scan import Heading, ParagraphBlock, ProseLine
 from md_check.document.storage import LINE_ENDING_STYLES, convention_encoding
@@ -82,12 +86,13 @@ RULE_LINE_ENDING = "content.line-ending-mismatch"
 
 @dataclass(frozen=True)
 class FrontmatterAssessment:
-    """The verdict on one document's frontmatter against the declared format.
+    """The verdict on one document's frontmatter.
 
-    ``findings`` carries every defect (empty when the block is absent or
-    clean); ``data`` is the parsed mapping when one is available — under
-    the declared dialect, or under ``dialect`` when the block is written
-    in another dialect and awaits repair.
+    ``dialect`` is the dialect the block was read under (None when it is
+    unreadable or absent); ``data`` is the parsed mapping when one is
+    available — under the expected dialect, or under the dialect read when
+    the block awaits repair. ``findings`` carries every defect (empty when
+    the block is absent or clean).
     """
 
     dialect: str | None
@@ -95,17 +100,18 @@ class FrontmatterAssessment:
     findings: list[Finding]
 
 
-def assess_frontmatter(doc: Document, declared: str) -> FrontmatterAssessment:
-    """Parse a leading frontmatter block and classify it against the
-    declared dialect: clean, wrong dialect (detected and named), or invalid.
+def assess_frontmatter(doc: Document, expected: str, read: list[str]) -> FrontmatterAssessment:
+    """Read a leading frontmatter block and judge it against the expected
+    dialect: clean, other dialect (named), or invalid.
 
-    A block that parses under the declared dialect but sits between the
-    wrong delimiters, or that parses only under another dialect, is a
-    dialect finding carrying the parsed mapping — ``mdc format``
-    re-emits it in the declared dialect. A body no dialect parses is an
-    invalid finding with the declared dialect's own error wording. Every
-    finding is returned whatever the rules' states; which are reported is
-    the caller's decision (:func:`_check_frontmatter`).
+    Reading comes first and is independent of what the project expects: a
+    block no dialect of ``read`` parses to a mapping is an invalid finding.
+    A block that reads cleanly but does not conform to ``expected`` — wrong
+    delimiters or another dialect — is a dialect finding carrying the parsed
+    mapping so ``mdc format`` can re-emit it in the expected dialect. Under
+    ``expected = "*"`` no dialect is judged and every readable block passes.
+    Every finding is returned whatever the rules' states; which are reported
+    is the caller's decision (:func:`_check_frontmatter`).
     """
     if doc.frontmatter_range is None:
         return FrontmatterAssessment(dialect=None, data=None, findings=[])
@@ -126,70 +132,111 @@ def assess_frontmatter(doc: Document, declared: str) -> FrontmatterAssessment:
             ],
         )
     body = doc.frontmatter_body() or ""
-    value, error = parse_frontmatter_body(body, declared)
-    if value is None and error is None:
-        value = {}  # an empty body is an empty mapping, never a dialect error
-    if error is None and isinstance(value, dict):
-        expected = canonical_frontmatter_opener(declared)
-        if doc.frontmatter_opener != expected:
-            return FrontmatterAssessment(
-                dialect=declared,
-                data=value,
-                findings=[
-                    Finding(
-                        file=file,
-                        line=start + 1,
-                        severity=Severity.WARN,
-                        rule=RULE_FRONTMATTER_DIALECT,
-                        message=(
-                            f"frontmatter is valid {declared} but is "
-                            f"{doc.frontmatter_opener}-delimited, not {expected}"
-                        ),
-                    )
-                ],
+    if not body.strip():
+        return _assess_empty_frontmatter(doc, expected, read)
+    dialect, data, results = read_frontmatter(body, read)
+    if dialect is None:
+        finding = _invalid_frontmatter_finding(doc, body, expected, results)
+        return FrontmatterAssessment(dialect=None, data=None, findings=[finding])
+    findings: list[Finding] = []
+    if expected != ANY_VALUE:
+        opener = canonical_frontmatter_opener(expected)
+        if doc.frontmatter_opener != opener or dialect != expected:
+            message = (
+                f"frontmatter is valid {expected} but is "
+                f"{doc.frontmatter_opener}-delimited, not {opener}"
+                if dialect == expected
+                else f"frontmatter appears to be {dialect} but the project format is {expected}"
             )
-        return FrontmatterAssessment(dialect=declared, data=value or {}, findings=[])
-    detected = detect_frontmatter_dialect(body)
-    if detected is not None:
-        source, data = detected
-        return FrontmatterAssessment(
-            dialect=source,
-            data=data,
-            findings=[
+            findings.append(
                 Finding(
                     file=file,
                     line=start + 1,
                     severity=Severity.WARN,
                     rule=RULE_FRONTMATTER_DIALECT,
-                    message=f"frontmatter appears to be {source} but the project format is {declared}",
+                    message=message,
+                )
+            )
+    return FrontmatterAssessment(dialect=dialect, data=data, findings=findings)
+
+
+def _assess_empty_frontmatter(
+    doc: Document, expected: str, read: list[str]
+) -> FrontmatterAssessment:
+    """Assess an empty closed frontmatter block (``---\\n---`` or ``+++\\n+++``)."""
+    order = FRONTMATTER_DIALECTS if tuple(read) == (ANY_VALUE,) else tuple(read)
+    opener = doc.frontmatter_opener or "---"
+    dialect = next((d for d in order if canonical_frontmatter_opener(d) == opener), order[0])
+    if expected == ANY_VALUE:
+        return FrontmatterAssessment(dialect=dialect, data={}, findings=[])
+    expected_opener = canonical_frontmatter_opener(expected)
+    if opener != expected_opener:
+        start = doc.frontmatter_range[0]
+        return FrontmatterAssessment(
+            dialect=dialect,
+            data={},
+            findings=[
+                Finding(
+                    file=str(doc.path),
+                    line=start + 1,
+                    severity=Severity.WARN,
+                    rule=RULE_FRONTMATTER_DIALECT,
+                    message=(
+                        f"frontmatter is valid {expected} but is "
+                        f"{opener}-delimited, not {expected_opener}"
+                    ),
                 )
             ],
         )
-    if _parses_somewhere(body):
-        message = "frontmatter must be a mapping of keys to values"
-        line = start + 1
+    return FrontmatterAssessment(dialect=expected, data={}, findings=[])
+
+
+def _invalid_frontmatter_finding(
+    doc: Document,
+    body: str,
+    expected: str,
+    results: dict[str, tuple[object | None, FrontmatterError | None]],
+) -> Finding:
+    """Pick the clearest invalid-frontmatter finding from the tried dialects.
+
+    A body some tried dialect parses — to a scalar or a list — is a mapping
+    problem; one no tried dialect parses quotes a parser's own wording: the
+    expected dialect's when it was tried, else the dialect whose delimiters
+    the block carries, else the first tried.
+    """
+    file = str(doc.path)
+    start = doc.frontmatter_range[0]
+    opener = doc.frontmatter_opener or "---"
+    if any(error is None for _, error in results.values()):
+        return Finding(
+            file=file,
+            line=start + 1,
+            severity=Severity.WARN,
+            rule=RULE_FRONTMATTER_INVALID,
+            message="frontmatter must be a mapping of keys to values",
+        )
+    matching = [d for d in results if canonical_frontmatter_opener(d) == opener]
+    if expected != ANY_VALUE and expected in results:
+        candidates = [expected]
     else:
-        message = f"frontmatter is not valid {declared.upper()}: {error.detail}"
-        line = start + 1 + error.line if error.line is not None else start + 1
-    return FrontmatterAssessment(
-        dialect=None,
-        data=None,
-        findings=[
-            Finding(
-                file=file,
-                line=line,
-                severity=Severity.WARN,
-                rule=RULE_FRONTMATTER_INVALID,
-                message=message,
-            )
-        ],
-    )
-
-
-def _parses_somewhere(body: str) -> bool:
-    """True when some dialect parses the body (to a non-mapping value)."""
-    return any(
-        parse_frontmatter_body(body, dialect)[1] is None for dialect in ("yaml", "toml", "json")
+        candidates = matching or list(results)
+    if body.lstrip().startswith("{") and "json" in candidates:
+        chosen = "json"
+    else:
+        chosen_idx = max(
+            range(len(candidates)),
+            key=lambda idx: ((results[candidates[idx]][1].line or 0), idx),
+        )
+        chosen = candidates[chosen_idx]
+    error = results[chosen][1]
+    assert error is not None
+    line = start + 1 + error.line if error.line is not None else start + 1
+    return Finding(
+        file=file,
+        line=line,
+        severity=Severity.WARN,
+        rule=RULE_FRONTMATTER_INVALID,
+        message=f"frontmatter is not valid {chosen.upper()}: {error.detail}",
     )
 
 
@@ -200,13 +247,16 @@ def emit_frontmatter(data: dict, dialect: str) -> list[str]:
     value the dialect cannot serialize (a TOML date into JSON, for
     example); callers skip the repair and leave the finding in place.
     """
+    opener = canonical_frontmatter_opener(dialect)
+    if not data and dialect == "yaml":
+        # yaml.safe_dump({}) emits `{}`, which parses as JSON under strict-to-lenient reading.
+        return [opener, opener]
     if dialect == "toml":
         body = tomli_w.dumps(data)
     elif dialect == "json":
         body = json.dumps(data, indent=2, ensure_ascii=False)
     else:
         body = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
-    opener = canonical_frontmatter_opener(dialect)
     return [opener, *body.splitlines(), opener]
 
 
@@ -321,12 +371,14 @@ def _check_line_endings(
 
 
 def _check_frontmatter(doc: Document, content: ContentSettings) -> list[Finding]:
-    """Validate a leading frontmatter block and its required keys: each of
+    """Read a leading frontmatter block and check its required keys: each of
     the three frontmatter rules reports only while it is on."""
-    assessment = assess_frontmatter(doc, content.frontmatter_format)
+    assessment = assess_frontmatter(
+        doc, content.frontmatter_dialect.expected, content.read_frontmatter
+    )
     on = {
         RULE_FRONTMATTER_INVALID: content.frontmatter_invalid,
-        RULE_FRONTMATTER_DIALECT: content.frontmatter_dialect,
+        RULE_FRONTMATTER_DIALECT: content.frontmatter_dialect.enabled,
     }
     findings = [finding for finding in assessment.findings if on[finding.rule]]
     required = content.frontmatter_missing_key

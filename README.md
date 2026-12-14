@@ -61,7 +61,7 @@ The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's Ma
 | Reference | `reference.url-unreachable` | httpx | http(s) links that answer >= 400 (or fail transport) under HEAD-then-GET with one retry |
 | Reference | `reference.mailto-invalid` | built-in | a `mailto:` address that is not `local@domain` |
 | markdownlint | `markdownlint.MD###` | markdownlint | markdownlint's full rule set (MD001–MD060); findings default to `warn` |
-| Content | `content.frontmatter-invalid` / `content.frontmatter-dialect` / `content.frontmatter-missing-key` | built-in | a leading frontmatter block that is unclosed, unparsable in the declared dialect (`yaml`/`toml`/`json`), written in another dialect, or missing a required key |
+| Content | `content.frontmatter-invalid` / `content.frontmatter-dialect` / `content.frontmatter-missing-key` | built-in | a leading frontmatter block that is unclosed, unparsable under `read_frontmatter` (`json`/`toml`/`yaml`, default `["*"]` strictest first), not stored in `frontmatter_dialect.expected` (`"*"` by default; `mdc format` rewrites it), or missing a required key |
 | Content | `content.required-title` | built-in | a configured title no heading satisfies — absent, at the wrong level, or not nested under the required parent (MD043 covers only full-sequence templates) |
 | Content | `content.forbidden-word` | built-in | configured words, patterns, and language runs in prose — code blocks, code spans, math (display and inline), and frontmatter are excluded |
 | Content | `content.directive-misplaced` | built-in | a rendered `md-check-disable-file` comment below the top of the document body, where it suppresses nothing |

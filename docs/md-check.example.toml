@@ -72,7 +72,7 @@ cjk_latin_spacing = true                 # flag (and format fixes) CJK text not 
 directive_misplaced = true               # flag a rendered md-check-disable-file below the body top
 paragraph_multiline = false              # off by default: flag (and format joins) a paragraph over several lines
 frontmatter_invalid = true               # a frontmatter block that never closes or does not parse
-frontmatter_dialect = true               # a frontmatter block written in another dialect than frontmatter_format
+frontmatter_dialect = { expected = "*" } # the dialect every block is stored in; "*" (default) accepts any
 frontmatter_missing_key = { required = ["title"] }  # checked only when the document has frontmatter
 required_title = { headings = [{ title = "Usage", level = 2 }] }
 # `title` is a heading every document must carry; `level` (optional) is the
@@ -87,9 +87,9 @@ required_title = { headings = [{ title = "Usage", level = 2 }] }
 # the file (eol attribute, else core.eol, else core.autocrlf).
 encoding_mismatch = { expected = "*" }
 line_ending_mismatch = { expected = "*" }
-# Settings no single content rule owns: the project's declared frontmatter
-# dialect (read by all three frontmatter rules) and how mark-less files are decoded.
-frontmatter_format = "yaml"              # yaml (--- fences) | toml (+++ fences) | json
+# Settings no single content rule owns: how a frontmatter block is read and
+# how mark-less files are decoded — both independent of what is expected.
+read_frontmatter = ["*"]                  # the dialects a block is tried under, strictest first; "*" = json, toml, yaml
 # How a file without a byte-order mark is read: the codecs tried in order.
 # This line is the default itself — read_encodings = ["utf-8"], strict
 # UTF-8. A byte-order mark names its codec first under every configuration,

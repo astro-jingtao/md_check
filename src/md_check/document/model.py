@@ -69,6 +69,12 @@ def canonical_frontmatter_opener(dialect: str) -> str:
     return "+++" if dialect == "toml" else "---"
 
 
+#: The frontmatter dialects, strictest first: JSON is a YAML subset, so a
+#: JSON body parses as YAML too and is named JSON only when tried before
+#: it; TOML overlaps neither.
+FRONTMATTER_DIALECTS = ("json", "toml", "yaml")
+
+
 def parse_frontmatter_body(
     body: str, dialect: str
 ) -> tuple[object | None, FrontmatterError | None]:
@@ -113,22 +119,26 @@ def _toml_error_line(message: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def detect_frontmatter_dialect(body: str) -> tuple[str, dict] | None:
-    """The first dialect a body parses under as a mapping: yaml, toml, json.
+def read_frontmatter(
+    body: str, dialects: Sequence[str] = ("*",)
+) -> tuple[str | None, dict | None, dict[str, tuple[object | None, FrontmatterError | None]]]:
+    """Read a frontmatter body under the first of ``dialects`` that parses
+    it to a mapping.
 
-    A scalar or list body parses under yaml but is not frontmatter, so the
-    search demands a mapping; JSON bodies parse as YAML first (JSON is a
-    YAML subset), which affects only the reported dialect name, never the
-    value. An empty body is no dialect's mapping, and None is returned —
-    the caller treats it as an empty block, not a dialect error.
+    ``dialects`` is the ``read_frontmatter`` setting: the dialects tried in
+    the order written, or — under ``["*"]`` — every dialect strictest first
+    (:data:`FRONTMATTER_DIALECTS`). Returns ``(dialect, mapping, results)``
+    where ``results`` maps every tried dialect to its ``(value, error)``
+    outcome so callers can distinguish a non-mapping from a syntax error.
     """
-    if not body.strip():
-        return None
-    for dialect in ("yaml", "toml", "json"):
+    order = FRONTMATTER_DIALECTS if tuple(dialects) == ("*",) else tuple(dialects)
+    results: dict[str, tuple[object | None, FrontmatterError | None]] = {}
+    for dialect in order:
         value, error = parse_frontmatter_body(body, dialect)
+        results[dialect] = (value, error)
         if error is None and isinstance(value, dict):
-            return dialect, value
-    return None
+            return dialect, value, results
+    return None, None, results
 
 
 class Document:

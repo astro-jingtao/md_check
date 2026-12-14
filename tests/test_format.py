@@ -103,7 +103,9 @@ class TestWriteMode:
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"\xef\xbb\xbf" + b'+++\ntitle = "T"\n+++\n\none\ntwo\n')
         config = tmp_path / "test.toml"
-        config.write_text(PARAGRAPHS_ON, encoding="utf-8")
+        config.write_text(
+            PARAGRAPHS_ON + 'frontmatter_dialect = { expected = "yaml" }\n', encoding="utf-8"
+        )
         code = main(["format", "--config", str(config), str(doc)])
         capsys.readouterr()
         assert code == 0
@@ -232,7 +234,8 @@ class TestWriteMode:
         # Frontmatter repair, paragraph join, and CJK spacing all rewrite
         # the decoded text; the file stays UTF-16BE with CR line endings.
         original = b"\xfe\xff" + '+++\rtitle = "T"\r+++\r\r中文a\r\rone\rtwo\r'.encode("utf-16-be")
-        code, _, _, after = self.format_bytes(tmp_path, capsys, original, PARAGRAPHS_ON)
+        cfg = PARAGRAPHS_ON + 'frontmatter_dialect = { expected = "yaml" }\n'
+        code, _, _, after = self.format_bytes(tmp_path, capsys, original, cfg)
         expected = b"\xfe\xff" + "---\rtitle: T\r---\r\r中文 a\r\rone two\r".encode("utf-16-be")
         assert (code, after) == (0, expected)
 
@@ -445,7 +448,10 @@ class TestStorageConventions:
 
     def test_conversion_composes_with_the_own_formatters(self, tmp_path, capsys):
         data = b"\xfe\xff" + '+++\rtitle = "T"\r+++\r\r中文a\r\rone\rtwo\r'.encode("utf-16-be")
-        config = self.UTF8_LF + "paragraph_multiline = true\n"
+        config = (
+            self.UTF8_LF
+            + 'paragraph_multiline = true\nfrontmatter_dialect = { expected = "yaml" }\n'
+        )
         code, _, _, after = self.format_bytes(tmp_path, capsys, data, config)
         assert (code, after) == (0, "---\ntitle: T\n---\n\n中文 a\n\none two\n".encode())
 
@@ -852,7 +858,10 @@ class TestConfig:
 
 class TestFrontmatterRepair:
     """format rewrites a misdialected frontmatter block in the project's
-    dialect; a block already valid in it is left byte-identical."""
+    expected dialect; under the default "*" every dialect is untouched, and
+    a block already valid in the expected dialect is left byte-identical."""
+
+    YAML = '[global.content]\nfrontmatter_dialect = { expected = "yaml" }\n'
 
     def repair(self, tmp_path, capsys, doc_text: str, config_extra: str = ""):
         doc = tmp_path / "doc.md"
@@ -863,22 +872,48 @@ class TestFrontmatterRepair:
         captured = capsys.readouterr()
         return code, captured.err, doc.read_text(encoding="utf-8")
 
+    def test_default_star_leaves_every_dialect_untouched(self, tmp_path, capsys):
+        for original in (
+            '+++\ntitle = "T"\n+++\nbody\n',
+            '---\n{"title": "T"}\n---\nbody\n',
+            "---\ntitle: T\n---\nbody\n",
+        ):
+            code, err, text = self.repair(tmp_path, capsys, original)
+            assert (code, err, text) == (0, "", original)
+
     def test_toml_body_under_yaml_fences_becomes_yaml(self, tmp_path, capsys):
-        code, _, text = self.repair(tmp_path, capsys, '---\ntitle = "T"\n---\n\n# H\n')
+        code, _, text = self.repair(tmp_path, capsys, '---\ntitle = "T"\n---\n\n# H\n', self.YAML)
         assert code == 0
         assert text == "---\ntitle: T\n---\n\n# H\n"
 
     def test_toml_block_in_yaml_project_becomes_yaml_fences(self, tmp_path, capsys):
-        code, _, text = self.repair(tmp_path, capsys, '+++\ntitle = "T"\n+++\nbody\n')
+        code, _, text = self.repair(tmp_path, capsys, '+++\ntitle = "T"\n+++\nbody\n', self.YAML)
         assert code == 0
         assert text == "---\ntitle: T\n---\nbody\n"
+
+    def test_json_block_in_yaml_project_becomes_yaml(self, tmp_path, capsys):
+        code, _, text = self.repair(tmp_path, capsys, '---\n{"title": "T"}\n---\nbody\n', self.YAML)
+        assert code == 0
+        assert text == "---\ntitle: T\n---\nbody\n"
+        # Idempotent: a second pass leaves the YAML block untouched.
+        code, err, again = self.repair(tmp_path, capsys, text, self.YAML)
+        assert (code, err, again) == (0, "", text)
+
+    def test_empty_toml_block_in_yaml_project_becomes_empty_yaml_and_settles(
+        self, tmp_path, capsys
+    ):
+        code, _, text = self.repair(tmp_path, capsys, "+++\n+++\nbody\n", self.YAML)
+        assert code == 0
+        assert text == "---\n---\nbody\n"
+        code, err, again = self.repair(tmp_path, capsys, text, self.YAML)
+        assert (code, err, again) == (0, "", text)
 
     def test_yaml_block_in_toml_project_becomes_toml(self, tmp_path, capsys):
         code, _, text = self.repair(
             tmp_path,
             capsys,
             "---\ntitle: T\n---\nbody\n",
-            config_extra='[global.content]\nfrontmatter_format = "toml"\n',
+            config_extra='[global.content]\nfrontmatter_dialect = { expected = "toml" }\n',
         )
         assert code == 0
         assert text == '+++\ntitle = "T"\n+++\nbody\n'
@@ -888,20 +923,20 @@ class TestFrontmatterRepair:
             tmp_path,
             capsys,
             "---\ntitle: T\n---\nbody\n",
-            config_extra='[global.content]\nfrontmatter_format = "json"\n',
+            config_extra='[global.content]\nfrontmatter_dialect = { expected = "json" }\n',
         )
         assert code == 0
         assert text == '---\n{\n  "title": "T"\n}\n---\nbody\n'
 
     def test_valid_yaml_block_is_untouched(self, tmp_path, capsys):
         original = "---\n# comment\ntitle: T   # trailing\n---\nbody\n"
-        code, err, text = self.repair(tmp_path, capsys, original)
+        code, err, text = self.repair(tmp_path, capsys, original, self.YAML)
         assert code == 0
         assert text == original
         assert err == ""
 
     def test_scalar_body_is_not_repaired(self, tmp_path, capsys):
-        code, _, text = self.repair(tmp_path, capsys, "---\njust-a-string\n---\nbody\n")
+        code, _, text = self.repair(tmp_path, capsys, "---\njust-a-string\n---\nbody\n", self.YAML)
         assert code == 0
         assert text == "---\njust-a-string\n---\nbody\n"
 
@@ -910,7 +945,7 @@ class TestFrontmatterRepair:
         doc = tmp_path / "doc.md"
         doc.write_text(original, encoding="utf-8")
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF + self.YAML, encoding="utf-8")
         code = main(["format", "--check", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
         assert code == 1
@@ -1644,9 +1679,10 @@ class TestParagraphFormatEdgeCases:
         # All three own formatters run in one pass: frontmatter dialect repair,
         # CJK-Latin spacing (including multiline code-span edges), and paragraph join.
         src = '+++\ntitle = "T"\n+++\n\n中文a\n中文b\n\n见`code\nspan`例\n'
-        fixed = self.fix(tmp_path, capsys, src)
+        cfg = PARAGRAPHS_ON + 'frontmatter_dialect = { expected = "yaml" }\n'
+        fixed = self.fix(tmp_path, capsys, src, cfg)
         assert fixed == "---\ntitle: T\n---\n\n中文 a 中文 b\n\n见 `code span` 例\n"
-        assert self.fix(tmp_path, capsys, fixed) == fixed
+        assert self.fix(tmp_path, capsys, fixed, cfg) == fixed
         assert (
             main(["check", "--config", str(tmp_path / "test.toml"), str(tmp_path / "doc.md")]) == 0
         )

@@ -16,6 +16,7 @@ from md_check.config import (
     EncodingMismatch,
     ForbiddenWord,
     ForbiddenWordGroup,
+    FrontmatterDialect,
     FrontmatterMissingKey,
     ImageAltShort,
     LineEndingMismatch,
@@ -53,6 +54,7 @@ SETTINGS_CLASSES = {
     "reference.url-unreachable": UrlUnreachable,
     "content.forbidden-word": ForbiddenWord,
     "content.image-alt-short": ImageAltShort,
+    "content.frontmatter-dialect": FrontmatterDialect,
     "content.frontmatter-missing-key": FrontmatterMissingKey,
     "content.required-title": RequiredTitleRule,
     "content.encoding-mismatch": EncodingMismatch,
@@ -151,25 +153,67 @@ class TestRuleKeys:
             }, rule_id
 
     def test_shared_declarations_stand_as_independent_keys(self, tmp_path):
-        # Settings read by more than one rule (`latex_math`, `frontmatter_format`)
-        # stand as their own keys; the rules reading them take only true/false.
+        # Settings read by more than one rule (`latex_math`, `read_frontmatter`)
+        # stand as their own keys; the rules reading them take their own options.
         config = load(
             tmp_path,
             "[global.render]\nlatex_math = true\nlatex_delimiters = false\n"
-            '[global.content]\nfrontmatter_format = "toml"\nfrontmatter_dialect = false\n',
+            '[global.content]\nread_frontmatter = ["toml"]\n'
+            'frontmatter_dialect = { expected = "toml" }\n',
         )
         render = effective_render(config, "a.md")
         assert (render.latex_math, render.latex_delimiters) == (True, False)
         content = effective_content(config, "a.md")
-        assert (content.frontmatter_format, content.frontmatter_dialect) == ("toml", False)
+        assert (content.read_frontmatter, content.frontmatter_dialect) == (
+            ["toml"],
+            FrontmatterDialect(True, "toml"),
+        )
         with pytest.raises(ConfigError, match=r"latex_delimiters: unknown keys \['mode'\]"):
             load(tmp_path, '[global.render]\nlatex_delimiters = { mode = "parse" }\n')
         with pytest.raises(ConfigError, match=r"frontmatter_dialect: unknown keys \['format'\]"):
             load(tmp_path, '[global.content]\nfrontmatter_dialect = { format = "toml" }\n')
         with pytest.raises(ConfigError, match=r"latex_math must be a boolean"):
             load(tmp_path, '[global.render]\nlatex_math = "parse"\n')
-        with pytest.raises(ConfigError, match=r"frontmatter_format: 'ini' is not one of"):
-            load(tmp_path, '[global.content]\nfrontmatter_format = "ini"\n')
+        with pytest.raises(ConfigError, match=r"read_frontmatter: unknown dialects \['ini'\]"):
+            load(tmp_path, '[global.content]\nread_frontmatter = ["ini"]\n')
+        with pytest.raises(ConfigError, match=r'read_frontmatter = \["\*"\] cannot be combined'):
+            load(tmp_path, '[global.content]\nread_frontmatter = ["*", "yaml"]\n')
+        with pytest.raises(ConfigError, match=r"read_frontmatter must not be empty"):
+            load(tmp_path, "[global.content]\nread_frontmatter = []\n")
+        # The default accepts every dialect, strictest first.
+        assert effective_content(Config(), "a.md").read_frontmatter == ["*"]
+        assert effective_content(Config(), "a.md").frontmatter_dialect == FrontmatterDialect(
+            True, "*"
+        )
+
+    def test_a_composed_read_frontmatter_cannot_combine_star_with_dialects(self, tmp_path):
+        config = load(
+            tmp_path,
+            '[per-file."docs/*.md".content]\nread_frontmatter = { add = ["yaml"] }\n',
+        )
+        with pytest.raises(ConfigError, match=r"cannot combine"):
+            effective_content(config, "docs/a.md")
+        assert effective_content(config, "other.md").read_frontmatter == ["*"]
+        # Extending an explicit global list works, and duplicates warn.
+        config = load(
+            tmp_path,
+            '[global.content]\nread_frontmatter = ["yaml", "yaml"]\n'
+            "frontmatter_dialect = false\n"
+            '[per-file."docs/*.md".content]\nread_frontmatter = { add = ["toml"] }\n'
+            'frontmatter_dialect = { expected = "yaml" }\n',
+        )
+        assert config.warnings == [
+            "warning: [global.content] read_frontmatter: 'yaml' is listed more than once"
+        ]
+        assert effective_content(config, "docs/a.md").read_frontmatter == ["yaml", "yaml", "toml"]
+        assert own_options_while_off(config, "docs/a.md") == [
+            OptionsWhileOff(
+                "frontmatter_dialect",
+                '[per-file."docs/*.md".content]',
+                "[global.content]",
+                "frontmatter_dialect = false",
+            )
+        ]
 
     def test_storage_conventions_are_the_rules_own_options(self, tmp_path):
         config = load(
@@ -513,7 +557,7 @@ exclude = ["inbox"]
 [global.content]
 forbidden_word = { ban = ["TODO", "FIXME"] }
 image_alt_short = { min_length = 4 }
-frontmatter_format = "toml"
+frontmatter_dialect = { expected = "toml" }
 frontmatter_missing_key = { required = ["title"] }
 required_title = { headings = [{ title = "Usage", level = 2, parent = "Guide" }, { title = "License" }] }
 
@@ -575,8 +619,7 @@ url_unreachable = false
         guides = effective_content(config, "docs/guides/a.md")
         assert guides.forbidden_word == ForbiddenWord(True, [ForbiddenWordGroup(words=("WIP",))])
         assert guides.image_alt_short == ImageAltShort(True, 4)
-        assert guides.frontmatter_format == "toml"
-        assert guides.frontmatter_dialect is True
+        assert guides.frontmatter_dialect == FrontmatterDialect(True, "toml")
 
 
 class TestLintSelection:
@@ -795,8 +838,8 @@ class TestExampleFile:
             ],
         )
         assert content.required_title == RequiredTitleRule(True, [RequiredTitle("Usage", 2)])
-        assert content.frontmatter_dialect is True
-        assert content.frontmatter_format == "yaml"
+        assert content.frontmatter_dialect == FrontmatterDialect(True, "*")
+        assert content.read_frontmatter == ["*"]
         assert content.frontmatter_missing_key == FrontmatterMissingKey(True, ["title"])
         assert content.image_alt_short == ImageAltShort(True, 0)
         assert (content.encoding_mismatch.expected, content.line_ending_mismatch.expected) == (

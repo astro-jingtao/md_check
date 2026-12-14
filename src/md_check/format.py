@@ -90,24 +90,32 @@ OWN_FORMATTERS: list[tuple[str, Formatter]] = []
 
 
 def format_frontmatter(doc: Document, config: Config) -> str:
-    """Rewrite a misdialected frontmatter block in the project's dialect.
+    """Rewrite a misdialected frontmatter block in the project's expected
+    dialect.
 
-    Only blocks the check flow flags change: a block already valid in the
-    declared dialect is left byte-identical (comments, key order, and
-    quoting style survive). A mapping the target dialect cannot serialize
-    (a TOML date into JSON) skips the repair; the finding stays for the
-    check flow to report. A ``md-check-disable-file`` covering the rule
-    skips the repair too — the fix is whole-block, so only the file verb
-    can suppress it, and a suppressed finding is exactly an unfixed one.
+    Only blocks the check flow flags change: under the default
+    ``frontmatter_dialect.expected = "*"`` nothing is rewritten, and a block
+    already valid in the declared dialect is left byte-identical (comments,
+    key order, and quoting style survive). A mapping the target dialect
+    cannot serialize (a TOML date into JSON) skips the repair; the finding
+    stays for the check flow to report. A ``md-check-disable-file`` covering
+    the rule skips the repair too — the fix is whole-block, so only the file
+    verb can suppress it, and a suppressed finding is exactly an unfixed one.
     """
     if suppression_for(doc).suppressed(content.RULE_FRONTMATTER_DIALECT, 0):
         return doc.text
     effective = effective_content(config, str(doc.path))
-    assessment = content.assess_frontmatter(doc, effective.frontmatter_format)
-    if not assessment.findings or assessment.data is None:
+    expected = effective.frontmatter_dialect.expected
+    if not effective.frontmatter_dialect.enabled or expected == ANY_VALUE:
+        return doc.text
+    assessment = content.assess_frontmatter(doc, expected, effective.read_frontmatter)
+    if (
+        not any(f.rule == content.RULE_FRONTMATTER_DIALECT for f in assessment.findings)
+        or assessment.data is None
+    ):
         return doc.text
     try:
-        block = content.emit_frontmatter(assessment.data, effective.frontmatter_format)
+        block = content.emit_frontmatter(assessment.data, expected)
     except (TypeError, ValueError):
         return doc.text
     lines = [*block, *doc.lines[doc.frontmatter_range[1] :]]

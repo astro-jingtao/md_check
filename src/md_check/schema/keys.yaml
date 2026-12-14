@@ -511,28 +511,52 @@ sections:
       - name: frontmatter_invalid
         rule: content.frontmatter-invalid
         description: >-
-          a leading frontmatter block that never closes, does not parse in the
-          declared dialect, or is not a mapping
+          a leading frontmatter block that never closes, does not parse
+          under any dialect `read_frontmatter` admits, or is not a mapping
         enabled: true
         check: "on"
         format: —
         notes:
-          - The declared dialect is `frontmatter_format` (default `yaml`).
+          - >-
+            How a block is read is `read_frontmatter` (default `["*"]` —
+            `json`, `toml`, then `yaml`, strictest first); when no tried
+            dialect parses the block to a mapping, a non-mapping reports the
+            mapping requirement and an unparsable block quotes the parser
+            error of the expected dialect (or of the dialect matching its
+            delimiters).
 
       - name: frontmatter_dialect
         rule: content.frontmatter-dialect
-        description: a frontmatter block written in another dialect than the declared one
+        description: a frontmatter block not stored in the declared dialect
         enabled: true
-        check: "on"
+        check: on unless `frontmatter_dialect.expected = "*"` (the default)
         format: own formatter rewrites it in the declared dialect
         notes:
           - >-
-            The declared dialect is `frontmatter_format` (default `yaml`). A
-            block already valid in it is never rewritten.
+            A block conforms when it parses under the declared dialect and
+            sits between that dialect's delimiters (`---` for yaml and json,
+            `+++` for toml); a block `read_frontmatter` could not read is
+            `frontmatter_invalid`'s, never this rule's. A block already valid
+            in the declared dialect is never rewritten.
+        options:
+          - name: expected
+            kind: enum
+            default: "*"
+            allowed:
+              - spelling: "*"
+                meaning: >-
+                  any dialect; each block keeps the dialect it was read
+                  with and the rule reports nothing
+              - spelling: yaml
+                meaning: blocks open and close with `---`, the body YAML
+              - spelling: toml
+                meaning: blocks open and close with `+++`, the body TOML
+              - spelling: json
+                meaning: blocks open and close with `---`, the body JSON
 
       - name: frontmatter_missing_key
         rule: content.frontmatter-missing-key
-        description: a valid frontmatter block lacking a required key
+        description: a readable frontmatter block lacking a required key
         enabled: true
         check: on when `frontmatter_missing_key.required` is non-empty
         format: —
@@ -648,21 +672,33 @@ sections:
                   `core.eol`, else `core.autocrlf` — where git converts
                   nothing, any line ending is accepted, as under `"*"`
 
-      - name: frontmatter_format
-        kind: enum
-        default: yaml
+      - name: read_frontmatter
+        kind: frontmatter-dialects
+        default: ["*"]
         notes:
           - >-
-            The project's declared frontmatter dialect, read by every
-            frontmatter rule (`frontmatter_invalid`, `frontmatter_dialect`,
-            and `frontmatter_missing_key`).
+            How md-check reads a frontmatter block, independent of what it
+            expects (`frontmatter_dialect.expected`): the dialects a block
+            is tried under, strictest first — `json`, `toml`, `yaml` — and the
+            first that parses it to a mapping reads it. `["*"]`, the default,
+            tries all three in that order: any well-formed block is read, and
+            `frontmatter_dialect.expected` alone judges its dialect. A narrower
+            list restricts reading: `["yaml"]` reads YAML only, so a TOML block
+            is flagged by `frontmatter_invalid` instead of read.
+          - >-
+            The list is not empty; `*` stands alone, and the dialects are
+            `yaml`, `toml`, and `json`.
         allowed:
-          - spelling: yaml
-            meaning: blocks open and close with `---`
-          - spelling: toml
-            meaning: blocks open and close with `+++`
-          - spelling: json
-            meaning: blocks open and close with `---` around a JSON body
+          - spelling: '["*"]'
+            meaning: >-
+              any dialect — json, toml, then yaml, strictest first; the
+              first that parses the block to a mapping reads it
+            placeholder: true
+          - spelling: '["<dialect>", …]'
+            meaning: >-
+              the dialects a block is tried under, in the order written; the
+              first that parses it to a mapping reads it
+            placeholder: true
 
       - name: read_encodings
         kind: read-encodings

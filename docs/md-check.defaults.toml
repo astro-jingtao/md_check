@@ -42,12 +42,12 @@ cjk_latin_spacing = true
 directive_misplaced = true
 paragraph_multiline = false
 frontmatter_invalid = true
-frontmatter_dialect = true
+frontmatter_dialect = { enabled = true, expected = "*" }
 frontmatter_missing_key = { enabled = true, required = [] }
 required_title = { enabled = true, headings = [] }
 encoding_mismatch = { enabled = true, expected = "*" }
 line_ending_mismatch = { enabled = true, expected = "*" }
-frontmatter_format = "yaml"
+read_frontmatter = ["*"]
 read_encodings = ["utf-8"]
 
 [global.lint]

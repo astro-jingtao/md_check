@@ -742,7 +742,7 @@ class TestFormatGating:
         config.write_text(
             TOOLS_OFF.replace(
                 'forbidden_word = { ban = ["WIP"] }',
-                'forbidden_word = { ban = ["WIP"] }\nfrontmatter_format = "yaml"',
+                'forbidden_word = { ban = ["WIP"] }\nfrontmatter_dialect = { expected = "yaml" }',
             ),
             encoding="utf-8",
         )
