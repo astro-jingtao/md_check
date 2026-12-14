@@ -224,6 +224,18 @@ class TestLayers:
         assert code == 2
         assert "stylez" in capsys.readouterr().err
 
+    def test_an_unknown_layer_names_the_nearest_one(self, tmp_path, capsys):
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n", encoding="utf-8")
+        config = tmp_path / "test.toml"
+        config.write_text(TOOLS_OFF, encoding="utf-8")
+        code = main(["--layers", "Render", "--config", str(config), str(doc)])
+        assert code == 2
+        assert (
+            "unknown layers ['Render']; available: render, reference, markdownlint, content "
+            "— did you mean render?"
+        ) in capsys.readouterr().err
+
     def test_no_render_skips_fence_error(self, tmp_path, capsys):
         code, _ = run(
             tmp_path,

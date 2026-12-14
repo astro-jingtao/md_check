@@ -1063,6 +1063,72 @@ class TestInvalidValues:
         allowed = ", ".join(sorted(key.name for key in schema.SECTIONS["content"].keys))
         assert f"global.content: unknown keys ['forbiden_word'] (allowed: {allowed})" in message
 
+    @pytest.mark.parametrize(
+        ("toml_text", "fragment"),
+        [
+            (
+                '[global.lint]\nSelect = ["all"]\n',
+                "unknown keys ['Select'] (allowed: ignore, select, severity) — did you mean select?",
+            ),
+            (
+                '[global.lint]\nSelect = ["all"]\nignroe = []\n',
+                "unknown keys ['Select', 'ignroe'] (allowed: ignore, select, severity) "
+                "— 'Select': did you mean select? — 'ignroe': did you mean ignore?",
+            ),
+            (
+                '[global.content]\nfrontmatter_dialect = { expcted = "yaml" }\n',
+                "frontmatter_dialect: unknown keys ['expcted'] (allowed: enabled, expected) "
+                "— did you mean expected?",
+            ),
+            (
+                "[globl.lint]\nignore = []\n",
+                "unknown config sections ['globl'] (allowed: format, global, per-file, runtime) "
+                "— did you mean global?",
+            ),
+            (
+                "[global.refernce]\nlink_missing = false\n",
+                "unknown [global] sections ['refernce'] "
+                "(allowed: content, files, lint, markdownlint, reference, render) "
+                "— did you mean reference?",
+            ),
+            (
+                '[global.render]\nlatex_delimiters_syntax = "Math"\n',
+                "latex_delimiters_syntax: 'Math' is not one of ['math', 'plain'] — did you mean math?",
+            ),
+            (
+                '[global.content]\nread_frontmatter = ["YAML"]\n',
+                "unknown dialects ['YAML'] (allowed: json, toml, yaml) — did you mean yaml?",
+            ),
+            (
+                '[global.lint.severity]\n"MD013" = "eror"\n',
+                "severity.MD013: 'eror' is not one of ['error', 'info', 'warn'] — did you mean error?",
+            ),
+            (
+                '[global.reference]\nurl_unreachable = { methods = ["hed"] }\n',
+                "unknown methods ['hed'] (allowed: get, head) — did you mean head?",
+            ),
+            (
+                '[per-file."x.md".lint]\nignore = ["Contnt.anchor-missing"]\n',
+                "names unknown layer 'Contnt' (layers: render, reference, markdownlint, content) "
+                "— did you mean content?",
+            ),
+            (
+                '[global.lint]\nignore = ["line-lenght"]\n',
+                "is not a rule pattern (a rule id <layer>.<name>, "
+                "a rule's bare name such as forbidden-word or MD013, a markdownlint alias such as "
+                "line-length, a markdownlint tag such as whitespace, a layer — render, reference, "
+                "markdownlint, content — or all) — did you mean line-length?",
+            ),
+        ],
+    )
+    def test_an_unknown_name_names_the_nearest_allowed_one(self, tmp_path, toml_text, fragment):
+        # The nearest allowed name is found by edit distance on case-folded
+        # spellings — a case variant is the nearest there is, a transposed
+        # pair of letters one edit — never from a hand-kept table.
+        with pytest.raises(ConfigError) as excinfo:
+            load(tmp_path, toml_text)
+        assert fragment in str(excinfo.value)
+
     def test_a_retired_layer_pattern_is_dead_no_longer(self, tmp_path):
         # Before the layer was named markdownlint, ignore = ["lint"] matched
         # nothing and silenced nothing; now it is a configuration error.
@@ -1116,7 +1182,10 @@ class TestRuleNames:
             ),
             (
                 '[global.lint.severity]\n"Line-Length" = "warn"\n',
-                "'Line-Length' is not a rule pattern — did you mean line-length?",
+                "'Line-Length' is not a rule pattern (a rule id <layer>.<name>, "
+                "a rule's bare name such as forbidden-word or MD013, a markdownlint alias such as "
+                "line-length, a markdownlint tag such as whitespace, a layer — render, reference, "
+                "markdownlint, content — or all) — did you mean line-length?",
             ),
             (
                 '[global.lint]\nignore = ["markdownlint.WHITESPACE"]\n',

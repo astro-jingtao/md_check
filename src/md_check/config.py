@@ -913,13 +913,9 @@ def _build(path: Path, raw: dict) -> Config:
         msg = f"{path}: config root must be a table"
         raise ConfigError(msg)
     allowed = TOP_LEVEL_SECTIONS | {"global", "per-file"}
-    unknown = set(raw) - allowed
+    unknown = sorted(set(raw) - allowed)
     if unknown:
-        msg = (
-            f"{path}: unknown config sections {sorted(unknown)} "
-            f"(allowed: {', '.join(sorted(allowed))})"
-        )
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: {_unknown('config sections', unknown, allowed)}")
     config = Config()
     config.source = path
     global_table = _table(path, raw, "global")
@@ -932,13 +928,9 @@ def _build(path: Path, raw: dict) -> Config:
     warnings = config.warnings
     _apply(config.runtime, _read(path, raw, "runtime", warnings=warnings))
     _apply(config.format, _read(path, raw, "format", has_custom=has_custom, warnings=warnings))
-    unknown = set(global_table) - GLOBAL_SECTION_NAMES
+    unknown = sorted(set(global_table) - GLOBAL_SECTION_NAMES)
     if unknown:
-        msg = (
-            f"{path}: unknown [global] sections {sorted(unknown)} "
-            f"(allowed: {', '.join(sorted(GLOBAL_SECTION_NAMES))})"
-        )
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: {_unknown('[global] sections', unknown, GLOBAL_SECTION_NAMES)}")
     _apply(config.files, _read(path, global_table, "files", warnings=warnings))
     for area in ("render", "reference", "content", "lint"):
         setattr(
@@ -983,10 +975,7 @@ def _read(
     unknown = [name for name in table if name not in known]
     if unknown and spec.open is None:
         label = f"[{location}]" if location in TOP_LEVEL_SECTIONS else location
-        msg = (
-            f"{path}: {label}: unknown keys {sorted(unknown)} (allowed: {', '.join(sorted(known))})"
-        )
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: {label}: {_unknown('keys', sorted(unknown), known)}")
     for key in spec.keys:
         if key.global_only and where is not None and key.name in table:
             msg = (
@@ -1014,6 +1003,21 @@ def _read(
     if spec.open == "markdownlint" and warnings is not None:
         _warn_markdownlint_duplicates(f"[{location}]", table, warnings)
     return values
+
+
+def _unknown(what: str, unknown: list[str], allowed: Iterable[str]) -> str:
+    """The message for names a table or list does not list: the unknown
+    ``what``, the names allowed, and for each unknown name the nearest
+    allowed one when one is near enough to be meant."""
+    names = sorted(allowed)
+    text = f"unknown {what} {unknown} (allowed: {', '.join(names)})"
+    hints = [(name, did_you_mean(name, names)) for name in unknown]
+    hints = [(name, hint) for name, hint in hints if hint]
+    if not hints:
+        return text
+    if len(unknown) == 1:
+        return text + hints[0][1]
+    return text + "".join(f" — {name!r}:{hint.removeprefix(' —')}" for name, hint in hints)
 
 
 def _parent_of(location: str) -> str:
@@ -1143,7 +1147,10 @@ def _parse_enum(path: Path, table: dict, section: Section, key: Key, where: str)
     value = _parse_str(path, table, section, key, where)
     allowed = _literal_spellings(key)
     if value not in allowed:
-        raise ConfigError(f"{path}: {where}.{key.name}: {value!r} is not one of {sorted(allowed)}")
+        raise ConfigError(
+            f"{path}: {where}.{key.name}: {value!r} is not one of {sorted(allowed)}"
+            f"{did_you_mean(value, allowed)}"
+        )
     return value
 
 
@@ -1201,7 +1208,7 @@ def _check_qualified_pattern(path: Path, pattern: str, where: str, has_custom: b
     if layer not in LAYER_NAMES:
         raise ConfigError(
             f"{path}: {where}: {pattern!r} names unknown layer {layer!r} "
-            f"(layers: {', '.join(LAYER_NAMES)})"
+            f"(layers: {', '.join(LAYER_NAMES)}){did_you_mean(layer, LAYER_NAMES)}"
         )
     if layer == schema.MARKDOWNLINT_LAYER:
         _check_markdownlint_rule(path, pattern, name, where, has_custom)
@@ -1235,16 +1242,11 @@ def _check_bare_pattern(path: Path, pattern: str, where: str, has_custom: bool) 
         raise ConfigError(msg)
     if own or kind is not None or has_custom:
         return
-    for canon in (schema.tag_canonical(pattern), schema.alias_canonical(pattern)):
-        if canon is not None:
-            raise ConfigError(
-                f"{path}: {where}: {pattern!r} is not a rule pattern — did you mean {canon}?"
-            )
     raise ConfigError(
         f"{path}: {where}: {pattern!r} is not a rule pattern (a rule id <layer>.<name>, "
         "a rule's bare name such as forbidden-word or MD013, a markdownlint alias such as "
         f"line-length, a markdownlint tag such as whitespace, a layer — {', '.join(LAYER_NAMES)} — or all)"
-        f"{did_you_mean(pattern, [*schema.OWN_RULES_BY_NAME, *schema.MARKDOWNLINT_VOCABULARY])}"
+        f"{did_you_mean(pattern, [*schema.OWN_RULES_BY_NAME, *schema.MARKDOWNLINT_VOCABULARY, *LAYER_NAMES])}"
     )
 
 
@@ -1336,7 +1338,9 @@ def _severity_level(path: Path, level: object, at: str) -> str:
     if isinstance(level, str) and level in SEVERITY_VALUES:
         return level
     hint = "; disabling a rule is [global.lint] ignore, not a severity" if level == "off" else ""
-    raise ConfigError(f"{path}: {at}: {level!r} is not one of {sorted(SEVERITY_VALUES)}{hint}")
+    near = did_you_mean(level, SEVERITY_VALUES) if isinstance(level, str) else ""
+    spelled = ", ".join(repr(str(value)) for value in sorted(SEVERITY_VALUES))
+    raise ConfigError(f"{path}: {at}: {level!r} is not one of [{spelled}]{near}{hint}")
 
 
 def _parse_methods(path: Path, table: dict, section: Section, key: Key, where: str) -> list[str]:
@@ -1344,9 +1348,7 @@ def _parse_methods(path: Path, table: dict, section: Section, key: Key, where: s
     allowed = _literal_spellings(key)
     unknown = [method for method in values if method not in allowed]
     if unknown:
-        raise ConfigError(
-            f"{path}: {where}.{key.name}: unknown methods {unknown}, allowed {sorted(allowed)}"
-        )
+        raise ConfigError(f"{path}: {where}.{key.name}: {_unknown('methods', unknown, allowed)}")
     if not values:
         raise ConfigError(f"{path}: {where}.{key.name} must not be empty")
     return values
@@ -1368,8 +1370,7 @@ def _parse_frontmatter_dialects(
     unknown = [value for value in values if value not in FRONTMATTER_DIALECTS]
     if unknown:
         raise ConfigError(
-            f"{path}: {where}.{key.name}: unknown dialects {unknown}, "
-            f"allowed {sorted(FRONTMATTER_DIALECTS)}"
+            f"{path}: {where}.{key.name}: {_unknown('dialects', unknown, FRONTMATTER_DIALECTS)}"
         )
     return values
 
@@ -1417,8 +1418,7 @@ def _parse_setting(
     names = [*(("enabled",) if rule else ()), *(option.name for option in key.options)]
     unknown = sorted(set(value) - set(names))
     if unknown:
-        msg = f"{path}: {at}: unknown keys {unknown} (allowed: {', '.join(sorted(names))})"
-        raise ConfigError(msg)
+        raise ConfigError(f"{path}: {at}: {_unknown('keys', unknown, names)}")
     setting: dict = {}
     if rule and "enabled" in value:
         if not isinstance(value["enabled"], bool):
@@ -1478,13 +1478,11 @@ def _forbidden_word_group(path: Path, entry: dict, at: str) -> ForbiddenWordGrou
     under a heading with that text (None bans everywhere); ``message``
     replaces the default finding text (None keeps it).
     """
-    unknown = set(entry) - {"words", "re", "languages", "title", "message"}
+    unknown = sorted(set(entry) - {"words", "re", "languages", "title", "message"})
     if unknown:
-        msg = (
-            f"{path}: {at}: unknown keys {sorted(unknown)} "
-            "(allowed: languages, message, re, title, words)"
+        raise ConfigError(
+            f"{path}: {at}: {_unknown('keys', unknown, ('words', 're', 'languages', 'title', 'message'))}"
         )
-        raise ConfigError(msg)
     words_raw = _optional_string_list(path, entry, "words", at)
     patterns_raw = _optional_string_list(path, entry, "re", at)
     languages_raw = _optional_string_list(path, entry, "languages", at)
@@ -1569,9 +1567,11 @@ def _parse_required_titles(
     titles: list[RequiredTitle] = []
     for index, entry in enumerate(raw):
         at = f"{where}.{key.name}[{index}]"
-        unknown = set(entry) - {"title", "level", "parent"}
+        unknown = sorted(set(entry) - {"title", "level", "parent"})
         if unknown:
-            raise ConfigError(f"{path}: {at}: unknown keys {sorted(unknown)}")
+            raise ConfigError(
+                f"{path}: {at}: {_unknown('keys', unknown, ('title', 'level', 'parent'))}"
+            )
         title = entry.get("title")
         if not isinstance(title, str) or not title:
             raise ConfigError(f"{path}: {at}.title must be a non-empty string")
@@ -1996,12 +1996,9 @@ def _per_file_section(
     where = f'per-file."{glob}"'
     if not isinstance(entry, dict):
         raise ConfigError(f"{path}: [{where}] must be a table")
-    unknown = set(entry) - PER_FILE_SECTION_NAMES
+    unknown = sorted(set(entry) - PER_FILE_SECTION_NAMES)
     if unknown:
-        raise ConfigError(
-            f"{path}: {where}: unknown keys {sorted(unknown)} "
-            f"(allowed: {', '.join(sorted(PER_FILE_SECTION_NAMES))})"
-        )
+        raise ConfigError(f"{path}: {where}: {_unknown('keys', unknown, PER_FILE_SECTION_NAMES)}")
     rules = PerFileRules()
     for area in ("render", "reference", "content", "lint"):
         if area in entry:

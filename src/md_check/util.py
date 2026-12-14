@@ -26,14 +26,21 @@ def with_article(kind: str) -> str:
     return f"an {kind}" if kind[0] in "aeiou" else f"a {kind}"
 
 
-def one_edit_apart(a: str, b: str) -> bool:
-    """True when one insertion, deletion, or substitution turns ``a`` into ``b``."""
-    if abs(len(a) - len(b)) > 1:
-        return False
-    if len(a) == len(b):
-        return sum(x != y for x, y in zip(a, b, strict=True)) == 1
-    short, long_ = (a, b) if len(a) < len(b) else (b, a)
-    return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
+def edit_distance(a: str, b: str) -> int:
+    """The edits that turn ``a`` into ``b`` — an insertion, a deletion, a
+    substitution, or the transposition of two adjacent characters
+    (Damerau-Levenshtein, optimal string alignment)."""
+    previous2: list[int] | None = None
+    previous = list(range(len(b) + 1))
+    for i, char_a in enumerate(a, start=1):
+        current = [i]
+        for j, char_b in enumerate(b, start=1):
+            substitution = previous[j - 1] + (char_a != char_b)
+            current.append(min(previous[j] + 1, current[j - 1] + 1, substitution))
+            if i > 1 and j > 1 and char_a == b[j - 2] and a[i - 2] == char_b:
+                current[-1] = min(current[-1], previous2[j - 2] + 1)
+        previous2, previous = previous, current
+    return previous[-1]
 
 
 def spelled(names: list[str]) -> str:
@@ -60,15 +67,27 @@ def spelled(names: list[str]) -> str:
     return ", ".join(groups[:-1]) + " or " + groups[-1] if len(groups) > 1 else groups[0]
 
 
+def closest(name: str, candidates: Iterable[str]) -> list[str]:
+    """The candidates nearest to ``name``, sorted: by :func:`edit_distance`
+    between case-folded spellings — a case variant of a candidate is the
+    nearest there is — and only within a length-relative bound (one edit, or
+    a fifth of the name's length). Empty when none is near enough to be meant."""
+    folded = name.casefold()
+    bound = max(1, len(folded) // 5)
+    near = sorted(
+        (edit_distance(folded, candidate.casefold()), candidate) for candidate in set(candidates)
+    )
+    near = [pair for pair in near if pair[0] <= bound]
+    if not near:
+        return []
+    return [candidate for distance, candidate in near if distance == near[0][0]]
+
+
 def did_you_mean(name: str, candidates: Iterable[str]) -> str:
-    """The hint for a name that matches none of ``candidates``: the ones one
-    edit away (insertion, deletion, or substitution, case left aside), or no
-    text when none is."""
-    upper = name.upper()
-    close = sorted({c for c in candidates if one_edit_apart(upper, c.upper())})
-    if not close:
-        return ""
-    return f" — did you mean {spelled(close)}?"
+    """The hint for a name that matches none of ``candidates``: the nearest
+    of them (:func:`closest`), or no text when none is near enough."""
+    near = closest(name, candidates)
+    return f" — did you mean {spelled(near)}?" if near else ""
 
 
 @contextmanager
