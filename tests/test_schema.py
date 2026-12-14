@@ -348,7 +348,7 @@ class TestGeneratedEntries:
             "    - `false` — the rule does not run\n"
         ) in entry
         assert "- **`latex_delimiters`** — `render.latex-delimiters`: " in entry
-        assert "- **`latex_math`**\n  - default: `false`\n" in entry
+        assert '- **`latex_delimiters_syntax`**\n  - default: `"plain"`\n' in entry
         reference = render_keys("reference")
         assert (
             '  - default: `{ enabled = true, timeout_ms = 10000, methods = ["head", "get"] }`'

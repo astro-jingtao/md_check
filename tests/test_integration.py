@@ -1210,9 +1210,8 @@ class TestMathInvalid:
         assert code == 1
 
     def test_latex_delimiter_span_compiles(self, monkeypatch, runtime_cache, tmp_path, capsys):
-        # Under latex_math = true, \(…\) spans are extracted and compiled by KaTeX.
         config = tmp_path / "latex.toml"
-        config.write_text("[global.render]\nlatex_math = true\n", encoding="utf-8")
+        config.write_text('[global.render]\nlatex_delimiters_syntax = "math"\n', encoding="utf-8")
         doc = tmp_path / "doc.md"
         doc.write_text("inline \\(\\frac{1}{2}\\) math\n", encoding="utf-8")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
@@ -1232,9 +1231,10 @@ class TestMathInvalid:
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), str(doc)])
         capsys.readouterr()
-        assert code == 0  # latex_math defaults to false: plain text, not compiled
+        assert code == 0
         config.write_text(
-            "[global.render]\nlatex_delimiters = false\nlatex_math = true\n", encoding="utf-8"
+            '[global.render]\nlatex_delimiters = false\nlatex_delimiters_syntax = "math"\n',
+            encoding="utf-8",
         )
         code = main(["--no-color", "--config", str(config), str(doc)])
         out = capsys.readouterr().out

@@ -153,16 +153,16 @@ class TestRuleKeys:
             }, rule_id
 
     def test_shared_declarations_stand_as_independent_keys(self, tmp_path):
-        # Settings read by more than one rule (`latex_math`, `read_frontmatter`)
+        # Settings read by more than one rule (`latex_delimiters_syntax`, `read_frontmatter`)
         # stand as their own keys; the rules reading them take their own options.
         config = load(
             tmp_path,
-            "[global.render]\nlatex_math = true\nlatex_delimiters = false\n"
+            '[global.render]\nlatex_delimiters_syntax = "math"\nlatex_delimiters = false\n'
             '[global.content]\nread_frontmatter = ["toml"]\n'
             'frontmatter_dialect = { expected = "toml" }\n',
         )
         render = effective_render(config, "a.md")
-        assert (render.latex_math, render.latex_delimiters) == (True, False)
+        assert (render.latex_delimiters_syntax, render.latex_delimiters) == ("math", False)
         content = effective_content(config, "a.md")
         assert (content.read_frontmatter, content.frontmatter_dialect) == (
             ["toml"],
@@ -172,8 +172,10 @@ class TestRuleKeys:
             load(tmp_path, '[global.render]\nlatex_delimiters = { mode = "parse" }\n')
         with pytest.raises(ConfigError, match=r"frontmatter_dialect: unknown keys \['format'\]"):
             load(tmp_path, '[global.content]\nfrontmatter_dialect = { format = "toml" }\n')
-        with pytest.raises(ConfigError, match=r"latex_math must be a boolean"):
-            load(tmp_path, '[global.render]\nlatex_math = "parse"\n')
+        with pytest.raises(
+            ConfigError, match=r"latex_delimiters_syntax: 'parse' is not one of \['math', 'plain'\]"
+        ):
+            load(tmp_path, '[global.render]\nlatex_delimiters_syntax = "parse"\n')
         with pytest.raises(ConfigError, match=r"read_frontmatter: unknown dialects \['ini'\]"):
             load(tmp_path, '[global.content]\nread_frontmatter = ["ini"]\n')
         with pytest.raises(ConfigError, match=r'read_frontmatter = \["\*"\] cannot be combined'):
@@ -540,7 +542,7 @@ class TestValidValues:
 [global.render]
 math_invalid = false
 mermaid_invalid = false
-latex_math = true
+latex_delimiters_syntax = "math"
 dollar_math = { allow_space = true }
 
 [global.reference]
@@ -586,7 +588,7 @@ url_unreachable = false
         assert config.render == {
             "math_invalid": {"enabled": False},
             "mermaid_invalid": {"enabled": False},
-            "latex_math": True,
+            "latex_delimiters_syntax": "math",
             "dollar_math": {"allow_space": True},
         }
         assert config.reference == {"url_unreachable": {"timeout_ms": 5000, "methods": ["get"]}}
@@ -816,7 +818,7 @@ class TestExampleFile:
         render = effective_render(config, "docs/generated/a.md")
         assert (render.math_invalid, render.mermaid_invalid) == (False, False)
         assert render.latex_delimiters is True
-        assert render.latex_math is False
+        assert render.latex_delimiters_syntax == "plain"
         assert effective_render(config, "a.md").math_invalid is True
         assert effective_reference(config, "CHANGELOG.md").url_unreachable.enabled is False
         assert effective_reference(config, "a.md").url_unreachable == UrlUnreachable(

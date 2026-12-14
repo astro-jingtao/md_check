@@ -216,7 +216,7 @@ class RenderSettings:
     math_invalid: bool
     mermaid_invalid: bool
     dollar_math: DollarMath
-    latex_math: bool
+    latex_delimiters_syntax: str
 
 
 @dataclass(frozen=True)
@@ -808,7 +808,7 @@ def effective_render(config: Config, file: str) -> RenderSettings:
             allow_digits=tree["dollar_math"]["allow_digits"],
             double_display=tree["dollar_math"]["inline_double_dollar"] == "display",
         ),
-        latex_math=tree["latex_math"],
+        latex_delimiters_syntax=tree["latex_delimiters_syntax"],
     )
 
 

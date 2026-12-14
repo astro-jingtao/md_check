@@ -28,7 +28,7 @@ exclude = ["inbox"]
 math_invalid = true          # false stops the KaTeX rule only
 mermaid_invalid = true       # false stops the Mermaid rule only
 latex_delimiters = true      # false stops the LaTeX delimiter rule
-latex_math = false           # whether \(…\) and \[…\] are math for every rule
+latex_delimiters_syntax = "plain"  # whether \(…\) and \[…\] are math for every rule
 dollar_math = { inline_double_dollar = "display" }       # how an inline $$…$$ decodes: display | single
 
 [global.reference]
@@ -164,13 +164,13 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
-- **`latex_delimiters`** — `render.latex-delimiters`: LaTeX delimiters `\(…\)` and `\[…\]`: under `latex_math = false` every real occurrence, under `latex_math = true` an unbalanced one
+- **`latex_delimiters`** — `render.latex-delimiters`: LaTeX delimiters `\(…\)` and `\[…\]`: under `latex_delimiters_syntax = "plain"` every real occurrence, under `"math"` an unbalanced one
   - default: `true`
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
-  - Whether `\(…\)` and `\[…\]` are math at all is `latex_math`: under `false` (the default) they are plain text and this rule forbids every occurrence; under `true` they are math — this rule checks balance and KaTeX compiles them (`math_invalid`).
-  - Most Markdown readers do not render `\(…\)` as math, which is why `latex_math` defaults to `false`.
+  - Whether `\(…\)` and `\[…\]` are math at all is `latex_delimiters_syntax`: under `"plain"` (the default) they are plain text and this rule forbids every occurrence; under `"math"` they are math — this rule checks balance and KaTeX compiles them (`math_invalid`).
+  - Most Markdown readers do not render `\(…\)` as math, which is why `latex_delimiters_syntax` defaults to `"plain"`.
 - **`math_invalid`** — `render.math-invalid`: a formula KaTeX cannot compile — every `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and `math` fence
   - default: `true`
   - allowed values
@@ -200,12 +200,12 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
       - `"display"` — an inline `$$…$$` is one display-math formula: compiled by KaTeX in display mode, masked whole, invisible to the `$$` delimiter count
       - `"single"` — single dollars are paired instead, so `$$x$$` is a literal `$`, the math `x`, and another literal `$`
     - Under either mode a double pair that fails the grammar falls back to the single-dollar attempt.
-- **`latex_math`**
-  - default: `false`
+- **`latex_delimiters_syntax`**
+  - default: `"plain"`
   - allowed values
-    - `false` — `\(…\)` and `\[…\]` are plain text: KaTeX ignores them, and `render.latex-delimiters` forbids every real occurrence (write `$…$` or `$$…$$` instead)
-    - `true` — `\(…\)` and `\[…\]` are math: `render.latex-delimiters` checks their balance, and KaTeX compiles every balanced span
-  - Decides what `\(…\)` and `\[…\]` are for every rule — `render.latex-delimiters` and `render.math-invalid` (KaTeX) alike. Most Markdown readers do not render `\(…\)` as math, so it defaults to `false`.
+    - `"plain"` — `\(…\)` and `\[…\]` are plain text: KaTeX ignores them, and `render.latex-delimiters` forbids every real occurrence (write `$…$` or `$$…$$` instead)
+    - `"math"` — `\(…\)` and `\[…\]` are math: `render.latex-delimiters` checks their balance, and KaTeX compiles every balanced span
+  - Decides what `\(…\)` and `\[…\]` are for every rule — `render.latex-delimiters` and `render.math-invalid` (KaTeX) alike. Most Markdown readers do not render `\(…\)` as math, so it defaults to `"plain"`.
 
 <!-- /md-check:keys -->
 

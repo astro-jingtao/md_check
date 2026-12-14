@@ -10,7 +10,7 @@ Four checks live here, each with a verified coverage gap behind it:
 - ``$$`` delimiter shape — an unclosed delimiter produces no math token at
   all, so nothing reaches KaTeX;
 - ``\\(``/``\\[`` delimiter handling — governed by ``[global.render]
-  latex_math`` (false: forbidden, true: balanced) and the
+  latex_delimiters_syntax`` (``"plain"``: forbidden, ``"math"``: balanced) and the
   ``latex_delimiters`` rule switch (most Markdown readers outside LaTeX-land
   do not render ``\\(…\\)`` as math at all).
 
@@ -58,7 +58,9 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
         if render.math_delimiters:
             findings.extend(_check_math_delimiters(doc))
         if render.latex_delimiters:
-            findings.extend(_check_latex_delimiters(doc, parse=render.latex_math))
+            findings.extend(
+                _check_latex_delimiters(doc, parse=render.latex_delimiters_syntax == "math")
+            )
     return findings
 
 
@@ -149,7 +151,7 @@ def _check_math_delimiters(doc: Document) -> list[Finding]:
 
 
 def _check_latex_delimiters(doc: Document, *, parse: bool) -> list[Finding]:
-    """Report on ``\\(``/``\\[`` delimiters according to ``latex_math``.
+    """Report on ``\\(``/``\\[`` delimiters according to ``latex_delimiters_syntax``.
 
     ``parse=True`` — pair the delimiters stack-wise and flag the unbalanced
     end (a double-backslash prefix keeps a literal ``\\(`` out of the scan,
@@ -167,7 +169,7 @@ def _check_latex_delimiters(doc: Document, *, parse: bool) -> list[Finding]:
                 rule=RULE_LATEX_DELIMITERS,
                 message=(
                     f"LaTeX delimiter \\{char} is forbidden "
-                    "(latex_math = false); use $…$ or $$…$$ instead"
+                    '(latex_delimiters_syntax = "plain"); use $…$ or $$…$$ instead'
                 ),
                 col=col + 1,
             )

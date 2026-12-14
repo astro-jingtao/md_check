@@ -36,13 +36,13 @@ exclude = ["inbox", "drafts/*.md"]
 fence_unclosed = true                 # an unclosed ``` fence is an error
 math_adjacency = true                 # a `$` glued to a word character
 math_delimiters = true                # an unpaired `$$`
-latex_delimiters = true               # forbids \(…\)/\[…\] under latex_math = false; balance-checks under true
+latex_delimiters = true               # forbids \(…\)/\[…\] under latex_delimiters_syntax = "plain"; balance-checks under "math"
 math_invalid = true                   # KaTeX compiles every formula
 mermaid_invalid = true                # Mermaid parses every mermaid fence
 # Settings no single rule owns: the inline `$` pairing grammar and whether
 # `\(…\)`/`\[…\]` are math (read by render.latex-delimiters and KaTeX alike).
 dollar_math = { allow_space = false, allow_digits = false, inline_double_dollar = "display" }
-latex_math = false                    # false: plain text (forbidden); true: math (balance-checked & compiled)
+latex_delimiters_syntax = "plain"     # "plain": plain text (forbidden); "math": math (balance-checked & compiled)
 
 [global.reference]
 link_missing = true                   # a link target that does not resolve

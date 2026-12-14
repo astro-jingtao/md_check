@@ -218,20 +218,22 @@ sections:
       - name: latex_delimiters
         rule: render.latex-delimiters
         description: >-
-          LaTeX delimiters `\(…\)` and `\[…\]`: under `latex_math = false`
-          every real occurrence, under `latex_math = true` an unbalanced one
+          LaTeX delimiters `\(…\)` and `\[…\]`: under
+          `latex_delimiters_syntax = "plain"` every real occurrence, under
+          `"math"` an unbalanced one
         enabled: true
         check: "on"
         format: —
         notes:
           - >-
-            Whether `\(…\)` and `\[…\]` are math at all is `latex_math`: under
-            `false` (the default) they are plain text and this rule forbids
-            every occurrence; under `true` they are math — this rule checks
-            balance and KaTeX compiles them (`math_invalid`).
+            Whether `\(…\)` and `\[…\]` are math at all is
+            `latex_delimiters_syntax`: under `"plain"` (the default) they are
+            plain text and this rule forbids every occurrence; under `"math"`
+            they are math — this rule checks balance and KaTeX compiles them
+            (`math_invalid`).
           - >-
             Most Markdown readers do not render `\(…\)` as math, which is why
-            `latex_math` defaults to `false`.
+            `latex_delimiters_syntax` defaults to `"plain"`.
 
       - name: math_invalid
         rule: render.math-invalid
@@ -303,22 +305,22 @@ sections:
                   single dollars are paired instead, so `$$x$$` is a literal
                   `$`, the math `x`, and another literal `$`
 
-      - name: latex_math
-        kind: bool
-        default: false
+      - name: latex_delimiters_syntax
+        kind: enum
+        default: plain
         notes:
           - >-
             Decides what `\(…\)` and `\[…\]` are for every rule —
             `render.latex-delimiters` and `render.math-invalid` (KaTeX) alike.
             Most Markdown readers do not render `\(…\)` as math, so it defaults
-            to `false`.
+            to `"plain"`.
         allowed:
-          - spelling: false
+          - spelling: plain
             meaning: >-
               `\(…\)` and `\[…\]` are plain text: KaTeX ignores them, and
               `render.latex-delimiters` forbids every real occurrence (write
               `$…$` or `$$…$$` instead)
-          - spelling: true
+          - spelling: math
             meaning: >-
               `\(…\)` and `\[…\]` are math: `render.latex-delimiters` checks
               their balance, and KaTeX compiles every balanced span

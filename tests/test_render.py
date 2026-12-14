@@ -31,9 +31,9 @@ def rules_for(
 
 
 def latex_config(parse: bool) -> Config:
-    """Config with ``latex_math`` set explicitly."""
+    """Config with ``latex_delimiters_syntax`` set explicitly."""
     config = Config()
-    config.render = {"latex_math": parse}
+    config.render = {"latex_delimiters_syntax": "math" if parse else "plain"}
     return config
 
 
@@ -242,12 +242,13 @@ class TestLatexDelimiterModes:
         assert rules_for(tmp_path, R"x\) text" + "\n", config) == [("render.latex-delimiters", 1)]
         assert rules_for(tmp_path, R"\[x" + "\n", config) == [("render.latex-delimiters", 1)]
 
-    def test_an_off_rule_reports_nothing_whatever_latex_math_says(self, tmp_path):
-        # An off rule reports nothing whether latex_math is false (plain text)
-        # or true (math for KaTeX alone).
-        for parse in (False, True):
+    def test_an_off_rule_reports_nothing_whatever_latex_delimiters_syntax_says(self, tmp_path):
+        for syntax in ("plain", "math"):
             config = Config()
-            config.render = {"latex_delimiters": {"enabled": False}, "latex_math": parse}
+            config.render = {
+                "latex_delimiters": {"enabled": False},
+                "latex_delimiters_syntax": syntax,
+            }
             assert rules_for(tmp_path, R"\(x^2 text" + "\n", config) == []
             assert rules_for(tmp_path, R"see \(x\) and \[y\]" + "\n", config) == []
 
@@ -273,13 +274,13 @@ class TestLatexDelimiterModes:
         for parse in (True, False):
             assert rules_for(tmp_path, R"literal \\(paren" + "\n", latex_config(parse)) == []
 
-    def test_per_file_turns_the_rule_back_on_with_latex_math(self, tmp_path):
+    def test_per_file_turns_the_rule_back_on_with_latex_delimiters_syntax(self, tmp_path):
         # Glob spelling matches the absolute temp path (leading * crosses /).
         config = Config()
         config.render = {"latex_delimiters": {"enabled": False}}
         config.per_file = {
             "*docs/*.md": PerFileRules(
-                render={"latex_delimiters": {"enabled": True}, "latex_math": True}
+                render={"latex_delimiters": {"enabled": True}, "latex_delimiters_syntax": "math"}
             )
         }
         doc = write_doc(tmp_path, "docs/a.md", R"\(x^2 text" + "\n")

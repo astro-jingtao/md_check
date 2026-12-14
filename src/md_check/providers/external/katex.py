@@ -5,7 +5,7 @@ verdict. This is the rule ``render.math-invalid``, run for the documents
 whose effective settings turn the rule on. Formulas arrive from the
 document scan (inline ``$…$`` spans, ``$$`` display blocks, ``math``
 fences) plus the balanced ``\\(...\\)``/``\\[...\\]`` spans located on
-prose lines — the latter only under ``latex_math = true``.
+prose lines — the latter only under ``latex_delimiters_syntax = "math"``.
 One shim process handles a whole batch.
 """
 
@@ -94,9 +94,7 @@ def _collect(docs: list[Document], config: Config) -> list[MathItem]:
             for fence in doc.fences
             if fence.info == "math"
         )
-        # latex_math decides what the delimiters are for every rule, whether or
-        # not render.latex-delimiters itself reports on them.
-        if render.latex_math:
+        if render.latex_delimiters_syntax == "math":
             items.extend(_latex_spans(doc))
     return items
 

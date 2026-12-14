@@ -25,7 +25,7 @@ latex_delimiters = true
 math_invalid = true
 mermaid_invalid = true
 dollar_math = { allow_space = false, allow_digits = false, inline_double_dollar = "display" }
-latex_math = false
+latex_delimiters_syntax = "plain"
 
 [global.reference]
 link_missing = true

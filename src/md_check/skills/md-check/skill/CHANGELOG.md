@@ -2,6 +2,8 @@
 
 ## 2026-12-14
 
+- **BREAKING** — `[global.render] latex_math` (`false` | `true`) is renamed to `[global.render] latex_delimiters_syntax` (`"plain"` | `"math"`, default `"plain"`), so a shared syntax setting is no longer a bare boolean next to the layer's rule switches. The configuration map's `[global.render]` row says so.
+
 - **BREAKING** — frontmatter reading is separated from the expected dialect, mirroring `read_encodings` and `encoding_mismatch.expected`: `[global.content] read_frontmatter` (default `["*"]` — `json`, `toml`, then `yaml`, strictest first, or an explicit dialect list tried in order) governs how all three frontmatter rules read a block, replacing `frontmatter_format`; `[global.content] frontmatter_dialect` takes `expected` (default `"*"` — any readable dialect, nothing flagged or rewritten; `yaml` | `toml` | `json` — flags another dialect or wrong delimiters and `mdc format` rewrites it). The configuration map's `[global.content]` row says so.
 
 - Added — a markdownlint tag is a rule pattern everywhere a rule id is: `[global.lint] select` / `ignore`, `[format] not_format` / `would_format`, `[global.lint.severity]` keys, and the `md-check-disable` directives. `whitespace` or `markdownlint.whitespace` names every markdownlint rule carrying the tag (a bare tag is refused when an own rule or a layer carries the same name, naming both); a tag a custom rule declares works the same way once `customRules` loads it. A tag followed by one of its rules in a `severity` table is a normal override; writing the same tag twice warns. The configuration map's `[global.lint]` row says so.

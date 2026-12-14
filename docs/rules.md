@@ -83,7 +83,7 @@ The render layer asks whether a math- and diagram-aware renderer (GitHub is the 
 | `render.fence-unclosed` | a fenced code block whose closing fence never appears | on | — |
 | `render.math-adjacency` | an inline math span `$…$` whose opening `$` directly follows a word character — every math-aware renderer swallows the span into math | on | — |
 | `render.math-delimiters` | an unpaired `$$` display-math delimiter | on | — |
-| `render.latex-delimiters` | LaTeX delimiters `\(…\)` and `\[…\]`: under `latex_math = false` every real occurrence, under `latex_math = true` an unbalanced one | on | — |
+| `render.latex-delimiters` | LaTeX delimiters `\(…\)` and `\[…\]`: under `latex_delimiters_syntax = "plain"` every real occurrence, under `"math"` an unbalanced one | on | — |
 | `render.math-invalid` | a formula KaTeX cannot compile — every `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and `math` fence | on (KaTeX) | — |
 | `render.mermaid-invalid` | a `mermaid` fence Mermaid cannot parse | on (Mermaid) | — |
 
@@ -127,26 +127,26 @@ Reported as: `doc.md:3: error: render.math-delimiters: unpaired $$ display-math 
 
 ### `render.latex-delimiters` — built-in
 
-Handles `\(`/`\[` (and their closers) according to `latex_math` under `[global.render]` — most Markdown readers outside LaTeX-land do not render `\(…\)` as math at all, so a project declares whether the delimiters are math:
+Handles `\(`/`\[` (and their closers) according to `latex_delimiters_syntax` under `[global.render]` — most Markdown readers outside LaTeX-land do not render `\(…\)` as math at all, so a project declares whether the delimiters are math:
 
-- **`latex_math = true`** — `\(…\)` and `\[…\]` are math: a `\)` or `\]` with no matching opener, and a `\(` or `\[` that is never closed, are flagged; balanced spans are compiled by KaTeX (`render.math-invalid`).
-- **`latex_math = false`** (the default) — every real `\(`/`\)`/`\[`/`\]` occurrence is flagged as an error; write `$…$` or `$$…$$` instead.
+- **`latex_delimiters_syntax = "math"`** — `\(…\)` and `\[…\]` are math: a `\)` or `\]` with no matching opener, and a `\(` or `\[` that is never closed, are flagged; balanced spans are compiled by KaTeX (`render.math-invalid`).
+- **`latex_delimiters_syntax = "plain"`** (the default) — every real `\(`/`\)`/`\[`/`\]` occurrence is flagged as an error; write `$…$` or `$$…$$` instead.
 
 ````markdown
 Cost is \(x^2\) here — rendered as literal text by most readers.
 ````
 
-Reported as (under `latex_math = false`): `doc.md:1:5: error: render.latex-delimiters: LaTeX delimiter \( is forbidden (latex_math = false); use $…$ or $$…$$ instead`. Delimiters inside code spans, inline math, and code blocks are never seen; a double backslash (`\\(`) is a literal backslash before a bracket and does not count. `latex_math` decides what the delimiters are for every rule, whether or not `latex_delimiters` itself is on: under `true` KaTeX compiles them, under `false` they are plain text.
+Reported as (under `latex_delimiters_syntax = "plain"`): `doc.md:1:5: error: render.latex-delimiters: LaTeX delimiter \( is forbidden (latex_delimiters_syntax = "plain"); use $…$ or $$…$$ instead`. Delimiters inside code spans, inline math, and code blocks are never seen; a double backslash (`\\(`) is a literal backslash before a bracket and does not count. `latex_delimiters_syntax` decides what the delimiters are for every rule, whether or not `latex_delimiters` itself is on: under `"math"` KaTeX compiles them, under `"plain"` they are plain text.
 
 ```toml
 [global.render]
 latex_delimiters = true   # true (default) | false
-latex_math = false        # false (default: plain text, forbidden) | true (math, balance-checked and compiled)
+latex_delimiters_syntax = "plain"  # "plain" (default: plain text, forbidden) | "math" (math, balance-checked and compiled)
 ```
 
 ### `render.math-invalid` — KaTeX
 
-Compiles every formula in the document with real [KaTeX](https://katex.org/) — inline `$…$`, display `$$…$$`, `\(…\)` and `\[…\]` (while `latex_math = true`), and ` ```math ` fences — and reports KaTeX's own error for each formula that fails to compile.
+Compiles every formula in the document with real [KaTeX](https://katex.org/) — inline `$…$`, display `$$…$$`, `\(…\)` and `\[…\]` (while `latex_delimiters_syntax = "math"`), and ` ```math ` fences — and reports KaTeX's own error for each formula that fails to compile.
 
 ````markdown
 Broken fraction: $\frac{1{$ end
