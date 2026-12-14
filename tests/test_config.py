@@ -2096,6 +2096,36 @@ class TestDuplicateWarnings:
             f"warning: {tmp_path / 'rules.json'}: 'DEFAULT' repeats 'default' — the later entry wins"
         ]
 
+    def test_a_repeated_element_in_a_set_valued_array_option_warns(self, tmp_path):
+        config = load(
+            tmp_path, '[global.markdownlint]\nMD033 = { allowed_elements = ["br", "br"] }\n'
+        )
+        assert config.warnings == [
+            "warning: [global.markdownlint].MD033.allowed_elements: 'br' is listed more than once"
+        ]
+        # An alias keys the same rule, and the extend form is judged on its own list.
+        config = load(
+            tmp_path,
+            '[global.markdownlint]\nno-inline-html = { allowed_elements = { add = ["a", "a"] } }\n',
+        )
+        assert config.warnings == [
+            "warning: [global.markdownlint].no-inline-html.allowed_elements: 'a' is listed more than once"
+        ]
+        # An array option whose element order carries meaning takes repeats.
+        config = load(
+            tmp_path,
+            "[global.markdownlint]\nMD022 = { lines_above = [1, 1, 1] }\n"
+            'MD043 = { headings = ["# A", "# B", "# A"] }\n',
+        )
+        assert config.warnings == []
+        # A file a table extends is judged the same way.
+        ext_warnings = check_markdownlint_table(
+            tmp_path / "rules.json", {"MD044": {"names": ["JavaScript", "JavaScript"]}}, False
+        )
+        assert ext_warnings == [
+            f"warning: {tmp_path / 'rules.json'}.MD044.names: 'JavaScript' is listed more than once"
+        ]
+
     def test_other_list_keys_warn_on_duplicates(self, tmp_path):
         config = load(
             tmp_path,

@@ -2142,17 +2142,35 @@ def _warn_severity_duplicates(where: str, raw: dict, warnings: list[str]) -> Non
 def _warn_markdownlint_duplicates(where: str, table: dict, warnings: list[str]) -> None:
     """Warn when one markdownlint table addresses the same rule (by id, alias,
     or case variant), the same tag (by case variant), or ``default`` twice. A
-    tag next to a rule inside it is intentional and never warns."""
+    tag next to a rule inside it is intentional and never warns. A repeated
+    element inside one set-valued array option of a rule's settings warns;
+    the array options whose element order carries meaning (declared
+    ``markdownlint_positional_options`` in the table) take repeats."""
     seen: dict[tuple[str, str], str] = {}
-    for name in table:
+    for name, value in table.items():
         target = _markdownlint_key_target(name)
-        if target is None:
+        if target is not None:
+            prev = seen.get(target)
+            if prev is None:
+                seen[target] = name
+            else:
+                warnings.append(_markdownlint_duplicate_message(where, target, name, prev))
+        rule = schema.rule_named(name)
+        if rule is None or not isinstance(value, dict):
             continue
-        prev = seen.get(target)
-        if prev is None:
-            seen[target] = name
-            continue
-        warnings.append(_markdownlint_duplicate_message(where, target, name, prev))
+        for option_name, item in value.items():
+            option = rule.option(option_name)
+            if option is None or "array" not in option.types:
+                continue
+            if f"{rule.id}.{option_name}" in schema.MARKDOWNLINT_POSITIONAL_OPTIONS:
+                continue
+            items = item[_ADD] if is_add(item) else item
+            if isinstance(items, list):
+                _warn_duplicates(
+                    f"{where}.{name}.{option_name}",
+                    [(element, repr(element)) for element in items],
+                    warnings,
+                )
 
 
 def _markdownlint_key_target(name: str) -> tuple[str, str] | None:

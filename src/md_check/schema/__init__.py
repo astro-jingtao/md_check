@@ -46,6 +46,7 @@ __all__ = [
     "MARKDOWNLINT_FIX_OFF",
     "MARKDOWNLINT_LAYER",
     "MARKDOWNLINT_NAMES",
+    "MARKDOWNLINT_POSITIONAL_OPTIONS",
     "MARKDOWNLINT_RULES",
     "MARKDOWNLINT_TAGS",
     "MARKDOWNLINT_TAGS_BY_NAME",
@@ -504,16 +505,21 @@ _KEY_FIELDS = (
 def _load_own() -> tuple[dict[str, Section], tuple[str, ...], tuple[str, ...], frozenset[str]]:
     """The table's own part, read from its data file: the sections, the
     layers, md-check's own rule ids (the rule keys of the sections, in the
-    file's order), and the fixable markdownlint rules left off by default in
-    ``mdc format`` until ``would_format`` names them. A rule id whose layer is
-    not listed, or one two keys configure, is a hand edit to name."""
+    file's order), the fixable markdownlint rules left off by default in
+    ``mdc format`` until ``would_format`` names them, and the markdownlint
+    array options whose element order carries meaning. A rule id whose layer
+    is not listed, or one two keys configure, is a hand edit to name."""
     raw = _read_table(KEYS_FILE)
-    unknown = sorted(set(raw) - {"sections", "shared", "layers", "markdownlint_fix_off"})
+    tables = {
+        "sections",
+        "shared",
+        "layers",
+        "markdownlint_fix_off",
+        "markdownlint_positional_options",
+    }
+    unknown = sorted(set(raw) - tables)
     if unknown:
-        msg = (
-            f"{KEYS_FILE}: unknown tables {unknown} "
-            "(allowed: layers, markdownlint_fix_off, sections, shared)"
-        )
+        msg = f"{KEYS_FILE}: unknown tables {unknown} (allowed: {', '.join(sorted(tables))})"
         raise ValueError(msg)
     shared = {
         name: _load_values(
@@ -523,10 +529,8 @@ def _load_own() -> tuple[dict[str, Section], tuple[str, ...], tuple[str, ...], f
     }
     sections = [_load_section(row, shared) for row in raw["sections"]]
     layers = tuple(raw.get("layers", ()))
-    fix_off_raw = raw.get("markdownlint_fix_off", [])
-    if not isinstance(fix_off_raw, list) or not all(isinstance(r, str) for r in fix_off_raw):
-        msg = f"{KEYS_FILE}: markdownlint_fix_off: must be a list of strings"
-        raise ValueError(msg)
+    fix_off_raw = _string_list(raw, "markdownlint_fix_off")
+    positional_raw = _string_list(raw, "markdownlint_positional_options")
     rules: list[str] = []
     for section in sections:
         for key in section.keys:
@@ -547,10 +551,20 @@ def _load_own() -> tuple[dict[str, Section], tuple[str, ...], tuple[str, ...], f
         layers,
         tuple(rules),
         frozenset(fix_off_raw),
+        frozenset(positional_raw),
     )
 
 
-SECTIONS, LAYERS, OWN_RULES, MARKDOWNLINT_FIX_OFF = _load_own()
+def _string_list(raw: dict, table: str) -> list[str]:
+    """One top-level table of the own part that is a list of strings."""
+    value = raw.get(table, [])
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        msg = f"{KEYS_FILE}: {table}: must be a list of strings"
+        raise ValueError(msg)
+    return value
+
+
+SECTIONS, LAYERS, OWN_RULES, MARKDOWNLINT_FIX_OFF, MARKDOWNLINT_POSITIONAL_OPTIONS = _load_own()
 
 #: md-check's own rule ids by layer, in the data file's order.
 OWN_RULES_BY_LAYER: dict[str, tuple[str, ...]] = {
@@ -704,6 +718,23 @@ def _check_markdownlint_fix_off(fix_off: frozenset[str], rules: dict[str, Rule])
 
 
 _check_markdownlint_fix_off(MARKDOWNLINT_FIX_OFF, MARKDOWNLINT_RULES)
+
+
+def _check_markdownlint_positional_options(
+    positional: frozenset[str], rules: dict[str, Rule]
+) -> None:
+    """Every entry in ``markdownlint_positional_options`` must name an array
+    option of a markdownlint rule, as ``MD022.lines_above``."""
+    for entry in sorted(positional):
+        rule_id, _, option_name = entry.partition(".")
+        rule = rules.get(rule_id)
+        option = rule.option(option_name) if rule is not None else None
+        if option is None or "array" not in option.types:
+            msg = f"{KEYS_FILE}: markdownlint_positional_options: {entry!r} names no markdownlint array option"
+            raise ValueError(msg)
+
+
+_check_markdownlint_positional_options(MARKDOWNLINT_POSITIONAL_OPTIONS, MARKDOWNLINT_RULES)
 
 #: Every key a markdownlint table accepts for a rule's setting, as the
 #: library spells it: the rule ids, their aliases, and the tags.

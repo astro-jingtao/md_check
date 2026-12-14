@@ -34,12 +34,17 @@
 # whose layer is not listed, is an error at import. `markdownlint_fix_off`
 # lists the fixable markdownlint rules whose fixers rewrite content by design
 # and stay off in `mdc format` until `[format] would_format` names them.
+# `markdownlint_positional_options` lists the markdownlint array options whose
+# element order carries meaning, where a repeated element is legitimate; a
+# repeated element in every other array option warns. Review the list at each
+# markdownlint pin bump: tests fail until every new array option is classified.
 #
 # A key may not repeat anywhere in this file: the loader refuses it, where a
 # plain YAML loader would keep the last one silently.
 
 layers: [render, reference, markdownlint, content]
 markdownlint_fix_off: [MD010, MD014, MD044]
+markdownlint_positional_options: [MD022.lines_above, MD022.lines_below, MD043.headings]
 
 shared:
   rule-patterns:

@@ -241,6 +241,40 @@ class TestExportedPart:
         with pytest.raises(ValueError, match="carries no fixer"):
             schema._check_markdownlint_fix_off(frozenset({"MD001"}), schema.MARKDOWNLINT_RULES)
 
+    def test_positional_options_must_name_array_options(self):
+        rules = schema.MARKDOWNLINT_RULES
+        for entry in ("MD999.lines_above", "MD022.nope", "MD013.line_length"):
+            with pytest.raises(ValueError, match="names no markdownlint array option"):
+                schema._check_markdownlint_positional_options(frozenset({entry}), rules)
+        schema._check_markdownlint_positional_options(frozenset({"MD022.lines_above"}), rules)
+
+    def test_every_array_option_is_classified_positional_or_set_valued(self):
+        # A markdownlint pin bump that adds an array option fails here until
+        # it is classified: positional (a repeated element is legitimate, the
+        # exclusion list of keys.yaml) or set-valued (a repeated element warns).
+        arrays = {
+            f"{rule.id}.{option.name}"
+            for rule in schema.MARKDOWNLINT_RULES.values()
+            for option in rule.options
+            if "array" in option.types
+        }
+        set_valued = {
+            "MD010.ignore_code_languages",
+            "MD033.allowed_elements",
+            "MD033.table_allowed_elements",
+            "MD040.allowed_languages",
+            "MD044.names",
+            "MD052.ignored_labels",
+            "MD053.ignored_definitions",
+            "MD059.prohibited_texts",
+        }
+        assert {
+            "MD022.lines_above",
+            "MD022.lines_below",
+            "MD043.headings",
+        } == schema.MARKDOWNLINT_POSITIONAL_OPTIONS
+        assert arrays == set_valued | schema.MARKDOWNLINT_POSITIONAL_OPTIONS
+
     def test_missing_or_non_boolean_fixable_in_exported_table_is_rejected(self):
         with pytest.raises(ValueError, match=r"fixable: must be a boolean, not missing"):
             schema._load_rule({"id": "MD001", "description": "x"}, {})
