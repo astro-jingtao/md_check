@@ -125,7 +125,9 @@ class TestDefaultsFile:
             for key in section.keys:
                 line = f"{key.name} = {schema.toml_literal(schema.written_default(key))}\n"
                 assert line in lines, f"{where}.{key.name} is not written in the file"
-                (tmp_path / ".md-check.toml").write_text(f"[{where}]\n{line}", encoding="utf-8")
+                (tmp_path / ".md-check.toml").write_text(
+                    f"[{where}]\n{line}", encoding="utf-8", newline="\n"
+                )
                 assert settings(load_config(tmp_path / ".md-check.toml")) == settings(Config()), (
                     f"{where}.{key.name}"
                 )

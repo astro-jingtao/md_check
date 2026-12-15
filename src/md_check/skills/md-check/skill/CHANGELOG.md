@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-15
+
+- **BREAKING** — the storage conventions take a real value only: `"*"` is gone from `encoding_mismatch.expected` and `line_ending_mismatch.expected`, and the defaults are `"utf-8"` and `"lf"` — every project now checks its files are UTF-8 with LF line endings, a mixed file included, unless it declares another convention. A project with no storage convention switches the rules off (`encoding_mismatch = false`, `line_ending_mismatch = false`): nothing is checked and `mdc format` stores each file as it was read. Under `line_ending_mismatch.expected = "git"`, where git converts nothing (nothing configured, a file marked `-text`, or a file outside any repository) the rule is off for that file — any line ending is accepted, a mixed one included. Workflow step 4, the configuration map's `[global.content]` row, and the facts say so.
+
 ## 2026-12-14
 
 - Added — a repeated element inside a set-valued array option of a markdownlint rule warns (`[global.markdownlint] MD033 = { allowed_elements = ["br", "br"] }` → `'br' is listed more than once`), in the configuration file and in the files a table `extends` alike; the three array options whose element order carries meaning (`MD022.lines_above`, `MD022.lines_below`, `MD043.headings`) take repeats.

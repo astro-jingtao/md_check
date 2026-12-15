@@ -23,6 +23,13 @@ ignore = ["markdownlint"]
 url_unreachable = false
 """
 
+#: Tools off and the storage rules off, ``[global.content]`` left open: the
+#: baseline of tests about reading a file stored another way than the
+#: project's convention, where a storage finding would be noise.
+NO_CONVENTION = (
+    TOOLS_OFF + "[global.content]\nencoding_mismatch = false\nline_ending_mismatch = false\n"
+)
+
 #: Same tools off, with [global.lint] as the last open table — tests that
 #: add lint keys append them there without redefining a TOML table.
 TOOLS_OFF_LINT_LAST = """
@@ -41,9 +48,9 @@ ignore = ["markdownlint"]
 def run(tmp_path, capsys, doc_text: str, extra_args: list[str] | None = None) -> tuple[int, str]:
     """Run mdc over one temp document; return (exit_code, stdout)."""
     doc = tmp_path / "doc.md"
-    doc.write_text(doc_text, encoding="utf-8")
+    doc.write_text(doc_text, encoding="utf-8", newline="\n")
     config = tmp_path / "test.toml"
-    config.write_text(TOOLS_OFF, encoding="utf-8")
+    config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
     code = main([*(extra_args or []), "--config", str(config), str(doc)])
     captured = capsys.readouterr()
     return code, captured.out
@@ -71,7 +78,7 @@ class TestFileEncodings:
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"\xff\xfe" + "# 标题\n\n[missing](gone.md)\n".encode("utf-16-le"))
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(NO_CONVENTION, encoding="utf-8", newline="\n")
         code = main(["--json", "--config", str(config), str(doc)])
         findings = json.loads(capsys.readouterr().out)["findings"]
         assert code == 1
@@ -84,7 +91,7 @@ class TestFileEncodings:
         doc = tmp_path / "doc.md"
         doc.write_bytes(data)
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(NO_CONVENTION, encoding="utf-8", newline="\n")
         code = main(["--config", str(config), str(doc)])
         captured = capsys.readouterr()
         return code, captured.out, captured.err
@@ -107,7 +114,7 @@ class TestFileEncodings:
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"# T\n\n[missing](gone.md)\n" + "中文".encode("gbk") + b"\n")
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(NO_CONVENTION, encoding="utf-8", newline="\n")
         code = main(["--json", "--config", str(config), str(doc)])
         captured = capsys.readouterr()
         payload = json.loads(captured.out)
@@ -135,7 +142,7 @@ class TestFileEncodings:
         doc.write_bytes("# 标题\n\n[missing](gone.md)\n".encode("gbk"))
         config = tmp_path / "test.toml"
         config.write_text(
-            TOOLS_OFF + '[global.content]\nread_encodings = ["utf-8", "gbk"]\n', encoding="utf-8"
+            NO_CONVENTION + 'read_encodings = ["utf-8", "gbk"]\n', encoding="utf-8", newline="\n"
         )
         code = main(["--json", "--config", str(config), str(doc)])
         captured = capsys.readouterr()
@@ -150,15 +157,17 @@ class TestFileEncodings:
         target = tmp_path / "target.md"
         target.write_bytes("# 标题\n\n正文\n".encode("gbk"))
         doc = tmp_path / "doc.md"
-        doc.write_text("[x](target.md#标题)\n", encoding="utf-8")
+        doc.write_text("[x](target.md#标题)\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(NO_CONVENTION, encoding="utf-8", newline="\n")
         code = main(["--json", "--config", str(config), str(doc)])
         payload = json.loads(capsys.readouterr().out)
         assert code == 0
         assert [f["rule"] for f in payload["findings"]] == ["reference.anchor-missing"]
         config.write_text(
-            TOOLS_OFF + '[global.content]\nread_encodings = ["utf-8", "gbk"]\n', encoding="utf-8"
+            TOOLS_OFF + '[global.content]\nread_encodings = ["utf-8", "gbk"]\n',
+            encoding="utf-8",
+            newline="\n",
         )
         code = main(["--json", "--config", str(config), str(doc)])
         payload = json.loads(capsys.readouterr().out)
@@ -176,7 +185,7 @@ class TestStorageConventions:
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"\xff\xfe" + "# T\r\n".encode("utf-16-le"))
         config = tmp_path / "test.toml"
-        config.write_text(CONVENTIONS, encoding="utf-8")
+        config.write_text(CONVENTIONS, encoding="utf-8", newline="\n")
         code = main(["--json", "--config", str(config), str(doc)])
         payload = json.loads(capsys.readouterr().out)
         assert code == 0  # a convention mismatch is a warning by default
@@ -200,6 +209,7 @@ class TestStorageConventions:
         config.write_text(
             CONVENTIONS + '[global.lint.severity]\n"content.line-ending-mismatch" = "error"\n',
             encoding="utf-8",
+            newline="\n",
         )
         assert main(["--config", str(config), str(doc)]) == 1
 
@@ -217,18 +227,18 @@ class TestLayers:
 
     def test_unknown_layer_is_config_error(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n", encoding="utf-8")
+        doc.write_text("# T\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
         code = main(["--layers", "render,stylez", "--config", str(config), str(doc)])
         assert code == 2
         assert "stylez" in capsys.readouterr().err
 
     def test_an_unknown_layer_names_the_nearest_one(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n", encoding="utf-8")
+        doc.write_text("# T\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
         code = main(["--layers", "Render", "--config", str(config), str(doc)])
         assert code == 2
         assert (
@@ -247,11 +257,12 @@ class TestLayers:
 
     def test_no_content_skips_forbidden_word(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n\nTODO text\n", encoding="utf-8")
+        doc.write_text("# T\n\nTODO text\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
         config.write_text(
             TOOLS_OFF + '[global.content]\nforbidden_word = { ban = ["TODO"] }\n',
             encoding="utf-8",
+            newline="\n",
         )
         code = main(["--no-content", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
@@ -273,11 +284,12 @@ class TestJsonReport:
 class TestSeverityOverride:
     def test_rule_override_applies(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
-        doc.write_text("# A\n\n[x](#nope)\n", encoding="utf-8")
+        doc.write_text("# A\n\n[x](#nope)\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
         config.write_text(
             TOOLS_OFF + '[global.lint.severity]\n"reference.anchor-missing" = "error"\n',
             encoding="utf-8",
+            newline="\n",
         )
         code = main(["--config", str(config), str(doc)])
         assert code == 1
@@ -285,13 +297,14 @@ class TestSeverityOverride:
 
     def test_rule_ignore_disables_builtin_check(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n\n```\nunclosed\n", encoding="utf-8")
+        doc.write_text("# T\n\n```\nunclosed\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
         config.write_text(
             TOOLS_OFF_LINT_LAST.replace(
                 'ignore = ["markdownlint"]', 'ignore = ["markdownlint", "render.fence-unclosed"]'
             ),
             encoding="utf-8",
+            newline="\n",
         )
         code = main(["--config", str(config), str(doc)])
         out = capsys.readouterr().out
@@ -303,9 +316,13 @@ class TestSeverityOverride:
 class TestLintSelection:
     def test_select_narrows_to_one_layer(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n\n[missing](gone.md)\n\n```\nunclosed\n", encoding="utf-8")
+        doc.write_text(
+            "# T\n\n[missing](gone.md)\n\n```\nunclosed\n", encoding="utf-8", newline="\n"
+        )
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF_LINT_LAST + '\nselect = ["render"]\n', encoding="utf-8")
+        config.write_text(
+            TOOLS_OFF_LINT_LAST + '\nselect = ["render"]\n', encoding="utf-8", newline="\n"
+        )
         code = main(["--config", str(config), str(doc)])
         out = capsys.readouterr().out
         assert code == 1
@@ -316,16 +333,18 @@ class TestLintSelection:
 class TestPerFileRules:
     def test_per_file_ignore_replaces_or_extends_the_global_list(self, tmp_path, capsys):
         loud = tmp_path / "loud.md"
-        loud.write_text("# T\n\n```\nunclosed\n", encoding="utf-8")
+        loud.write_text("# T\n\n```\nunclosed\n", encoding="utf-8", newline="\n")
         legacy = tmp_path / "legacy.md"
-        legacy.write_text("# T\n\n```\nunclosed\n", encoding="utf-8")
+        legacy.write_text("# T\n\n```\nunclosed\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
         for written, legacy_findings in (
             ('ignore = ["render.fence-unclosed"]', True),
             ('ignore = { add = ["render.fence-unclosed"] }', False),
         ):
             config.write_text(
-                TOOLS_OFF + f'\n[per-file."*legacy.md".lint]\n{written}\n', encoding="utf-8"
+                TOOLS_OFF + f'\n[per-file."*legacy.md".lint]\n{written}\n',
+                encoding="utf-8",
+                newline="\n",
             )
             code = main(["--config", str(config), str(loud), str(legacy)])
             out = capsys.readouterr().out
@@ -343,13 +362,14 @@ class TestPerFileRules:
 
     def test_per_file_content_required_title(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
-        doc.write_text("# Guide\n", encoding="utf-8")
+        doc.write_text("# Guide\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
         config.write_text(
             TOOLS_OFF
             + '\n[per-file."*doc.md".content]\n'
             + 'required_title = { headings = [{ title = "Usage" }] }\n',
             encoding="utf-8",
+            newline="\n",
         )
         code = main(["--config", str(config), str(doc)])
         out = capsys.readouterr().out
@@ -359,12 +379,13 @@ class TestPerFileRules:
 
     def test_config_warnings_reach_stderr_and_json_messages(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n", encoding="utf-8")
+        doc.write_text("# T\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
         config.write_text(
             TOOLS_OFF
             + '\n[global.lint.severity]\n"markdownlint.MD013" = "error"\n"MD013" = "warn"\n',
             encoding="utf-8",
+            newline="\n",
         )
         code = main(["check", "--json", "--config", str(config), str(doc)])
         captured = capsys.readouterr()
@@ -394,6 +415,7 @@ class TestPerFileRules:
             + "\n[global.content]\nline_ending_mismatch = false\n"
             + '[per-file."*docs/*.md".content]\nline_ending_mismatch = { expected = "lf" }\n',
             encoding="utf-8",
+            newline="\n",
         )
         expected = (
             'warning: [per-file."*docs/*.md".content]: line_ending_mismatch is given options '
@@ -424,7 +446,7 @@ class TestNoDegradationContract:
     def test_markdownlint_missing_without_download_exits_two(self, tmp_path, capsys, monkeypatch):
         monkeypatch.setenv("MD_CHECK_CACHE", str(tmp_path / "empty-cache"))
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n", encoding="utf-8")
+        doc.write_text("# T\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
         config.write_text(
             """
@@ -435,6 +457,7 @@ mermaid_invalid = false
 url_unreachable = false
 """,
             encoding="utf-8",
+            newline="\n",
         )
         code = main(["--no-runtime-download", "--config", str(config), str(doc)])
         captured = capsys.readouterr()
@@ -453,7 +476,9 @@ class TestUsageErrors:
 
     def test_bad_config_exits_two(self, tmp_path, capsys):
         config = tmp_path / "broken.toml"
-        config.write_text("[global.render]\nmath_invalid = 'nope'\n", encoding="utf-8")
+        config.write_text(
+            "[global.render]\nmath_invalid = 'nope'\n", encoding="utf-8", newline="\n"
+        )
         code = main(["--config", str(config), str(tmp_path)])
         assert code == 2
         assert "config error" in capsys.readouterr().err

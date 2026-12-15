@@ -85,13 +85,6 @@ GLOBAL_SECTION_NAMES = frozenset(
     path for path, section in SECTIONS.items() if not section.top_level and "." not in path
 )
 
-#: The any-value of the storage conventions ``encoding_mismatch.expected``
-#: and ``line_ending_mismatch.expected`` under ``[global.content]``: every
-#: encoding or line ending is accepted, no convention is checked, and each
-#: file keeps what it was read with. It is the default — an absent option is
-#: this value.
-ANY_VALUE = schema.ANY
-
 #: Keys of the markdownlint section that load code or files for the whole run
 #: instead of configuring a rule: md-check resolves their paths against the
 #: .md-check.toml directory and hands them to the library as its own
@@ -1588,13 +1581,11 @@ def _parse_required_titles(
 
 
 def _parse_encoding(path: Path, table: dict, section: Section, key: Key, where: str) -> str:
-    """One encoding value as configuration accepts it: :data:`ANY_VALUE`
-    or a text encoding's canonical name (:func:`md_check.document.storage.encoding_name`)."""
+    """One encoding value as configuration accepts it: a text encoding's
+    canonical name (:func:`md_check.document.storage.encoding_name`)."""
     value = table[key.name]
     if not isinstance(value, str):
         raise ConfigError(f"{path}: {where}.{key.name} must be a string")
-    if value == ANY_VALUE:
-        return value
     try:
         return encoding_name(value, mark_allowed=True)
     except ValueError as err:

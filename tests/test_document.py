@@ -975,44 +975,44 @@ class TestDollarMath:
 class TestDiscover:
     def test_directory_recursion_and_dedup(self, tmp_path):
         (tmp_path / "docs").mkdir()
-        (tmp_path / "docs" / "a.md").write_text("a", encoding="utf-8")
-        (tmp_path / "b.md").write_text("b", encoding="utf-8")
+        (tmp_path / "docs" / "a.md").write_text("a", encoding="utf-8", newline="\n")
+        (tmp_path / "b.md").write_text("b", encoding="utf-8", newline="\n")
         (tmp_path / "node_modules").mkdir()
-        (tmp_path / "node_modules" / "skipped.md").write_text("s", encoding="utf-8")
-        (tmp_path / "c.txt").write_text("not markdown", encoding="utf-8")
+        (tmp_path / "node_modules" / "skipped.md").write_text("s", encoding="utf-8", newline="\n")
+        (tmp_path / "c.txt").write_text("not markdown", encoding="utf-8", newline="\n")
         found = discover([tmp_path, tmp_path / "b.md"])
         assert {p.name for p in found} == {"a.md", "b.md"}
 
     def test_hidden_directories_skipped(self, tmp_path):
         (tmp_path / ".claude").mkdir()
-        (tmp_path / ".claude" / "plan.md").write_text("p", encoding="utf-8")
+        (tmp_path / ".claude" / "plan.md").write_text("p", encoding="utf-8", newline="\n")
         (tmp_path / ".git").mkdir()
-        (tmp_path / ".git" / "msg.md").write_text("g", encoding="utf-8")
-        (tmp_path / "real.md").write_text("r", encoding="utf-8")
+        (tmp_path / ".git" / "msg.md").write_text("g", encoding="utf-8", newline="\n")
+        (tmp_path / "real.md").write_text("r", encoding="utf-8", newline="\n")
         assert [p.name for p in discover([tmp_path])] == ["real.md"]
 
     def test_explicit_file_in_hidden_dir_still_checked(self, tmp_path):
         hidden = tmp_path / ".claude" / "plan.md"
         hidden.parent.mkdir()
-        hidden.write_text("p", encoding="utf-8")
+        hidden.write_text("p", encoding="utf-8", newline="\n")
         assert [p.name for p in discover([hidden])] == ["plan.md"]
 
     def test_exclude_patterns_filter_discovery(self, tmp_path):
         (tmp_path / "inbox").mkdir()
-        (tmp_path / "inbox" / "notes.md").write_text("n", encoding="utf-8")
+        (tmp_path / "inbox" / "notes.md").write_text("n", encoding="utf-8", newline="\n")
         (tmp_path / "docs").mkdir()
-        (tmp_path / "docs" / "guide.md").write_text("g", encoding="utf-8")
+        (tmp_path / "docs" / "guide.md").write_text("g", encoding="utf-8", newline="\n")
         found = discover([tmp_path], exclude=["inbox"])
         assert [p.name for p in found] == ["guide.md"]
 
     def test_exclude_glob_over_path(self, tmp_path):
         (tmp_path / "drafts").mkdir()
-        (tmp_path / "drafts" / "wip.md").write_text("w", encoding="utf-8")
+        (tmp_path / "drafts" / "wip.md").write_text("w", encoding="utf-8", newline="\n")
         assert discover([tmp_path], exclude=["drafts/*.md"]) == []
 
     def test_exclude_does_not_drop_explicit_files(self, tmp_path):
         doc = tmp_path / "notes.md"
-        doc.write_text("n", encoding="utf-8")
+        doc.write_text("n", encoding="utf-8", newline="\n")
         assert [p.name for p in discover([doc], exclude=["notes.md"])] == ["notes.md"]
 
     def test_missing_path_raises(self, tmp_path):

@@ -45,8 +45,8 @@ frontmatter_invalid = true
 frontmatter_dialect = { enabled = true, expected = "yaml" }
 frontmatter_missing_key = { enabled = true, required = [] }
 required_title = { enabled = true, headings = [] }
-encoding_mismatch = { enabled = true, expected = "*" }
-line_ending_mismatch = { enabled = true, expected = "*" }
+encoding_mismatch = { enabled = true, expected = "utf-8" }
+line_ending_mismatch = { enabled = true, expected = "lf" }
 read_frontmatter = ["json", "toml", "yaml"]
 read_encodings = ["utf-8"]
 

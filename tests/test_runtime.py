@@ -30,7 +30,7 @@ def populate_fake_cache(root: Path, tool_id: str) -> None:
     """Fake an installed tool: node_modules dir plus matching metadata."""
     pkg = package_dir(root, tool_id) / "node_modules"
     pkg.mkdir(parents=True, exist_ok=True)
-    (pkg / ".marker").write_text("x", encoding="utf-8")
+    (pkg / ".marker").write_text("x", encoding="utf-8", newline="\n")
     save_metadata(root, {tool_id: {"packages": list(TOOLS[tool_id].packages)}})
 
 
@@ -51,7 +51,7 @@ class TestIsReady:
 
     def test_corrupt_metadata_not_ready(self, tmp_path):
         populate_fake_cache(tmp_path, "katex")
-        (tmp_path / "metadata.json").write_text("{broken", encoding="utf-8")
+        (tmp_path / "metadata.json").write_text("{broken", encoding="utf-8", newline="\n")
         assert not is_ready(tmp_path, "katex")
 
 

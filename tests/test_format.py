@@ -35,13 +35,21 @@ ignore = ["markdownlint"]
 not_format = ["markdownlint"]
 """
 
+#: The storage rules switched off, for an open ``[global.content]`` table:
+#: format then writes a file back the way it was read.
+STORAGE_OFF = "encoding_mismatch = false\nline_ending_mismatch = false\n"
+
+#: Tools off and no storage convention: the baseline of the write-mode tests,
+#: which write CRLF, marked, and wide-encoded files on purpose.
+KEEP_STORAGE = TOOLS_OFF + "[global.content]\n" + STORAGE_OFF
+
 
 def run(tmp_path, capsys, doc_text: str, extra_args: list[str] | None = None):
     """Run `mdc format` over one temp document; return (code, out, err)."""
     doc = tmp_path / "doc.md"
-    doc.write_text(doc_text, encoding="utf-8")
+    doc.write_text(doc_text, encoding="utf-8", newline="\n")
     config = tmp_path / "test.toml"
-    config.write_text(TOOLS_OFF, encoding="utf-8")
+    config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
     code = main(["format", *(extra_args or []), "--config", str(config), str(doc)])
     captured = capsys.readouterr()
     return code, captured.out, captured.err
@@ -84,7 +92,7 @@ class TestWriteMode:
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"# T\r\n\r\nbody\r\n")
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(KEEP_STORAGE, encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         assert code == 0
         assert doc.read_bytes() == b"# T\r\n\r\nbody\r\n<formatted>\r\n"
@@ -93,7 +101,7 @@ class TestWriteMode:
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"\xef\xbb\xbf" + "中文a\n".encode())
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(KEEP_STORAGE, encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         capsys.readouterr()
         assert code == 0
@@ -104,7 +112,9 @@ class TestWriteMode:
         doc.write_bytes(b"\xef\xbb\xbf" + b'+++\ntitle = "T"\n+++\n\none\ntwo\n')
         config = tmp_path / "test.toml"
         config.write_text(
-            PARAGRAPHS_ON + 'frontmatter_dialect = { expected = "yaml" }\n', encoding="utf-8"
+            PARAGRAPHS_ON + 'frontmatter_dialect = { expected = "yaml" }\n' + STORAGE_OFF,
+            encoding="utf-8",
+            newline="\n",
         )
         code = main(["format", "--config", str(config), str(doc)])
         capsys.readouterr()
@@ -115,7 +125,7 @@ class TestWriteMode:
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"\xef\xbb\xbf" + "中文a\r\n中文b\r\n".encode())
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(KEEP_STORAGE, encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         capsys.readouterr()
         assert code == 0
@@ -134,7 +144,7 @@ class TestWriteMode:
         doc = tmp_path / "doc.md"
         doc.write_bytes(bom + "中文a\r\n".encode(codec))
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(KEEP_STORAGE, encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         capsys.readouterr()
         assert code == 0
@@ -145,7 +155,7 @@ class TestWriteMode:
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"# T\r\rbody\r")
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(KEEP_STORAGE, encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         assert code == 0
         assert doc.read_bytes() == b"# T\r\rbody\r<formatted>\r"
@@ -157,7 +167,7 @@ class TestWriteMode:
         doc = tmp_path / "doc.md"
         doc.write_bytes(original)
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         captured = capsys.readouterr()
         assert code == 0
@@ -174,7 +184,7 @@ class TestWriteMode:
         doc = tmp_path / "doc.md"
         doc.write_bytes(original)
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
         code = main(["format", "--check", "--config", str(config), str(doc)])
         captured = capsys.readouterr()
         assert code == 0
@@ -190,7 +200,7 @@ class TestWriteMode:
         doc = tmp_path / "doc.md"
         doc.write_bytes(original)
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         assert code == 0
         assert "left" in capsys.readouterr().err
@@ -201,18 +211,18 @@ class TestWriteMode:
         doc = tmp_path / "doc.md"
         doc.write_bytes(original)
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(KEEP_STORAGE, encoding="utf-8", newline="\n")
         code = main(["format", "--check", "--config", str(config), str(doc)])
         assert code == 0
         assert capsys.readouterr().out == ""
         assert doc.read_bytes() == original
 
-    def format_bytes(self, tmp_path, capsys, data: bytes, config_text: str = TOOLS_OFF):
+    def format_bytes(self, tmp_path, capsys, data: bytes, config_text: str = KEEP_STORAGE):
         """Run format over one file's bytes; return (code, stdout, stderr, bytes after)."""
         doc = tmp_path / "doc.md"
         doc.write_bytes(data)
         config = tmp_path / "test.toml"
-        config.write_text(config_text, encoding="utf-8")
+        config.write_text(config_text, encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         captured = capsys.readouterr()
         return code, captured.out, captured.err, doc.read_bytes()
@@ -220,21 +230,23 @@ class TestWriteMode:
     def test_mixed_line_endings_write_back_as_crlf(self, tmp_path, capsys):
         # Any CRLF in the file spells CRLF for the whole write-back.
         code, _, _, after = self.format_bytes(
-            tmp_path, capsys, b"one\r\ntwo\nthree\r\n", PARAGRAPHS_ON
+            tmp_path, capsys, b"one\r\ntwo\nthree\r\n", PARAGRAPHS_ON + STORAGE_OFF
         )
         assert (code, after) == (0, b"one two three\r\n")
 
     def test_lone_cr_among_lf_lines_writes_back_as_lf(self, tmp_path, capsys):
         # A stray CR among LF lines is the line ending CommonMark takes it
         # for; the file's own style is LF, and the write-back spells LF.
-        code, _, _, after = self.format_bytes(tmp_path, capsys, b"one\rtwo\nthree\n", PARAGRAPHS_ON)
+        code, _, _, after = self.format_bytes(
+            tmp_path, capsys, b"one\rtwo\nthree\n", PARAGRAPHS_ON + STORAGE_OFF
+        )
         assert (code, after) == (0, b"one two three\n")
 
     def test_utf16be_with_cr_only_line_endings_through_every_formatter(self, tmp_path, capsys):
         # Frontmatter repair, paragraph join, and CJK spacing all rewrite
         # the decoded text; the file stays UTF-16BE with CR line endings.
         original = b"\xfe\xff" + '+++\rtitle = "T"\r+++\r\r中文a\r\rone\rtwo\r'.encode("utf-16-be")
-        cfg = PARAGRAPHS_ON + 'frontmatter_dialect = { expected = "yaml" }\n'
+        cfg = PARAGRAPHS_ON + 'frontmatter_dialect = { expected = "yaml" }\n' + STORAGE_OFF
         code, _, _, after = self.format_bytes(tmp_path, capsys, original, cfg)
         expected = b"\xfe\xff" + "---\rtitle: T\r---\r\r中文 a\r\rone two\r".encode("utf-16-be")
         assert (code, after) == (0, expected)
@@ -273,7 +285,7 @@ class TestWriteMode:
         original = b"\xff\xfe" + "中文a\r\n".encode("utf-16-le")
         doc.write_bytes(original)
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(KEEP_STORAGE, encoding="utf-8", newline="\n")
         code = main(["format", "--check", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
         assert code == 1
@@ -295,8 +307,15 @@ class TestStorageConventions:
         TOOLS_OFF
         + '[global.content]\nencoding_mismatch = { expected = "utf-8" }\nline_ending_mismatch = { expected = "lf" }\n'
     )
-    UTF16_BOM = TOOLS_OFF + '[global.content]\nencoding_mismatch = { expected = "utf-16-le-bom" }\n'
-    UTF16 = TOOLS_OFF + '[global.content]\nencoding_mismatch = { expected = "utf-16-le" }\n'
+    # Only an encoding is declared: the line ending stays the file's own.
+    UTF16_BOM = (
+        TOOLS_OFF
+        + '[global.content]\nencoding_mismatch = { expected = "utf-16-le-bom" }\nline_ending_mismatch = false\n'
+    )
+    UTF16 = (
+        TOOLS_OFF
+        + '[global.content]\nencoding_mismatch = { expected = "utf-16-le" }\nline_ending_mismatch = false\n'
+    )
     CRLF = TOOLS_OFF + '[global.content]\nline_ending_mismatch = { expected = "crlf" }\n'
     GBK_READ = '[global.content]\nread_encodings = ["utf-8", "gbk"]\n'
 
@@ -307,7 +326,7 @@ class TestStorageConventions:
         doc = tmp_path / "doc.md"
         doc.write_bytes(data)
         config = tmp_path / "test.toml"
-        config.write_text(config_text, encoding="utf-8")
+        config.write_text(config_text, encoding="utf-8", newline="\n")
         code = main(["format", *extra_args, "--config", str(config), str(doc)])
         captured = capsys.readouterr()
         return code, captured.out, captured.err, doc.read_bytes()
@@ -335,14 +354,20 @@ class TestStorageConventions:
 
     def test_marked_utf8_file_conforms_to_utf8_bom_and_is_untouched(self, tmp_path, capsys):
         data = b"\xef\xbb\xbf# T\r\n"
-        config = TOOLS_OFF + '[global.content]\nencoding_mismatch = { expected = "utf-8-bom" }\n'
+        config = (
+            TOOLS_OFF
+            + '[global.content]\nencoding_mismatch = { expected = "utf-8-bom" }\nline_ending_mismatch = false\n'
+        )
         code, _, err, after = self.format_bytes(tmp_path, capsys, data, config)
         assert (code, err, after) == (0, "", data)
 
     def test_ascii_file_under_an_ascii_superset_convention_is_not_rewritten(self, tmp_path, capsys):
         # Pure ASCII is the same bytes in gbk as in utf-8: nothing to convert.
         data = b"# T\r\n\r\nbody\r\n"
-        config = TOOLS_OFF + '[global.content]\nencoding_mismatch = { expected = "gbk" }\n'
+        config = (
+            TOOLS_OFF
+            + '[global.content]\nencoding_mismatch = { expected = "gbk" }\nline_ending_mismatch = false\n'
+        )
         code, out, err, after = self.format_bytes(tmp_path, capsys, data, config, "--check")
         assert (code, out, err, after) == (0, "", "", data)
 
@@ -350,7 +375,10 @@ class TestStorageConventions:
         # The emoji has no gbk spelling: the file is flagged by check, and
         # format refuses the conversion it cannot spell, saying why.
         data = "# T\r\n\r\ntitle \U0001f600\r\n".encode()
-        config = TOOLS_OFF + '[global.content]\nencoding_mismatch = { expected = "gbk" }\n'
+        config = (
+            TOOLS_OFF
+            + '[global.content]\nencoding_mismatch = { expected = "gbk" }\nline_ending_mismatch = false\n'
+        )
         code, _, err, after = self.format_bytes(tmp_path, capsys, data, config)
         assert (code, after) == (0, data)
         assert err == (
@@ -360,14 +388,14 @@ class TestStorageConventions:
         assert main(["--config", str(tmp_path / "test.toml"), str(tmp_path / "doc.md")]) == 0
         assert "content.encoding-mismatch" in capsys.readouterr().out
 
-    def test_any_convention_converts_nothing(self, tmp_path, capsys):
+    def test_off_rules_convert_nothing(self, tmp_path, capsys):
+        # No storage convention: nothing is checked and nothing is converted,
+        # a marked, CRLF, UTF-16 file included.
         data = b"\xff\xfe" + "# T\r\n".encode("utf-16-le")
-        config = (
-            TOOLS_OFF
-            + '[global.content]\nencoding_mismatch = { expected = "*" }\nline_ending_mismatch = { expected = "*" }\n'
-        )
-        code, out, err, after = self.format_bytes(tmp_path, capsys, data, config, "--check")
+        code, out, err, after = self.format_bytes(tmp_path, capsys, data, KEEP_STORAGE, "--check")
         assert (code, out, err, after) == (0, "", "", data)
+        assert main(["--config", str(tmp_path / "test.toml"), str(tmp_path / "doc.md")]) == 0
+        assert "mismatch" not in capsys.readouterr().out
 
     def test_cr_only_file_becomes_lf(self, tmp_path, capsys):
         code, _, _, after = self.format_bytes(tmp_path, capsys, b"# T\r\rbody\r", self.UTF8_LF)
@@ -378,17 +406,18 @@ class TestStorageConventions:
         assert (code, after, "reformatted 1 file" in err) == (0, b"a\r\nb\r\n", True)
 
     def test_mixed_endings_without_a_convention_are_left_alone(self, tmp_path, capsys):
-        # No line-ending rule reports the file, so format has nothing to fix.
+        # The line-ending rule is off, so nothing reports the file and format
+        # has nothing to fix.
         data = b"a\r\nb\n"
-        code, _, err, after = self.format_bytes(tmp_path, capsys, data, TOOLS_OFF)
+        code, _, err, after = self.format_bytes(tmp_path, capsys, data, KEEP_STORAGE)
         assert (code, err, after) == (0, "", data)
 
     def test_diff_states_the_unified_line_endings_of_a_mixed_file(self, tmp_path, capsys):
-        # No line-ending convention reports the mixed file, yet the text
-        # change spells it CRLF throughout: --diff says so above the hunk,
-        # whose removed lines keep each line's ending as stored.
+        # No line-ending rule reports the mixed file (it is off), yet the
+        # text change spells it CRLF throughout: --diff says so above the
+        # hunk, whose removed lines keep each line's ending as stored.
         code, out, _, after = self.format_bytes(
-            tmp_path, capsys, b"one\r\ntwo\nthree\r\n", PARAGRAPHS_ON, "--diff"
+            tmp_path, capsys, b"one\r\ntwo\nthree\r\n", PARAGRAPHS_ON + STORAGE_OFF, "--diff"
         )
         doc = tmp_path / "doc.md"
         assert code == 1
@@ -493,7 +522,7 @@ class TestStorageConventions:
             )
             + '[global.content]\nline_ending_mismatch = { expected = "lf" }\n'
         )
-        (tmp_path / "test.toml").write_text(config, encoding="utf-8")
+        (tmp_path / "test.toml").write_text(config, encoding="utf-8", newline="\n")
         doc = tmp_path / "doc.md"
         doc.write_bytes("中文a\r\n".encode())
         assert main(["format", "--config", str(tmp_path / "test.toml"), str(doc)]) == 0
@@ -505,7 +534,11 @@ class TestStorageConventions:
         # Told how to read the legacy file, format converts it to utf-8:
         # the own formatters' text fix rides along, the line ending stays.
         data = "# 标题\r\n\r\n正文a\r\n".encode("gbk")
-        config = TOOLS_OFF + self.GBK_READ + 'encoding_mismatch = { expected = "utf-8" }\n'
+        config = (
+            TOOLS_OFF
+            + self.GBK_READ
+            + 'encoding_mismatch = { expected = "utf-8" }\nline_ending_mismatch = false\n'
+        )
         code, _, err, after = self.format_bytes(tmp_path, capsys, data, config)
         assert (code, after) == (0, "# 标题\r\n\r\n正文 a\r\n".encode())
         assert "reformatted 1 file" in err
@@ -534,7 +567,7 @@ class TestStorageConventions:
                 'not_format = ["markdownlint", "content.encoding-mismatch"]',
             )
             + self.GBK_READ
-            + 'encoding_mismatch = { expected = "utf-8" }\n'
+            + 'encoding_mismatch = { expected = "utf-8" }\nline_ending_mismatch = false\n'
         )
         code, _, _, after = self.format_bytes(tmp_path, capsys, data, config)
         assert (code, after) == (0, "中文 a\r\n".encode("gbk"))
@@ -546,11 +579,12 @@ class TestStorageConventions:
             TOOLS_OFF
             + self.GBK_READ
             + '[per-file."*legacy.md".content]\nencoding_mismatch = { expected = "gbk" }\n'
+            'line_ending_mismatch = { expected = "crlf" }\n'
         )
         legacy = tmp_path / "legacy.md"
         legacy.write_bytes("中文a\r\n".encode("gbk"))
         config_path = tmp_path / "test.toml"
-        config_path.write_text(config, encoding="utf-8")
+        config_path.write_text(config, encoding="utf-8", newline="\n")
         assert main(["--config", str(config_path), str(legacy)]) == 0
         assert "mismatch" not in capsys.readouterr().out
         assert main(["format", "--config", str(config_path), str(legacy)]) == 0
@@ -584,7 +618,7 @@ class TestStorageConventions:
         main_doc = tmp_path / "main.md"
         main_doc.write_bytes(b"\xff\xfe" + "# M\r\n".encode("utf-16-le"))
         config_path = tmp_path / "test.toml"
-        config_path.write_text(config, encoding="utf-8")
+        config_path.write_text(config, encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config_path), str(legacy), str(main_doc)])
         assert code == 0
         # Both files become UTF-8; only the main one gives up CRLF.
@@ -603,7 +637,7 @@ class TestStorageConventions:
         doc = tmp_path / "doc.md"
         doc.write_bytes(data)
         config_path = tmp_path / "test.toml"
-        config_path.write_text(self.UTF8_LF, encoding="utf-8")
+        config_path.write_text(self.UTF8_LF, encoding="utf-8", newline="\n")
         assert main(["format", "--config", str(config_path), str(doc)]) == 0
         capsys.readouterr()
         assert main(["format", "--check", "--config", str(config_path), str(doc)]) == 0
@@ -619,7 +653,7 @@ class TestPreviewModes:
         doc = tmp_path / "doc.md"
         doc.write_bytes(original)
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
         code = main(["format", "--check", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
         assert code == 1
@@ -642,7 +676,7 @@ class TestPreviewModes:
         doc = tmp_path / "doc.md"
         doc.write_bytes(original)
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
         code = main(["format", "--diff", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
         assert code == 1
@@ -657,7 +691,7 @@ class TestPreviewModes:
         doc = tmp_path / "doc.md"
         doc.write_bytes("a\u2028b\n".encode("utf-8"))
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
         code = main(["format", "--diff", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
         assert code == 1
@@ -672,7 +706,7 @@ class TestPreviewModes:
         for doc in (first, second):
             doc.write_bytes(b"# T\n")
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
         code = main(["format", "--diff", "--config", str(config), str(first), str(second)])
         out = capsys.readouterr().out
         assert code == 1
@@ -688,7 +722,7 @@ class TestPreviewModes:
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"# T")
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
         code = main(["format", "--diff", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
         assert code == 1
@@ -708,7 +742,7 @@ class TestPreviewModes:
         project.mkdir()
         (project / "doc.md").write_bytes(b"# T\n")
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
         monkeypatch.chdir(project)
         code = main(["format", "--diff", "--config", str(config), str(Path(".") / "doc.md")])
         out = capsys.readouterr().out
@@ -722,9 +756,9 @@ class TestPreviewModes:
 
     def test_check_and_diff_are_mutually_exclusive(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n", encoding="utf-8")
+        doc.write_text("# T\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
         with pytest.raises(SystemExit) as excinfo:
             main(["format", "--check", "--diff", "--config", str(config), str(doc)])
         assert excinfo.value.code == 2
@@ -742,7 +776,7 @@ class TestJsonReport:
         doc = tmp_path / "doc.md"
         doc.write_bytes(data)
         config_path = tmp_path / "test.toml"
-        config_path.write_text(config, encoding="utf-8")
+        config_path.write_text(config, encoding="utf-8", newline="\n")
         code = main(["format", "--json", *extra_args, "--config", str(config_path), str(doc)])
         captured = capsys.readouterr()
         return code, json.loads(captured.out), captured.err, doc.read_bytes()
@@ -783,7 +817,7 @@ class TestJsonReport:
         config = (
             TOOLS_OFF
             + TestStorageConventions.GBK_READ
-            + 'encoding_mismatch = { expected = "utf-8" }\n'
+            + 'encoding_mismatch = { expected = "utf-8" }\nline_ending_mismatch = false\n'
         )
         code, payload, _, after = self.run_json(tmp_path, capsys, data, config, "--check")
         assert (code, after) == (1, data)
@@ -798,7 +832,9 @@ class TestJsonReport:
         # A text change spells a mixed file's line endings one way; no
         # patch-only entry would say so.
         data = b"one\r\ntwo\nthree\r\n"
-        code, payload, _, _ = self.run_json(tmp_path, capsys, data, PARAGRAPHS_ON, "--diff")
+        code, payload, _, _ = self.run_json(
+            tmp_path, capsys, data, PARAGRAPHS_ON + STORAGE_OFF, "--diff"
+        )
         doc = tmp_path / "doc.md"
         assert code == 1
         assert payload["changed"] == [
@@ -848,9 +884,9 @@ class TestJsonReport:
 class TestConfig:
     def test_unknown_format_key_is_config_error(self, tmp_path, capsys):
         config = tmp_path / "bad.toml"
-        config.write_text("[format]\nnope = true\n", encoding="utf-8")
+        config.write_text("[format]\nnope = true\n", encoding="utf-8", newline="\n")
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n", encoding="utf-8")
+        doc.write_text("# T\n", encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         assert code == 2
         assert "unknown keys" in capsys.readouterr().err
@@ -866,9 +902,9 @@ class TestFrontmatterRepair:
 
     def repair(self, tmp_path, capsys, doc_text: str, config_extra: str = ""):
         doc = tmp_path / "doc.md"
-        doc.write_text(doc_text, encoding="utf-8")
+        doc.write_text(doc_text, encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF + config_extra, encoding="utf-8")
+        config.write_text(TOOLS_OFF + config_extra, encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         captured = capsys.readouterr()
         return code, captured.err, doc.read_text(encoding="utf-8")
@@ -955,9 +991,9 @@ class TestFrontmatterRepair:
     def test_check_previews_the_repair(self, tmp_path, capsys):
         original = '---\ntitle = "T"\n---\nbody\n'
         doc = tmp_path / "doc.md"
-        doc.write_text(original, encoding="utf-8")
+        doc.write_text(original, encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF + self.YAML, encoding="utf-8")
+        config.write_text(TOOLS_OFF + self.YAML, encoding="utf-8", newline="\n")
         code = main(["format", "--check", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
         assert code == 1
@@ -988,10 +1024,12 @@ class TestCjkSpacingFormat:
 
     def test_disabled_by_config(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
-        doc.write_text("中文english\n", encoding="utf-8")
+        doc.write_text("中文english\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
         config.write_text(
-            TOOLS_OFF + "[global.content]\ncjk_latin_spacing = false\n", encoding="utf-8"
+            TOOLS_OFF + "[global.content]\ncjk_latin_spacing = false\n",
+            encoding="utf-8",
+            newline="\n",
         )
         code = main(["format", "--config", str(config), str(doc)])
         assert code == 0
@@ -1097,12 +1135,13 @@ class TestWouldFormatWarning:
     def test_warning_is_printed_to_stderr(self, tmp_path, capsys, monkeypatch):
         with_formatter(monkeypatch)
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n", encoding="utf-8")
+        doc.write_text("# T\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
         config.write_text(
             '[format]\nnot_format = ["markdownlint"]\nwould_format = ["content.required-title"]\n'
             '[global.lint]\nignore = ["content.required-title"]\n',
             encoding="utf-8",
+            newline="\n",
         )
         code = main(["format", "--config", str(config), str(doc)])
         err = capsys.readouterr().err
@@ -1126,9 +1165,9 @@ class TestFixSelection:
     ) -> tuple[int, str]:
         with_formatter(monkeypatch)
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n", encoding="utf-8")
+        doc.write_text("# T\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
-        config.write_text(f"{base}{fmt_extra}{config_extra}", encoding="utf-8")
+        config.write_text(f"{base}{fmt_extra}{config_extra}", encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         capsys.readouterr()
         return code, doc.read_text(encoding="utf-8")
@@ -1194,11 +1233,12 @@ class TestFixSelection:
         """Fix is a subset of check: not_format silences the fix only — the
         check flow still reports the finding."""
         doc = tmp_path / "doc.md"
-        doc.write_text("中文english\n", encoding="utf-8")
+        doc.write_text("中文english\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
         config.write_text(
             CHECKS_OFF + '[format]\nnot_format = ["content.cjk-latin-spacing"]\n',
             encoding="utf-8",
+            newline="\n",
         )
         code = main(["--config", str(config), str(doc)])
         out = capsys.readouterr().out
@@ -1219,9 +1259,9 @@ class TestParagraphFormat:
 
     def fix(self, tmp_path, capsys, doc_text: str, config_text: str = PARAGRAPHS_ON) -> str:
         doc = tmp_path / "doc.md"
-        doc.write_text(doc_text, encoding="utf-8")
+        doc.write_text(doc_text, encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
-        config.write_text(config_text, encoding="utf-8")
+        config.write_text(config_text, encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         capsys.readouterr()
         assert code == 0
@@ -1305,7 +1345,7 @@ class TestParagraphFormat:
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"one\r\ntwo\r\n")
         config = tmp_path / "test.toml"
-        config.write_text(PARAGRAPHS_ON, encoding="utf-8")
+        config.write_text(PARAGRAPHS_ON + STORAGE_OFF, encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         capsys.readouterr()
         assert code == 0
@@ -1347,7 +1387,7 @@ class TestParagraphFormat:
 
     def test_not_format_vetoes_the_fix_only(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
-        doc.write_text("one\ntwo\n", encoding="utf-8")
+        doc.write_text("one\ntwo\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
         config.write_text(
             PARAGRAPHS_ON.replace(
@@ -1355,6 +1395,7 @@ class TestParagraphFormat:
                 'not_format = ["markdownlint", "content.paragraph-multiline"]',
             ),
             encoding="utf-8",
+            newline="\n",
         )
         code = main(["--config", str(config), str(doc)])
         assert "content.paragraph-multiline" in capsys.readouterr().out
@@ -1533,9 +1574,9 @@ class TestParagraphFormatEdgeCases:
 
     def fix(self, tmp_path, capsys, doc_text: str, config_text: str = PARAGRAPHS_ON) -> str:
         doc = tmp_path / "doc.md"
-        doc.write_text(doc_text, encoding="utf-8")
+        doc.write_text(doc_text, encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
-        config.write_text(config_text, encoding="utf-8")
+        config.write_text(config_text, encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         capsys.readouterr()
         assert code == 0
@@ -1675,12 +1716,11 @@ class TestParagraphFormatEdgeCases:
     def test_inline_directive_keeps_forbidden_word_suppressed_after_format(self, tmp_path, capsys):
         config = tmp_path / "cfg.toml"
         config.write_text(
-            PARAGRAPHS_ON + 'forbidden_word = { ban = ["TODO"] }\n',
-            encoding="utf-8",
+            PARAGRAPHS_ON + 'forbidden_word = { ban = ["TODO"] }\n', encoding="utf-8", newline="\n"
         )
         doc = tmp_path / "doc.md"
         original = "note <!-- md-check-disable-next-line content.forbidden-word -->\nTODO\n"
-        doc.write_text(original, encoding="utf-8")
+        doc.write_text(original, encoding="utf-8", newline="\n")
         assert main(["format", "--config", str(config), str(doc)]) == 0
         capsys.readouterr()
         assert doc.read_text(encoding="utf-8") == original

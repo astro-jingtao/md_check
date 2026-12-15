@@ -77,16 +77,18 @@ frontmatter_missing_key = { required = ["title"] }  # checked only when the docu
 required_title = { headings = [{ title = "Usage", level = 2 }] }
 # `title` is a heading every document must carry; `level` (optional) is the
 # exact heading level (1-6); `parent` (optional) a heading it must nest under.
-# The storage conventions. expected = "*" (the default) accepts any encoding
-# or line ending and the two rules report nothing. encoding_mismatch.expected
-# names any Python text encoding — "utf-8", "gbk", "utf-16-le" — with "-bom"
-# for the marked form of a UTF codec ("utf-8-bom", "utf-16-le-bom"); a file
-# not stored that way is flagged and mdc format stores it that way, unless
+# The storage conventions: every document is stored in that encoding with
+# that line ending — "utf-8" and "lf" by default. encoding_mismatch.expected
+# names any Python text encoding — "gbk", "utf-16-le" — with "-bom" for the
+# marked form of a UTF codec ("utf-8-bom", "utf-16-le-bom"); a file not
+# stored that way is flagged and mdc format stores it that way, unless
 # [format] not_format vetoes the conversion. line_ending_mismatch.expected
 # also takes "git": the line ending the repository's git configuration gives
-# the file (eol attribute, else core.eol, else core.autocrlf).
-encoding_mismatch = { expected = "*" }
-line_ending_mismatch = { expected = "*" }
+# the file (eol attribute, else core.eol, else core.autocrlf) — where git
+# converts nothing, the rule is off for that file. A project with no storage
+# convention switches the two rules off (encoding_mismatch = false).
+encoding_mismatch = { expected = "utf-8" }
+line_ending_mismatch = { expected = "lf" }
 # Settings no single content rule owns: how a frontmatter block is read and
 # how mark-less files are decoded — both independent of what is expected.
 read_frontmatter = ["json", "toml", "yaml"]  # the dialects a block is tried under, strictest first; or an explicit list in the order written

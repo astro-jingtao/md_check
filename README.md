@@ -89,7 +89,7 @@ MD047 = false                  # rule ids at this level, options nested
 
 [global.content]
 forbidden_word = { ban = ["TODO", "FIXME"] }
-line_ending_mismatch = { expected = "lf" }   # a storage convention ("*" accepts any); encoding_mismatch works the same way
+line_ending_mismatch = { expected = "lf" }   # a storage convention ("crlf", "cr", "git" too; false switches the rule off); encoding_mismatch works the same way
 read_encodings = ["utf-8"]     # codecs a file without a byte-order mark is tried with, in order
 
 [global.lint]                  # rule handling for every rule, md-check's and markdownlint's

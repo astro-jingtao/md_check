@@ -224,7 +224,7 @@ class TestExtendsFiles:
     def write(self, tmp_path: Path, name: str, text: str) -> Path:
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         return path
 
     def test_each_level_is_parsed_in_one_call_and_the_layers_read_in_order(
@@ -372,7 +372,7 @@ class TestConfigGroups:
         for name in ("a.md", "sub/b.md", "out/x.md", "z.note"):
             path = tmp_path / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("x", encoding="utf-8")
+            path.write_text("x", encoding="utf-8", newline="\n")
             batch.append(Document(path))
         config = Config()
         config.per_file = per_file_markdownlint(
@@ -499,7 +499,7 @@ class TestConfigGroups:
     def test_the_extends_files_are_read_once_per_context(self, tmp_path, monkeypatch):
         doc = write_doc(tmp_path, "a.md", "x\n")
         base = tmp_path / "base.json"
-        base.write_text('{"MD040": false}', encoding="utf-8")
+        base.write_text('{"MD040": false}', encoding="utf-8", newline="\n")
         config = Config()
         config.markdownlint.config = {
             "extends": base.resolve().as_posix(),
@@ -664,7 +664,7 @@ class TestDiscoveredConfigs:
     def test_subdirectory_config_governs_files_under_it(self, tmp_path):
         config = tmp_path / "sub" / ".markdownlint.json"
         config.parent.mkdir(parents=True)
-        config.write_text("{}", encoding="utf-8")
+        config.write_text("{}", encoding="utf-8", newline="\n")
         inside = write_doc(tmp_path, "sub/a.md", "# A\n")
         outside = write_doc(tmp_path, "b.md", "# B\n")
         found = discovered_configs([inside, outside], tmp_path)
@@ -672,10 +672,10 @@ class TestDiscoveredConfigs:
 
     def test_nearest_config_wins(self, tmp_path):
         project = tmp_path / ".markdownlint-cli2.yaml"
-        project.write_text("{}", encoding="utf-8")
+        project.write_text("{}", encoding="utf-8", newline="\n")
         nested = tmp_path / "sub" / ".markdownlint.json"
         nested.parent.mkdir()
-        nested.write_text("{}", encoding="utf-8")
+        nested.write_text("{}", encoding="utf-8", newline="\n")
         root_doc = write_doc(tmp_path, "a.md", "# A\n")
         sub_doc = write_doc(tmp_path, "sub/b.md", "# B\n")
         found = discovered_configs([root_doc, sub_doc], tmp_path)
@@ -689,7 +689,7 @@ class TestDiscoveredConfigs:
         # its ancestors): a config at that level is seen for out-of-tree files
         # but never for files under the root.
         config = tmp_path / ".markdownlint.yml"
-        config.write_text("{}", encoding="utf-8")
+        config.write_text("{}", encoding="utf-8", newline="\n")
         root = tmp_path / "proj"
         root.mkdir()
         under = write_doc(tmp_path, "proj/a.md", "# A\n")
@@ -701,7 +701,7 @@ class TestDiscoveredConfigs:
         for name in DISCOVERED_CONFIG_NAMES:
             directory = tmp_path / name.replace(".", "_")
             directory.mkdir()
-            (directory / name).write_text("{}", encoding="utf-8")
+            (directory / name).write_text("{}", encoding="utf-8", newline="\n")
             doc = write_doc(tmp_path, f"{name.replace('.', '_')}/a.md", "# A\n")
             assert discovered_configs([doc], tmp_path) == {doc.absolute_path: directory / name}, (
                 name
@@ -715,14 +715,14 @@ class TestDiscoveredConfigs:
             "markdownlint.json",
         ):
             path = tmp_path / name
-            path.write_text("{}", encoding="utf-8")
+            path.write_text("{}", encoding="utf-8", newline="\n")
         doc = write_doc(tmp_path, "a.md", "# A\n")
         assert discovered_configs([doc], tmp_path) == {}
 
     def test_warn_discovered_announces_once_per_file(self, tmp_path):
         config = tmp_path / "sub" / ".markdownlint.json"
         config.parent.mkdir(parents=True)
-        config.write_text("{}", encoding="utf-8")
+        config.write_text("{}", encoding="utf-8", newline="\n")
         inside = write_doc(tmp_path, "sub/a.md", "# A\n")
         outside = write_doc(tmp_path, "b.md", "# B\n")
         warnings: list[str] = []

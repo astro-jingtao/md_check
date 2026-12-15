@@ -67,7 +67,7 @@ def run(monkeypatch, runtime_cache, tmp_path, capsys):
 
     def _run(doc_text: str, extra_args: list[str] | None = None) -> tuple[int, str]:
         doc = tmp_path / "doc.md"
-        doc.write_text(doc_text, encoding="utf-8")
+        doc.write_text(doc_text, encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main([*(extra_args or []), "--no-color", str(doc)])
         return code, capsys.readouterr().out
@@ -87,9 +87,9 @@ class TestMarkdownlintRule:
 
     def test_embedded_config_disables_rule(self, monkeypatch, runtime_cache, tmp_path, capsys):
         config = tmp_path / "embedded.toml"
-        config.write_text("[global.markdownlint]\nMD040 = false\n", encoding="utf-8")
+        config.write_text("[global.markdownlint]\nMD040 = false\n", encoding="utf-8", newline="\n")
         doc = tmp_path / "doc.md"
-        doc.write_text("```\nnaked\n```\n", encoding="utf-8")
+        doc.write_text("```\nnaked\n```\n", encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
@@ -101,13 +101,12 @@ class TestMarkdownlintRule:
     ):
         config = tmp_path / "override.toml"
         config.write_text(
-            '[per-file."*doc.md".markdownlint]\nMD040 = false\n',
-            encoding="utf-8",
+            '[per-file."*doc.md".markdownlint]\nMD040 = false\n', encoding="utf-8", newline="\n"
         )
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n\n```\nnaked\n```\n", encoding="utf-8")
+        doc.write_text("# T\n\n```\nnaked\n```\n", encoding="utf-8", newline="\n")
         other = tmp_path / "other.md"
-        other.write_text("# T\n\n```\nnaked\n```\n", encoding="utf-8")
+        other.write_text("# T\n\n```\nnaked\n```\n", encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), str(doc), str(other)])
         out = capsys.readouterr().out
@@ -124,9 +123,10 @@ class TestMarkdownlintRule:
             "[global.markdownlint]\nMD040 = false\n"
             '[per-file."*doc.md".markdownlint]\nMD040 = true\n',
             encoding="utf-8",
+            newline="\n",
         )
         doc = tmp_path / "doc.md"
-        doc.write_text("```\nnaked\n```\n", encoding="utf-8")
+        doc.write_text("```\nnaked\n```\n", encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
@@ -144,12 +144,13 @@ class TestMarkdownlintRule:
             "[global.markdownlint]\nMD013 = { line_length = 30 }\n"
             '[per-file."*doc.md".markdownlint]\nMD013 = { line_length = 120 }\n',
             encoding="utf-8",
+            newline="\n",
         )
         long_line = "# T\n\n" + "word " * 12 + "end\n"
         doc = tmp_path / "doc.md"
-        doc.write_text(long_line, encoding="utf-8")
+        doc.write_text(long_line, encoding="utf-8", newline="\n")
         other = tmp_path / "other.md"
-        other.write_text(long_line, encoding="utf-8")
+        other.write_text(long_line, encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), str(doc), str(other)])
         out = capsys.readouterr().out
@@ -163,11 +164,13 @@ class TestMarkdownlintRule:
         # non-whitespace may overrun the limit it starts within, so a line
         # with no spaces is never flagged; strict removes the exemption.
         config = tmp_path / "md013.toml"
-        config.write_text("[global.markdownlint]\nMD013 = { line_length = 30 }\n", encoding="utf-8")
+        config.write_text(
+            "[global.markdownlint]\nMD013 = { line_length = 30 }\n", encoding="utf-8", newline="\n"
+        )
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n\n" + "u" * 60 + "\n", encoding="utf-8")
+        doc.write_text("# T\n\n" + "u" * 60 + "\n", encoding="utf-8", newline="\n")
         other = tmp_path / "other.md"
-        other.write_text("# T\n\n" + "word " * 12 + "end\n", encoding="utf-8")
+        other.write_text("# T\n\n" + "word " * 12 + "end\n", encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), str(doc), str(other)])
         out = capsys.readouterr().out
@@ -180,6 +183,7 @@ class TestMarkdownlintRule:
         strict.write_text(
             "[global.markdownlint]\nMD013 = { line_length = 30, strict = true }\n",
             encoding="utf-8",
+            newline="\n",
         )
         code = main(["--no-color", "--config", str(strict), str(doc)])
         out = capsys.readouterr().out
@@ -190,11 +194,13 @@ class TestMarkdownlintRule:
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
         rules = tmp_path / "rules.json"
-        rules.write_text('{"MD040": false}\n', encoding="utf-8")
+        rules.write_text('{"MD040": false}\n', encoding="utf-8", newline="\n")
         config = tmp_path / "passthrough.toml"
-        config.write_text('[global.markdownlint]\nextends = "rules.json"\n', encoding="utf-8")
+        config.write_text(
+            '[global.markdownlint]\nextends = "rules.json"\n', encoding="utf-8", newline="\n"
+        )
         doc = tmp_path / "doc.md"
-        doc.write_text("```\nnaked\n```\n", encoding="utf-8")
+        doc.write_text("```\nnaked\n```\n", encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
@@ -260,7 +266,7 @@ console.log(JSON.stringify({ rules: out, tags }));
         # tags, and descriptions it carries are checked against the rule
         # objects the library itself loads.
         script = tmp_path / "rules.mjs"
-        script.write_text(self.RULES_SCRIPT, encoding="utf-8")
+        script.write_text(self.RULES_SCRIPT, encoding="utf-8", newline="\n")
         out = json.loads(
             run_node([str(script), str(package_dir(runtime_cache, "markdownlint"))], 60)
         )
@@ -283,9 +289,9 @@ class TestUnknownMarkdownlintKeys:
 
     def run(self, config_text, monkeypatch, runtime_cache, tmp_path, capsys):
         config = tmp_path / "config.toml"
-        config.write_text(config_text, encoding="utf-8")
+        config.write_text(config_text, encoding="utf-8", newline="\n")
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n\ntext\n", encoding="utf-8")
+        doc.write_text("# T\n\ntext\n", encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), str(doc)])
         captured = capsys.readouterr()
@@ -378,7 +384,7 @@ class TestUnknownMarkdownlintKeys:
         assert "per-file.\"*doc.md\".markdownlint.MD01: 'MD01' names no markdownlint rule" in err
         # An extends file is read by md-check before anything is linted: its
         # entries are judged there, under the file's own name.
-        (tmp_path / "rules.json").write_text('{"MD01": true}\n', encoding="utf-8")
+        (tmp_path / "rules.json").write_text('{"MD01": true}\n', encoding="utf-8", newline="\n")
         code, _, err = self.run(
             '[global.markdownlint]\nextends = "rules.json"\n',
             monkeypatch,
@@ -405,7 +411,7 @@ class TestUnknownMarkdownlintKeys:
     def test_a_custom_rules_names_and_tags_are_known_keys(
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
-        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8")
+        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8", newline="\n")
         for key in ("no-banana", "banana", "fruit"):
             code, _, err = self.run(
                 f'[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\n{key} = true\n',
@@ -420,12 +426,13 @@ class TestUnknownMarkdownlintKeys:
     def test_a_custom_rule_reports_under_its_name(
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
-        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8")
-        (tmp_path / "doc.md").write_text("# T\n\na banana\n", encoding="utf-8")
+        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8", newline="\n")
+        (tmp_path / "doc.md").write_text("# T\n\na banana\n", encoding="utf-8", newline="\n")
         config = tmp_path / "config.toml"
         config.write_text(
             '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\nno-banana = true\n',
             encoding="utf-8",
+            newline="\n",
         )
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), str(tmp_path / "doc.md")])
@@ -435,7 +442,7 @@ class TestUnknownMarkdownlintKeys:
     def test_a_misspelled_custom_rule_name_stops_the_run(
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
-        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8")
+        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8", newline="\n")
         code, _, err = self.run(
             '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\nno-bananas = true\n',
             monkeypatch,
@@ -449,9 +456,9 @@ class TestUnknownMarkdownlintKeys:
     def test_a_custom_rule_tag_works_in_severity_ignore_and_directives(
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
-        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8")
+        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8", newline="\n")
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n\na banana\n", encoding="utf-8")
+        doc.write_text("# T\n\na banana\n", encoding="utf-8", newline="\n")
         config = tmp_path / "config.toml"
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         # Severity elevation via custom tag makes the run exit 1.
@@ -459,6 +466,7 @@ class TestUnknownMarkdownlintKeys:
             '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\nno-banana = true\n'
             '[global.lint.severity]\nfruit = "error"\n',
             encoding="utf-8",
+            newline="\n",
         )
         assert main(["--no-color", "--config", str(config), str(doc)]) == 1
         assert "error: markdownlint.no-banana" in capsys.readouterr().out
@@ -467,6 +475,7 @@ class TestUnknownMarkdownlintKeys:
             '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\nno-banana = true\n'
             '[global.lint]\nignore = ["markdownlint.fruit"]\n',
             encoding="utf-8",
+            newline="\n",
         )
         assert main(["--no-color", "--config", str(config), str(doc)]) == 0
         assert "markdownlint.no-banana" not in capsys.readouterr().out
@@ -474,9 +483,12 @@ class TestUnknownMarkdownlintKeys:
         config.write_text(
             '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\nno-banana = true\n',
             encoding="utf-8",
+            newline="\n",
         )
         doc.write_text(
-            "# T\n\n<!-- md-check-disable-next-line fruit -->\na banana\n", encoding="utf-8"
+            "# T\n\n<!-- md-check-disable-next-line fruit -->\na banana\n",
+            encoding="utf-8",
+            newline="\n",
         )
         assert main(["--no-color", "--config", str(config), str(doc)]) == 0
         assert "markdownlint.no-banana" not in capsys.readouterr().out
@@ -485,15 +497,16 @@ class TestUnknownMarkdownlintKeys:
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
         # `banana` is the custom rule's second name — an alias of no-banana.
-        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8")
+        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8", newline="\n")
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n\na banana\n", encoding="utf-8")
+        doc.write_text("# T\n\na banana\n", encoding="utf-8", newline="\n")
         config = tmp_path / "config.toml"
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         config.write_text(
             '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\nno-banana = true\n'
             '[global.lint.severity]\n"markdownlint.banana" = "error"\n',
             encoding="utf-8",
+            newline="\n",
         )
         assert main(["--no-color", "--config", str(config), str(doc)]) == 1
         assert "error: markdownlint.no-banana" in capsys.readouterr().out
@@ -501,15 +514,19 @@ class TestUnknownMarkdownlintKeys:
             '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\nno-banana = true\n'
             '[global.lint]\nignore = ["banana"]\n',
             encoding="utf-8",
+            newline="\n",
         )
         assert main(["--no-color", "--config", str(config), str(doc)]) == 0
         assert "markdownlint.no-banana" not in capsys.readouterr().out
         config.write_text(
             '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\nno-banana = true\n',
             encoding="utf-8",
+            newline="\n",
         )
         doc.write_text(
-            "# T\n\n<!-- md-check-disable-next-line banana -->\na banana\n", encoding="utf-8"
+            "# T\n\n<!-- md-check-disable-next-line banana -->\na banana\n",
+            encoding="utf-8",
+            newline="\n",
         )
         assert main(["--no-color", "--config", str(config), str(doc)]) == 0
         assert "markdownlint.no-banana" not in capsys.readouterr().out
@@ -528,9 +545,9 @@ class TestRuleState:
 
     def check(self, config_text, doc_text, monkeypatch, runtime_cache, tmp_path, capsys, *extra):
         config = tmp_path / "config.toml"
-        config.write_text(config_text, encoding="utf-8")
+        config.write_text(config_text, encoding="utf-8", newline="\n")
         doc = tmp_path / "doc.md"
-        doc.write_text(doc_text, encoding="utf-8")
+        doc.write_text(doc_text, encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), *extra, str(doc)])
         captured = capsys.readouterr()
@@ -648,9 +665,9 @@ class TestRuleState:
             '[per-file."*doc.md".markdownlint]\nMD013 = { line_length = 120 }\n'
         )
         config_file = tmp_path / "config.toml"
-        config_file.write_text(config, encoding="utf-8")
-        (tmp_path / "doc.md").write_text(self.LONG, encoding="utf-8")
-        (tmp_path / "other.md").write_text(self.LONG, encoding="utf-8")
+        config_file.write_text(config, encoding="utf-8", newline="\n")
+        (tmp_path / "doc.md").write_text(self.LONG, encoding="utf-8", newline="\n")
+        (tmp_path / "other.md").write_text(self.LONG, encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(
             [
@@ -679,15 +696,15 @@ class TestRuleState:
         base = "[global.markdownlint]\nMD013 = { line_length = 30, heading_line_length = 200 }\n"
         where = '[per-file."*doc.md".markdownlint]'
         config_file = tmp_path / "config.toml"
-        (tmp_path / "doc.md").write_text(text, encoding="utf-8")
+        (tmp_path / "doc.md").write_text(text, encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         config_file.write_text(
-            f"{base}{where}\nMD013 = {{ line_length = 120 }}\n", encoding="utf-8"
+            f"{base}{where}\nMD013 = {{ line_length = 120 }}\n", encoding="utf-8", newline="\n"
         )
         code = main(["--no-color", "--config", str(config_file), str(tmp_path / "doc.md")])
         out = capsys.readouterr().out
         assert (code, "markdownlint.MD013" in out) == (0, False)  # 63 < 120, the heading < 200
-        config_file.write_text(f"{base}{where}\nMD013 = true\n", encoding="utf-8")
+        config_file.write_text(f"{base}{where}\nMD013 = true\n", encoding="utf-8", newline="\n")
         code = main(["--no-color", "--config", str(config_file), str(tmp_path / "doc.md")])
         out = capsys.readouterr().out
         assert "markdownlint.MD013: Line length (Expected: 30; Actual: 63)" in out
@@ -702,13 +719,13 @@ class TestRuleState:
         base = '[global.markdownlint]\nMD044 = { names = ["Kubernetes"] }\n'
         where = '[per-file."*doc.md".markdownlint]'
         config_file = tmp_path / "config.toml"
-        (tmp_path / "doc.md").write_text(text, encoding="utf-8")
+        (tmp_path / "doc.md").write_text(text, encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         for written, expected in (
             ('MD044 = { names = { add = ["NodeJS"] } }', ["Kubernetes", "NodeJS"]),
             ('MD044 = { names = ["NodeJS"] }', ["NodeJS"]),
         ):
-            config_file.write_text(f"{base}{where}\n{written}\n", encoding="utf-8")
+            config_file.write_text(f"{base}{where}\n{written}\n", encoding="utf-8", newline="\n")
             code = main(["--no-color", "--config", str(config_file), str(tmp_path / "doc.md")])
             out = capsys.readouterr().out
             assert code == 0
@@ -723,14 +740,16 @@ class TestRuleState:
         # rule's own default when no table wrote the option, so both labels
         # are ignored; a plain list replaces the default, and x is flagged.
         text = "# T\n\n[a][x] and [b][y]\n"
-        (tmp_path / "doc.md").write_text(text, encoding="utf-8")
+        (tmp_path / "doc.md").write_text(text, encoding="utf-8", newline="\n")
         config_file = tmp_path / "config.toml"
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         for written, flagged in (
             ('MD052 = { ignored_labels = { add = ["y"] } }', False),
             ('MD052 = { ignored_labels = ["y"] }', True),
         ):
-            config_file.write_text(f"[global.markdownlint]\n{written}\n", encoding="utf-8")
+            config_file.write_text(
+                f"[global.markdownlint]\n{written}\n", encoding="utf-8", newline="\n"
+            )
             code = main(["--no-color", "--config", str(config_file), str(tmp_path / "doc.md")])
             out = capsys.readouterr().out
             assert code == 0
@@ -801,9 +820,9 @@ class TestRuleState:
     ):
         config = "[global.markdownlint]\ndefault = false\nMD013 = { line_length = 30 }\n"
         config_file = tmp_path / "config.toml"
-        config_file.write_text(config, encoding="utf-8")
-        (tmp_path / "a.md").write_text(self.LONG, encoding="utf-8")
-        (tmp_path / "b.md").write_text(self.LONG, encoding="utf-8")
+        config_file.write_text(config, encoding="utf-8", newline="\n")
+        (tmp_path / "a.md").write_text(self.LONG, encoding="utf-8", newline="\n")
+        (tmp_path / "b.md").write_text(self.LONG, encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(
             [
@@ -839,10 +858,12 @@ class TestRuleState:
             ("MD009 = { enabled = true, br_spaces = 2 }", "some text\n"),
         ):
             (tmp_path / "config.toml").write_text(
-                f"[global.markdownlint]\ndefault = false\n{setting}\n", encoding="utf-8"
+                f"[global.markdownlint]\ndefault = false\n{setting}\n",
+                encoding="utf-8",
+                newline="\n",
             )
             doc = tmp_path / "doc.md"
-            doc.write_text("# Title\n\nsome text   \n", encoding="utf-8")
+            doc.write_text("# Title\n\nsome text   \n", encoding="utf-8", newline="\n")
             monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
             assert main(["format", "--config", str(tmp_path / "config.toml"), str(doc)]) == 0
             err = capsys.readouterr().err
@@ -862,9 +883,9 @@ class TestExtendsFiles:
 
     def run(self, config_text, doc_text, monkeypatch, runtime_cache, tmp_path, capsys):
         config = tmp_path / "config.toml"
-        config.write_text(config_text, encoding="utf-8")
+        config.write_text(config_text, encoding="utf-8", newline="\n")
         doc = tmp_path / "doc.md"
-        doc.write_text(doc_text, encoding="utf-8")
+        doc.write_text(doc_text, encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), str(doc)])
         captured = capsys.readouterr()
@@ -873,7 +894,7 @@ class TestExtendsFiles:
     def write(self, tmp_path, name: str, text: str) -> Path:
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         return path
 
     def test_a_list_of_files_is_read_in_the_order_written(
@@ -924,8 +945,12 @@ class TestExtendsFiles:
         self.write(tmp_path, "base.json", '{"MD040": false, "MD013": {"line_length": 30}}\n')
         self.write(tmp_path, "own.json", '{"MD013": {"line_length": 120}}\n')
         config_file = tmp_path / "config.toml"
-        (tmp_path / "doc.md").write_text(self.LONG + self.NAKED_FENCE, encoding="utf-8")
-        (tmp_path / "other.md").write_text(self.LONG + self.NAKED_FENCE, encoding="utf-8")
+        (tmp_path / "doc.md").write_text(
+            self.LONG + self.NAKED_FENCE, encoding="utf-8", newline="\n"
+        )
+        (tmp_path / "other.md").write_text(
+            self.LONG + self.NAKED_FENCE, encoding="utf-8", newline="\n"
+        )
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         for written, md040_on in (
             ('extends = "own.json"', True),
@@ -935,6 +960,7 @@ class TestExtendsFiles:
                 '[global.markdownlint]\nextends = "base.json"\n'
                 f'[per-file."*doc.md".markdownlint]\n{written}\n',
                 encoding="utf-8",
+                newline="\n",
             )
             code = main(
                 [
@@ -988,7 +1014,7 @@ class TestExtendsFiles:
             "[global.content]\nparagraph_multiline = true\n",
         )
         doc = tmp_path / "doc.md"
-        doc.write_text("line one   \nline two\n", encoding="utf-8")
+        doc.write_text("line one   \nline two\n", encoding="utf-8", newline="\n")
         shims: list[str] = []
 
         def counting(args, timeout):
@@ -1106,9 +1132,10 @@ class TestExtendsFiles:
             "[global.markdownlint]\nMD013 = { line_length = 30 }\n"
             '[per-file."*doc.md".markdownlint]\nextends = "wide.json"\n',
             encoding="utf-8",
+            newline="\n",
         )
-        (tmp_path / "doc.md").write_text(self.LONG, encoding="utf-8")
-        (tmp_path / "other.md").write_text(self.LONG, encoding="utf-8")
+        (tmp_path / "doc.md").write_text(self.LONG, encoding="utf-8", newline="\n")
+        (tmp_path / "other.md").write_text(self.LONG, encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(
             [
@@ -1244,13 +1271,15 @@ class TestMathInvalid:
 
     def test_latex_delimiter_span_compiles(self, monkeypatch, runtime_cache, tmp_path, capsys):
         config = tmp_path / "latex.toml"
-        config.write_text('[global.render]\nlatex_delimiters_syntax = "math"\n', encoding="utf-8")
+        config.write_text(
+            '[global.render]\nlatex_delimiters_syntax = "math"\n', encoding="utf-8", newline="\n"
+        )
         doc = tmp_path / "doc.md"
-        doc.write_text("inline \\(\\frac{1}{2}\\) math\n", encoding="utf-8")
+        doc.write_text("inline \\(\\frac{1}{2}\\) math\n", encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         assert main(["--no-color", "--config", str(config), str(doc)]) == 0
         assert "math-invalid" not in capsys.readouterr().out
-        doc.write_text("broken \\(\\frac{\\) math\n", encoding="utf-8")
+        doc.write_text("broken \\(\\frac{\\) math\n", encoding="utf-8", newline="\n")
         assert main(["--no-color", "--config", str(config), str(doc)]) == 1
         assert "render.math-invalid" in capsys.readouterr().out
 
@@ -1258,9 +1287,11 @@ class TestMathInvalid:
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
         config = tmp_path / "latex.toml"
-        config.write_text("[global.render]\nlatex_delimiters = false\n", encoding="utf-8")
+        config.write_text(
+            "[global.render]\nlatex_delimiters = false\n", encoding="utf-8", newline="\n"
+        )
         doc = tmp_path / "doc.md"
-        doc.write_text("broken \\(\\frac{\\) math\n", encoding="utf-8")
+        doc.write_text("broken \\(\\frac{\\) math\n", encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["--no-color", "--config", str(config), str(doc)])
         capsys.readouterr()
@@ -1268,6 +1299,7 @@ class TestMathInvalid:
         config.write_text(
             '[global.render]\nlatex_delimiters = false\nlatex_delimiters_syntax = "math"\n',
             encoding="utf-8",
+            newline="\n",
         )
         code = main(["--no-color", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
@@ -1302,9 +1334,10 @@ class TestFullPipeline:
             "[global.render]\nmath_invalid = false\nmermaid_invalid = false\n"
             '[global.lint]\nignore = ["markdownlint"]\n[global.reference]\nurl_unreachable = false\n',
             encoding="utf-8",
+            newline="\n",
         )
         doc = tmp_path / "doc.md"
-        doc.write_text("bad $\\frac{$\n", encoding="utf-8")
+        doc.write_text("bad $\\frac{$\n", encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(cache_root()))
         code = main(["--no-color", "--config", str(config), str(doc)])
         assert code == 0  # nothing checks math with the rule off
@@ -1316,13 +1349,26 @@ def run_format(monkeypatch, runtime_cache, tmp_path, capsys):
 
     def _run(doc_text: str, extra_args: list[str] | None = None) -> tuple[int, str, str]:
         doc = tmp_path / "doc.md"
-        doc.write_text(doc_text, encoding="utf-8")
+        doc.write_text(doc_text, encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         code = main(["format", *(extra_args or []), str(doc)])
         captured = capsys.readouterr()
         return code, captured.out, captured.err
 
     return _run
+
+
+def no_convention(tmp_path: Path) -> Path:
+    """A configuration file switching the storage rules off: format then
+    writes a file back the way it was read, whatever its mark, codec, or
+    line endings."""
+    config = tmp_path / "no-convention.toml"
+    config.write_text(
+        "[global.content]\nencoding_mismatch = false\nline_ending_mismatch = false\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return config
 
 
 class TestMarkdownlintFixer:
@@ -1348,7 +1394,7 @@ class TestMarkdownlintFixer:
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"# Title\r\n\r\nsome text   \r\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
-        code = main(["format", str(doc)])
+        code = main(["format", "--config", str(no_convention(tmp_path)), str(doc)])
         capsys.readouterr()
         assert code == 0
         assert doc.read_bytes() == b"# Title\r\n\r\nsome text\r\n"
@@ -1357,7 +1403,7 @@ class TestMarkdownlintFixer:
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"\xef\xbb\xbf# Title\n\nsome text   \n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
-        code = main(["format", str(doc)])
+        code = main(["format", "--config", str(no_convention(tmp_path)), str(doc)])
         capsys.readouterr()
         assert code == 0
         assert doc.read_bytes() == b"\xef\xbb\xbf# Title\n\nsome text\n"
@@ -1374,13 +1420,13 @@ class TestMarkdownlintFixer:
     def test_fixes_keep_mark_codec_and_line_endings(
         self, monkeypatch, runtime_cache, tmp_path, capsys, codec, bom, newline
     ):
-        # markdownlint's fixer works on the decoded text; the write-back
-        # spells the file the way it was read, in every encoding md-check
-        # recognizes and with each line-ending style.
+        # markdownlint's fixer works on the decoded text; with no storage
+        # convention the write-back spells the file the way it was read, in
+        # every encoding md-check recognizes and with each line-ending style.
         doc = tmp_path / "doc.md"
         doc.write_bytes(bom + "# Title\n\nsome text   \n".replace("\n", newline).encode(codec))
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
-        code = main(["format", str(doc)])
+        code = main(["format", "--config", str(no_convention(tmp_path)), str(doc)])
         capsys.readouterr()
         assert code == 0
         assert doc.read_bytes() == bom + "# Title\n\nsome text\n".replace("\n", newline).encode(
@@ -1400,7 +1446,7 @@ class TestMarkdownlintFixer:
 
     def test_ignored_rule_is_not_fixed(self, run_format, tmp_path):
         config = tmp_path / "ignore.toml"
-        config.write_text('[global.lint]\nignore = ["MD009"]\n', encoding="utf-8")
+        config.write_text('[global.lint]\nignore = ["MD009"]\n', encoding="utf-8", newline="\n")
         code, _, _ = run_format(
             "# Title\n\nsome text   \n", extra_args=["--check", "--config", str(config)]
         )
@@ -1409,7 +1455,7 @@ class TestMarkdownlintFixer:
 
     def test_a_rule_the_table_disables_is_not_fixed(self, run_format, tmp_path):
         config = tmp_path / "rule-off.toml"
-        config.write_text("[global.markdownlint]\nMD009 = false\n", encoding="utf-8")
+        config.write_text("[global.markdownlint]\nMD009 = false\n", encoding="utf-8", newline="\n")
         code, _, _ = run_format(
             "# Title\n\nsome text   \n", extra_args=["--check", "--config", str(config)]
         )
@@ -1417,7 +1463,9 @@ class TestMarkdownlintFixer:
 
     def test_per_file_ignored_rule_is_not_fixed(self, run_format, tmp_path):
         config = tmp_path / "per-file.toml"
-        config.write_text('[per-file."*doc.md".lint]\nignore = ["MD009"]\n', encoding="utf-8")
+        config.write_text(
+            '[per-file."*doc.md".lint]\nignore = ["MD009"]\n', encoding="utf-8", newline="\n"
+        )
         code, _, _ = run_format(
             "# Title\n\nsome text   \n", extra_args=["--check", "--config", str(config)]
         )
@@ -1454,6 +1502,7 @@ class TestMarkdownlintFixer:
         config.write_text(
             "[format]\nmax_rounds = 1\n[global.content]\nparagraph_multiline = true\n",
             encoding="utf-8",
+            newline="\n",
         )
         doc = tmp_path / "doc.md"
         doc.write_bytes(b"# T\n\na   \nb\n")
@@ -1517,7 +1566,7 @@ class TestDiffAppliesWithGit:
         doc = tmp_path / "doc.md"
         doc.write_bytes(data.encode("utf-8"))
         (tmp_path / "mdc.toml").write_text(
-            "[global.reference]\nurl_unreachable = false\n" + config, encoding="utf-8"
+            "[global.reference]\nurl_unreachable = false\n" + config, encoding="utf-8", newline="\n"
         )
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         monkeypatch.chdir(tmp_path)
@@ -1547,11 +1596,11 @@ class TestDiscoveredConfigPolicy:
             docs: dict[str, str],
             args: list[str],
         ) -> tuple[int, str, str]:
-            (tmp_path / ".md-check.toml").write_text(config_text, encoding="utf-8")
+            (tmp_path / ".md-check.toml").write_text(config_text, encoding="utf-8", newline="\n")
             for rel, text in {**discovered, **docs}.items():
                 path = tmp_path / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text, encoding="utf-8")
+                path.write_text(text, encoding="utf-8", newline="\n")
             monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
             monkeypatch.chdir(tmp_path)
             code = main(args)
@@ -1620,7 +1669,7 @@ class TestDiscoveredConfigPolicy:
 
     def test_narrow_select_fixes_only_the_selected_rule(self, run_format, tmp_path):
         config = tmp_path / "narrow.toml"
-        config.write_text('[global.lint]\nselect = ["MD047"]\n', encoding="utf-8")
+        config.write_text('[global.lint]\nselect = ["MD047"]\n', encoding="utf-8", newline="\n")
         code, _, _ = run_format("# Title\n\nsome text   ", extra_args=["--config", str(config)])
         assert code == 0
         # MD047 (selected) fixed: final newline added; MD009 (not selected)
@@ -1632,6 +1681,7 @@ class TestDiscoveredConfigPolicy:
         config.write_text(
             '[global.lint]\nselect = ["MD009"]\n[global.markdownlint]\nMD009 = { br_spaces = 3 }\n',
             encoding="utf-8",
+            newline="\n",
         )
         code, _, _ = run_format("keep   \n", extra_args=["--config", str(config)])
         assert code == 0
@@ -1653,6 +1703,7 @@ class TestDiscoveredConfigPolicy:
         config.write_text(
             '[global.lint]\nselect = ["MD047"]\n[global.markdownlint]\nMD009 = { br_spaces = 2 }\n',
             encoding="utf-8",
+            newline="\n",
         )
         code, _, _ = run_format("# Title\n\nsome text   ", extra_args=["--config", str(config)])
         assert code == 0
@@ -1663,6 +1714,7 @@ class TestDiscoveredConfigPolicy:
         config.write_text(
             '[global.lint]\nselect = ["MD047"]\n[global.markdownlint]\ndefault = false\n',
             encoding="utf-8",
+            newline="\n",
         )
         code, _, _ = run_format("# Title\n\nsome text", extra_args=["--config", str(config)])
         assert code == 0
@@ -1681,7 +1733,9 @@ class TestDiscoveredConfigPolicy:
         # The own formatter joins the wrapped paragraph first; markdownlint's
         # MD009 then trims the trailing spaces the joined line carries.
         config = tmp_path / "paragraphs.toml"
-        config.write_text("[global.content]\nparagraph_multiline = true\n", encoding="utf-8")
+        config.write_text(
+            "[global.content]\nparagraph_multiline = true\n", encoding="utf-8", newline="\n"
+        )
         code, _, _ = run_format("# Title\n\none\ntwo   \n", extra_args=["--config", str(config)])
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\none two\n"
@@ -1695,10 +1749,11 @@ class TestDiscoveredConfigPolicy:
         config.write_text(
             "[global.content]\nparagraph_multiline = true\n[global.markdownlint]\nMD013 = false\n",
             encoding="utf-8",
+            newline="\n",
         )
         doc = tmp_path / "doc.md"
         original = "# Title\n\nsee $\\left( a % note\nb \\right)$ here\n"
-        doc.write_text(original, encoding="utf-8")
+        doc.write_text(original, encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         assert main(["format", "--config", str(config), str(doc)]) == 0
         capsys.readouterr()
@@ -1713,9 +1768,10 @@ class TestDiscoveredConfigPolicy:
         config.write_text(
             "[global.content]\nparagraph_multiline = true\n[global.markdownlint]\nMD013 = false\n",
             encoding="utf-8",
+            newline="\n",
         )
         doc = tmp_path / "doc.md"
-        doc.write_text("# Title\n\na\nb  \nc\nd\\\ne\nf\n", encoding="utf-8")
+        doc.write_text("# Title\n\na\nb  \nc\nd\\\ne\nf\n", encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         assert main(["format", "--config", str(config), str(doc)]) == 0
         capsys.readouterr()
@@ -1736,7 +1792,9 @@ class TestDiscoveredConfigPolicy:
         # fixer strips them first; the own formatters then run once more over
         # the document it changed, so one format run joins the lines too.
         config = tmp_path / "paragraphs.toml"
-        config.write_text("[global.content]\nparagraph_multiline = true\n", encoding="utf-8")
+        config.write_text(
+            "[global.content]\nparagraph_multiline = true\n", encoding="utf-8", newline="\n"
+        )
         doc = tmp_path / "doc.md"
         original = "# Title\n\na   \nb\n"
         doc.write_bytes(original.encode("utf-8"))
@@ -1762,11 +1820,13 @@ class TestDiscoveredConfigPolicy:
         # whose fix uncovers own-formatter work gets a second pass, over
         # that document alone, which then adds nothing.
         config = tmp_path / "paragraphs.toml"
-        config.write_text("[global.content]\nparagraph_multiline = true\n", encoding="utf-8")
+        config.write_text(
+            "[global.content]\nparagraph_multiline = true\n", encoding="utf-8", newline="\n"
+        )
         converging = tmp_path / "converging.md"
-        converging.write_text("# T\n\na   \nb\n", encoding="utf-8")
+        converging.write_text("# T\n\na   \nb\n", encoding="utf-8", newline="\n")
         clean = tmp_path / "clean.md"
-        clean.write_text("# T\n\ntext\n", encoding="utf-8")
+        clean.write_text("# T\n\ntext\n", encoding="utf-8", newline="\n")
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         passes: list[list[str]] = []
         real = markdownlint.fix_documents
@@ -1788,11 +1848,13 @@ class TestDiscoveredConfigPolicy:
         config.write_text(
             "[global.content]\nparagraph_multiline = true\n[global.markdownlint]\nMD013 = false\n",
             encoding="utf-8",
+            newline="\n",
         )
         doc = tmp_path / "doc.md"
         doc.write_text(
             "# Title\n\ninline $\\frac{1}{2} +\nx$ and display $$a^2 +\nb^2$$ end\n",
             encoding="utf-8",
+            newline="\n",
         )
         monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
         assert main(["format", "--config", str(config), str(doc)]) == 0
@@ -1808,7 +1870,7 @@ class TestDiscoveredConfigPolicy:
 
     def test_would_format_enables_content_rewriting_rule(self, run_format, tmp_path):
         config = tmp_path / "would.toml"
-        config.write_text('[format]\nwould_format = ["MD010"]\n', encoding="utf-8")
+        config.write_text('[format]\nwould_format = ["MD010"]\n', encoding="utf-8", newline="\n")
         code, _, _ = run_format("```\n\ttabbed code\n```\n", extra_args=["--config", str(config)])
         assert code == 0
         assert "\t" not in (tmp_path / "doc.md").read_text(encoding="utf-8")
@@ -1818,6 +1880,7 @@ class TestDiscoveredConfigPolicy:
         config.write_text(
             '[global.lint]\nignore = ["MD009"]\n[format]\nwould_format = ["MD009"]\n',
             encoding="utf-8",
+            newline="\n",
         )
         code, _, _ = run_format("# Title\n\nsome text   \n", extra_args=["--config", str(config)])
         assert code == 0
@@ -1825,14 +1888,16 @@ class TestDiscoveredConfigPolicy:
 
     def test_not_format_vetoes_a_markdownlint_rule(self, run_format, tmp_path):
         config = tmp_path / "notfmt.toml"
-        config.write_text('[format]\nnot_format = ["MD009"]\n', encoding="utf-8")
+        config.write_text('[format]\nnot_format = ["MD009"]\n', encoding="utf-8", newline="\n")
         code, _, _ = run_format("# Title\n\nsome text   \n", extra_args=["--config", str(config)])
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text   \n"
 
     def test_not_format_layer_skips_markdownlint_fixing(self, run_format, tmp_path):
         config = tmp_path / "layer.toml"
-        config.write_text('[format]\nnot_format = ["markdownlint"]\n', encoding="utf-8")
+        config.write_text(
+            '[format]\nnot_format = ["markdownlint"]\n', encoding="utf-8", newline="\n"
+        )
         code, _, _ = run_format("# Title\n\nsome text   \n", extra_args=["--config", str(config)])
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text   \n"
@@ -1840,18 +1905,20 @@ class TestDiscoveredConfigPolicy:
     def test_tags_shape_select_not_format_and_would_format(self, run_format, tmp_path):
         # not_format = ["whitespace"] vetoes MD009 while MD047 still fixes.
         config = tmp_path / "tag-notfmt.toml"
-        config.write_text('[format]\nnot_format = ["whitespace"]\n', encoding="utf-8")
+        config.write_text('[format]\nnot_format = ["whitespace"]\n', encoding="utf-8", newline="\n")
         code, _, _ = run_format("# Title\n\nsome text   ", extra_args=["--config", str(config)])
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text   \n"
         # select = ["whitespace"] fixes MD009 while MD047 (blank_lines) is
         # not selected, so the missing final newline stays.
-        config.write_text('[global.lint]\nselect = ["whitespace"]\n', encoding="utf-8")
+        config.write_text(
+            '[global.lint]\nselect = ["whitespace"]\n', encoding="utf-8", newline="\n"
+        )
         code, _, _ = run_format("# Title\n\nsome text   ", extra_args=["--config", str(config)])
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text"
         # would_format = ["hard_tab"] enables MD010.
-        config.write_text('[format]\nwould_format = ["hard_tab"]\n', encoding="utf-8")
+        config.write_text('[format]\nwould_format = ["hard_tab"]\n', encoding="utf-8", newline="\n")
         code, _, _ = run_format("```\n\ttabbed code\n```\n", extra_args=["--config", str(config)])
         assert code == 0
         assert "\t" not in (tmp_path / "doc.md").read_text(encoding="utf-8")
@@ -1859,18 +1926,24 @@ class TestDiscoveredConfigPolicy:
     def test_aliases_shape_select_not_format_and_would_format(self, run_format, tmp_path):
         # An alias names its one rule exactly as a tag names its rules.
         config = tmp_path / "alias-notfmt.toml"
-        config.write_text('[format]\nnot_format = ["no-trailing-spaces"]\n', encoding="utf-8")
+        config.write_text(
+            '[format]\nnot_format = ["no-trailing-spaces"]\n', encoding="utf-8", newline="\n"
+        )
         code, _, _ = run_format("# Title\n\nsome text   ", extra_args=["--config", str(config)])
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text   \n"
         config.write_text(
-            '[global.lint]\nselect = ["markdownlint.no-trailing-spaces"]\n', encoding="utf-8"
+            '[global.lint]\nselect = ["markdownlint.no-trailing-spaces"]\n',
+            encoding="utf-8",
+            newline="\n",
         )
         code, _, _ = run_format("# Title\n\nsome text   ", extra_args=["--config", str(config)])
         assert code == 0
         assert (tmp_path / "doc.md").read_text(encoding="utf-8") == "# Title\n\nsome text"
         config.write_text(
-            '[format]\nwould_format = ["markdownlint.no-hard-tabs"]\n', encoding="utf-8"
+            '[format]\nwould_format = ["markdownlint.no-hard-tabs"]\n',
+            encoding="utf-8",
+            newline="\n",
         )
         code, _, _ = run_format("```\n\ttabbed code\n```\n", extra_args=["--config", str(config)])
         assert code == 0
@@ -2041,8 +2114,8 @@ def corpus(root: Path) -> Path:
             sources = sorted(path for path in (repo / source).glob("*.md"))
         for path in sources:
             text = re.sub(r"https?://[^\s)>\]]+", "link-target", path.read_text(encoding="utf-8"))
-            (target / path.name).write_text(text, encoding="utf-8")
-    (root / "kitchen.md").write_text(KITCHEN_SINK, encoding="utf-8")
+            (target / path.name).write_text(text, encoding="utf-8", newline="\n")
+    (root / "kitchen.md").write_text(KITCHEN_SINK, encoding="utf-8", newline="\n")
     return root
 
 
@@ -2088,6 +2161,7 @@ class TestDefaultsAreNoConfiguration:
             config.write_text(
                 DEFAULTS_FILE.read_text(encoding="utf-8").replace("extends = []\n", ""),
                 encoding="utf-8",
+                newline="\n",
             )
             args += ["--config", str(config)]
         return root, args

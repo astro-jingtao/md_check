@@ -37,8 +37,8 @@ url_unreachable = { enabled = true, timeout_ms = 10000, methods = ["head", "get"
 [global.content]
 forbidden_word = { ban = ["TODO", "FIXME"] }
 image_alt_short = { min_length = 0 }
-encoding_mismatch = { expected = "*" }      # any encoding; "utf-8" or "utf-16-le-bom" flags (and format stores) files not in it
-line_ending_mismatch = { expected = "*" }   # any line ending; "lf", "crlf", or "cr" flags (and format writes) files not that way
+encoding_mismatch = { expected = "utf-8" }      # the encoding every file is stored in (the default); "gbk" or "utf-16-le-bom" flags (and format stores) files not in it
+line_ending_mismatch = { expected = "lf" }      # the line ending every file is stored with (the default); "crlf", "cr", or "git" flags (and format writes) files not that way
 frontmatter_dialect = { expected = "yaml" }  # the dialect every block is stored in; "toml", "json" flag (and format rewrites) blocks not in it
 read_frontmatter = ["json", "toml", "yaml"]  # the dialects a block is tried under, strictest first; or an explicit list in the order written
 read_encodings = ["utf-8"]                  # the default read chain itself: a mark-less file is strict UTF-8
@@ -367,7 +367,7 @@ The storage keys govern one stage of the flow each. `read_encodings` and `read_f
         - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
       - An array of tables: `[[global.content.required_title.headings]]`.
 - **`encoding_mismatch`** — `content.encoding-mismatch`: a file not stored in the declared encoding
-  - default: `{ enabled = true, expected = "*" }`
+  - default: `{ enabled = true, expected = "utf-8" }`
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
@@ -376,30 +376,30 @@ The storage keys govern one stage of the flow each. `read_encodings` and `read_f
   - A document conforms when md-check can read it as that encoding — its bytes decode in the codec without error, carrying the mark the spelling names — judged byte-exactly: the file's bytes are that mark plus its text re-encoded in the codec. A pure-ASCII file conforms to every ASCII-superset encoding.
   - Anything else is flagged, and `mdc format` writes it the declared way — a file `read_encodings` read in another codec is transcoded — unless `not_format` vetoes the fix.
   - Codecs carrying the mark inside themselves (`utf-8-sig`, `utf-16`, `utf-32`) are rejected: name the byte order and the mark. Aliases are normalized (`GBK` is `gbk`).
+  - A project with no storage convention switches the rule off (`encoding_mismatch = false`): nothing is checked and format stores each file as it was read.
   - options
     - **`expected`**
-      - default: `"*"`
+      - default: `"utf-8"`
       - allowed values
-        - `"*"` — any encoding; each file keeps the encoding it was read with and the rule reports nothing
         - `<codec>` — the encoding every document is stored in, by Python codec name: `utf-8`, `gbk`, `shift_jis`, `cp1252`, … — the plain name is the mark-less spelling
         - `<codec>-bom` — the marked form of a UTF codec: `utf-8-bom`, `utf-16-le-bom`, `utf-32-be-bom` — a convention of its own next to the plain name
 - **`line_ending_mismatch`** — `content.line-ending-mismatch`: a file whose lines end in anything but the declared line ending, a mixed file included
-  - default: `{ enabled = true, expected = "*" }`
+  - default: `{ enabled = true, expected = "lf" }`
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
     - `{ enabled = true | false, expected = … }` — the state next to the rule's options; an option left out keeps its default
   - `mdc format` fixes it: the write-back spells every line the declared way — under `expected = "git"`, the line ending git gives the file
   - `mdc format` writes every line of a flagged file this way unless `not_format` vetoes the fix. A document with no line break at all has none to judge.
+  - A project with no storage convention switches the rule off (`line_ending_mismatch = false`): nothing is checked and format stores each file as it was read.
   - options
     - **`expected`**
-      - default: `"*"`
+      - default: `"lf"`
       - allowed values
-        - `"*"` — any line ending; each file keeps its own and the rule reports nothing
         - `"lf"` — every line ends with `\n`
         - `"crlf"` — every line ends with `\r\n`
         - `"cr"` — every line ends with `\r`
-        - `"git"` — the line ending git gives the file in the working tree: the file's `eol` attribute, else its `text` attribute with `core.eol`, else `core.autocrlf` — where git converts nothing, any line ending is accepted, as under `"*"`
+        - `"git"` — the line ending git gives the file in the working tree: the file's `eol` attribute, else its `text` attribute with `core.eol`, else `core.autocrlf` — where git converts nothing (nothing configured, a file marked `-text`, or a file outside any repository) the rule is off for that file: any line ending is accepted, a mixed one included
 - **`read_frontmatter`**
   - default: `["json", "toml", "yaml"]`
   - allowed values

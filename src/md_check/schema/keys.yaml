@@ -609,7 +609,7 @@ sections:
         rule: content.encoding-mismatch
         description: a file not stored in the declared encoding
         enabled: true
-        check: on unless `encoding_mismatch.expected = "*"` (the default)
+        check: "on"
         format: the write-back stores the file in the declared encoding
         notes:
           - >-
@@ -626,15 +626,15 @@ sections:
             Codecs carrying the mark inside themselves (`utf-8-sig`,
             `utf-16`, `utf-32`) are rejected: name the byte order and the
             mark. Aliases are normalized (`GBK` is `gbk`).
+          - >-
+            A project with no storage convention switches the rule off
+            (`encoding_mismatch = false`): nothing is checked and format
+            stores each file as it was read.
         options:
           - name: expected
             kind: encoding
-            default: "*"
+            default: utf-8
             allowed:
-              - spelling: "*"
-                meaning: >-
-                  any encoding; each file keeps the encoding it was read with
-                  and the rule reports nothing
               - spelling: <codec>
                 meaning: >-
                   the encoding every document is stored in, by Python codec
@@ -654,20 +654,22 @@ sections:
           a file whose lines end in anything but the declared line ending, a
           mixed file included
         enabled: true
-        check: on unless `line_ending_mismatch.expected = "*"` (the default)
+        check: "on"
         format: the write-back spells every line the declared way — under `expected = "git"`, the line ending git gives the file
         notes:
           - >-
             `mdc format` writes every line of a flagged file this way unless
             `not_format` vetoes the fix. A document with no line break at all
             has none to judge.
+          - >-
+            A project with no storage convention switches the rule off
+            (`line_ending_mismatch = false`): nothing is checked and format
+            stores each file as it was read.
         options:
           - name: expected
             kind: line-ending
-            default: "*"
+            default: lf
             allowed:
-              - spelling: "*"
-                meaning: any line ending; each file keeps its own and the rule reports nothing
               - spelling: lf
                 meaning: every line ends with `\n`
               - spelling: crlf
@@ -679,7 +681,9 @@ sections:
                   the line ending git gives the file in the working tree: the
                   file's `eol` attribute, else its `text` attribute with
                   `core.eol`, else `core.autocrlf` — where git converts
-                  nothing, any line ending is accepted, as under `"*"`
+                  nothing (nothing configured, a file marked `-text`, or a
+                  file outside any repository) the rule is off for that
+                  file: any line ending is accepted, a mixed one included
 
       - name: read_frontmatter
         kind: frontmatter-dialects

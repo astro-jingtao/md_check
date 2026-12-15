@@ -798,12 +798,29 @@ CRLF = {"line_ending_mismatch": {"expected": "crlf"}}
 
 
 class TestEncodingConvention:
-    def test_any_convention_reports_nothing(self, tmp_path):
-        # "*" is the default: any storage passes, a mixed or undecodable file included.
+    def test_an_off_rule_reports_nothing(self, tmp_path):
+        # No storage convention: the rule is off, and any storage passes —
+        # a marked UTF-16 or a GBK file.
+        off = {"encoding_mismatch": {"enabled": False}}
+        assert check_bytes(tmp_path, b"\xff\xfe" + "# T\n".encode("utf-16-le"), off) == []
+        assert check_bytes(tmp_path, "标题\n".encode("gbk"), off) == []
+
+    def test_the_default_convention_is_utf8(self, tmp_path):
+        # utf-8 is a real convention, on by default: a file in another
+        # encoding is flagged, a marked or undecodable one included.
         data = b"\xff\xfe" + "# T\n".encode("utf-16-le")
-        assert check_bytes(tmp_path, data, {}) == []
-        assert check_bytes(tmp_path, "标题\n".encode("gbk"), {}) == []
-        assert check_bytes(tmp_path, data, {"encoding_mismatch": {"expected": "*"}}) == []
+        assert check_bytes(tmp_path, data, {}) == [
+            (
+                "content.encoding-mismatch",
+                "file is utf-16-le with a byte-order mark; the project encoding is utf-8",
+            )
+        ]
+        assert check_bytes(tmp_path, "标题\n".encode("gbk"), {}) == [
+            (
+                "content.encoding-mismatch",
+                "its bytes are not clean utf-8 text; the project encoding is utf-8",
+            )
+        ]
 
     def test_utf16_file_under_utf8_is_flagged_naming_both(self, tmp_path):
         data = b"\xfe\xff" + "# T\n".encode("utf-16-be")
@@ -868,7 +885,11 @@ class TestEncodingConvention:
             tmp_path, "标题\n".encode(), {"encoding_mismatch": {"expected": "gbk"}}
         ) == [("content.encoding-mismatch", "file is utf-8; the project encoding is gbk")]
         # The line endings are not the encoding rule's to judge.
-        assert check_bytes(tmp_path, b"# T\r\n", UTF8) == []
+        utf8_only = {
+            "encoding_mismatch": {"expected": "utf-8"},
+            "line_ending_mismatch": {"enabled": False},
+        }
+        assert check_bytes(tmp_path, b"# T\r\n", utf8_only) == []
 
     def test_read_encodings_make_a_legacy_file_checkable(self, tmp_path):
         # Told to try gbk after utf-8, md-check reads the GBK file as GBK:
@@ -949,10 +970,20 @@ class TestEncodingConvention:
 
 
 class TestLineEndingConvention:
-    def test_any_convention_reports_nothing(self, tmp_path):
-        # "*" is the default: every style passes, a mixed file included.
-        assert check_bytes(tmp_path, b"a\r\nb\r\n", {}) == []
-        assert check_bytes(tmp_path, b"a\r\nb\n", {"line_ending_mismatch": {"expected": "*"}}) == []
+    def test_an_off_rule_reports_nothing(self, tmp_path):
+        # No line-ending convention: the rule is off, and every style passes,
+        # a mixed file included.
+        off = {"line_ending_mismatch": {"enabled": False}}
+        assert check_bytes(tmp_path, b"a\r\nb\r\n", off) == []
+        assert check_bytes(tmp_path, b"a\r\nb\n", off) == []
+
+    def test_the_default_convention_is_lf(self, tmp_path):
+        assert check_bytes(tmp_path, b"a\r\nb\n", {}) == [
+            (
+                "content.line-ending-mismatch",
+                "file holds mixed line endings (lf and crlf); the project line ending is lf",
+            )
+        ]
 
     def test_lf_convention_flags_crlf_and_cr(self, tmp_path):
         assert check_bytes(tmp_path, b"# T\r\n\r\nbody\r\n", LF) == [

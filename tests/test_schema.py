@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from md_check import providers, schema
-from md_check.config import ANY_VALUE, PARSERS, Config, load_config
+from md_check.config import PARSERS, Config, load_config
 from md_check.document.storage import DEFAULT_READ_ENCODINGS, LINE_ENDING_STYLES
 from md_check.format import OWN_FORMATTERS
 from md_check.runtime import TOOLS
@@ -177,7 +177,7 @@ class TestConfigurationTable:
         # Nothing is written under the three rule areas, and every area's
         # effective settings are the table's default tree.
         path = tmp_path / ".md-check.toml"
-        path.write_text("", encoding="utf-8")
+        path.write_text("", encoding="utf-8", newline="\n")
         loaded = load_config(path)
         built_in = Config()
         assert (loaded.content, loaded.format, loaded.render) == (
@@ -189,10 +189,10 @@ class TestConfigurationTable:
 
     def test_every_line_ending_spelling_is_a_style(self):
         # Every spelling a file may carry maps to what the check and the
-        # write-back apply; the any-value and `git` are resolved elsewhere.
+        # write-back apply; `git` is resolved elsewhere.
         expected = option("content", "line_ending_mismatch", "expected")
         literal = [value.spelling for value in expected.allowed if not value.placeholder]
-        assert set(literal) <= {ANY_VALUE, "git", *LINE_ENDING_STYLES}
+        assert set(literal) <= {"git", *LINE_ENDING_STYLES}
 
     def test_defaults_are_fresh_copies(self):
         first = schema.default("lint", "select")
@@ -441,6 +441,7 @@ class TestRegeneration:
         doc.write_text(
             f"# R\n\n{block('rules.render')}\n\nprose\n\n{block('content')}\n",
             encoding="utf-8",
+            newline="\n",
         )
         assert schema_main.main([str(doc)]) == 0
         text = doc.read_text(encoding="utf-8")

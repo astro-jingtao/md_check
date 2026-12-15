@@ -39,7 +39,6 @@ import yaml
 from md_check.util import with_article
 
 __all__ = [
-    "ANY",
     "GIT",
     "LAYERS",
     "MARKDOWNLINT_ALIASES",
@@ -82,13 +81,8 @@ __all__ = [
     "written_default",
 ]
 
-#: The any-value of the storage conventions ``encoding`` and ``line_ending``:
-#: every encoding, every line ending is accepted and the two rules report
-#: nothing. It is the default of both — an absent key is this value.
-ANY = "*"
-
-#: The ``line_ending`` spelling that takes the convention from the
-#: repository's git configuration.
+#: The ``line_ending_mismatch.expected`` spelling that takes the convention
+#: from the repository's git configuration.
 GIT = "git"
 
 #: The two data files of the table, inside the package.

@@ -19,7 +19,7 @@ class TestScratchDir:
             path = scratch
             assert path.parent == tmp_path / "mdc"
             assert path.name.startswith("run-")
-            (path / "hand-off.json").write_text("{}", encoding="utf-8")
+            (path / "hand-off.json").write_text("{}", encoding="utf-8", newline="\n")
         assert not path.exists()
         assert (tmp_path / "mdc").is_dir()
 

@@ -37,17 +37,17 @@ class TestLinkTargets:
 
     def test_directory_link_existence_only(self, tmp_path):
         (tmp_path / "docs").mkdir()
-        (tmp_path / "docs" / "x.md").write_text("x", encoding="utf-8")
+        (tmp_path / "docs" / "x.md").write_text("x", encoding="utf-8", newline="\n")
         assert rules(tmp_path, "[docs](docs)\n") == []
 
     def test_percent_encoded_target_resolves(self, tmp_path):
         # The href travels as written; the reference layer decodes it the
         # way GitHub does (no encode-then-decode round trip).
-        (tmp_path / "my file.md").write_text("# F\n", encoding="utf-8")
+        (tmp_path / "my file.md").write_text("# F\n", encoding="utf-8", newline="\n")
         assert rules(tmp_path, "[go](my%20file.md)\n") == []
 
     def test_angle_destination_with_space_resolves(self, tmp_path):
-        (tmp_path / "my file.md").write_text("# F\n", encoding="utf-8")
+        (tmp_path / "my file.md").write_text("# F\n", encoding="utf-8", newline="\n")
         assert rules(tmp_path, "[go](<my file.md>)\n") == []
 
     def test_definition_with_destination_on_its_own_line_resolves(self, tmp_path):
@@ -56,7 +56,7 @@ class TestLinkTargets:
         assert rules(tmp_path, "[x][guide]\n\n[guide]:\nmissing-file.md\n") == [
             "reference.link-missing"
         ]
-        (tmp_path / "target.md").write_text("# T\n", encoding="utf-8")
+        (tmp_path / "target.md").write_text("# T\n", encoding="utf-8", newline="\n")
         assert rules(tmp_path, '[x][guide]\n\n[guide]:\n   target.md\n"the title"\n') == []
 
 
@@ -108,7 +108,7 @@ class TestAnchors:
         assert rules(tmp_path, "# Setup\n[x](#Setup)\n") == ["reference.anchor-missing"]
 
     def test_anchor_in_non_markdown_target_skipped(self, tmp_path):
-        (tmp_path / "page.html").write_text("<html></html>", encoding="utf-8")
+        (tmp_path / "page.html").write_text("<html></html>", encoding="utf-8", newline="\n")
         assert rules(tmp_path, "[x](page.html#frag)\n") == []
 
 

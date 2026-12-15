@@ -16,7 +16,7 @@ def write_doc(tmp_path: Path, name: str, text: str, math: DollarMath | None = No
     """Write a Markdown file and return its parsed Document."""
     path = tmp_path / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
     return Document(path, math=math)
 
 

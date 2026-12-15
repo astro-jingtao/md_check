@@ -25,10 +25,11 @@ rewrites it in the expected dialect (:func:`emit_frontmatter`).
 
 A project declares how its documents are stored with
 ``encoding_mismatch.expected`` and ``line_ending_mismatch.expected``
-(``"*"``, the default, accepts any storage and the rules report nothing);
-a document stored otherwise is flagged and ``mdc format`` writes it the
-convention's way (:func:`md_check.format._target_storage`) unless
-``[format] not_format`` vetoes the conversion.
+(``utf-8`` and ``lf`` by default); a document stored otherwise is flagged
+and ``mdc format`` writes it the convention's way
+(:func:`md_check.format._target_storage`) unless ``[format] not_format``
+vetoes the conversion. A rule switched off checks no storage and converts
+none.
 """
 
 from __future__ import annotations
@@ -44,7 +45,6 @@ import tomli_w
 import yaml
 
 from md_check.config import (
-    ANY_VALUE,
     Config,
     ContentSettings,
     RequiredTitle,
@@ -279,7 +279,7 @@ def _check_encoding(doc: Document, content: ContentSettings) -> list[Finding]:
     file is not readable text in the convention.
     """
     rule = content.encoding_mismatch
-    if not rule.enabled or rule.expected == ANY_VALUE:
+    if not rule.enabled:
         return []
     if doc.stored_in(convention_encoding(rule.expected)):
         return []
@@ -305,10 +305,10 @@ def _check_line_endings(
     ending; a mixed file is flagged too. A document with no line break at
     all has none to judge. Under ``line_ending_mismatch.expected = "git"``
     the convention is the one git gives the file, its setting named in the
-    message; where git converts nothing (``git_ending`` None) any line
-    ending is accepted."""
+    message; where git converts nothing (``git_ending`` None) the rule is
+    off for that file and reports nothing."""
     rule = content.line_ending_mismatch
-    if not rule.enabled or rule.expected == ANY_VALUE:
+    if not rule.enabled:
         return []
     expected, origin = rule.expected, ""
     if expected == GIT:

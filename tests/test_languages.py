@@ -57,7 +57,11 @@ def ban(word: str) -> list[ForbiddenWordGroup]:
 
 def write_config(tmp_path: Path, group: str) -> Path:
     path = tmp_path / ".md-check.toml"
-    path.write_text(f"[global.content]\nforbidden_word = {{ ban = [{group}] }}\n", encoding="utf-8")
+    path.write_text(
+        f"[global.content]\nforbidden_word = {{ ban = [{group}] }}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
     return path
 
 

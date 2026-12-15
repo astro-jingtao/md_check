@@ -7,9 +7,10 @@ decides what to write on checkout (:func:`working_tree_line_endings`): the
 file's ``eol`` attribute; else, for a file git treats as text, ``core.eol``;
 else ``core.autocrlf``. Where none of these decides — nothing configured,
 ``core.autocrlf`` off or ``input`` without attributes, a file marked
-``-text``, or a file outside any repository — git converts nothing and any
-line ending is accepted. A git that cannot be asked (not installed, or
-failing) stops the run: the convention was asked for and cannot be read.
+``-text``, or a file outside any repository — git converts nothing and the
+rule is off for that file: no line ending is checked, a mixed one included,
+and ``mdc format`` writes none. A git that cannot be asked (not installed,
+or failing) stops the run: the convention was asked for and cannot be read.
 """
 
 from __future__ import annotations

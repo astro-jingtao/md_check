@@ -67,7 +67,7 @@ AREAS = ("render", "reference", "content")
 def load(tmp_path, toml_text: str) -> Config:
     """Load config text written into a temp file."""
     path = tmp_path / ".md-check.toml"
-    path.write_text(toml_text, encoding="utf-8")
+    path.write_text(toml_text, encoding="utf-8", newline="\n")
     return load_config(path)
 
 
@@ -276,9 +276,7 @@ class TestRuleKeys:
             load(tmp_path, "[global.reference]\nurl_unreachable = { enabled = 1 }\n")
 
     def test_an_option_outside_its_allowed_values_is_rejected(self, tmp_path):
-        with pytest.raises(
-            ConfigError, match=r"'foo' is not one of \['\*', 'cr', 'crlf', 'git', 'lf'\]"
-        ):
+        with pytest.raises(ConfigError, match=r"'foo' is not one of \['cr', 'crlf', 'git', 'lf'\]"):
             load(tmp_path, '[global.content]\nline_ending_mismatch = { expected = "foo" }\n')
         with pytest.raises(
             ConfigError, match=r"line_ending_mismatch\.expected: 'foo' is not one of"
@@ -461,13 +459,27 @@ class TestContentSection:
             True, canonical
         )
 
-    @pytest.mark.parametrize("value", ["lf", "crlf", "cr", "git", "*"])
+    @pytest.mark.parametrize("value", ["lf", "crlf", "cr", "git"])
     def test_every_line_ending_is_a_valid_convention(self, tmp_path, value):
         config = load(
             tmp_path, f'[global.content]\nline_ending_mismatch = {{ expected = "{value}" }}\n'
         )
         assert effective_content(config, "a.md").line_ending_mismatch == LineEndingMismatch(
             True, value
+        )
+
+    def test_no_spelling_accepts_any_storage(self, tmp_path):
+        # A project with no storage convention switches the rule off; `"*"`
+        # names neither an encoding nor a line ending.
+        with pytest.raises(ConfigError, match=r"'\*' is not a text encoding"):
+            load(tmp_path, '[global.content]\nencoding_mismatch = { expected = "*" }\n')
+        with pytest.raises(ConfigError, match=r"'\*' is not one of \['cr', 'crlf', 'git', 'lf'\]"):
+            load(tmp_path, '[global.content]\nline_ending_mismatch = { expected = "*" }\n')
+
+    def test_an_off_rule_checks_and_converts_no_storage(self, tmp_path):
+        config = load(tmp_path, "[global.content]\nencoding_mismatch = false\n")
+        assert effective_content(config, "a.md").encoding_mismatch == EncodingMismatch(
+            False, "utf-8"
         )
 
     def test_storage_conventions_round_trip_and_scope_per_file(self, tmp_path):
@@ -840,8 +852,8 @@ class TestExampleFile:
         assert content.frontmatter_missing_key == FrontmatterMissingKey(True, ["title"])
         assert content.image_alt_short == ImageAltShort(True, 0)
         assert (content.encoding_mismatch.expected, content.line_ending_mismatch.expected) == (
-            "*",
-            "*",
+            "utf-8",
+            "lf",
         )
         assert content.read_encodings == ["utf-8"]
         legacy = effective_content(config, "docs/legacy/a.md")

@@ -659,9 +659,9 @@ class TestLintSuppression:
 def run_check(tmp_path, capsys, text: str) -> tuple[int, str]:
     """Run `mdc check` over one document with every external tool off; return code and output."""
     doc = tmp_path / "doc.md"
-    doc.write_text(text, encoding="utf-8")
+    doc.write_text(text, encoding="utf-8", newline="\n")
     config = tmp_path / "test.toml"
-    config.write_text(TOOLS_OFF, encoding="utf-8")
+    config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
     code = main(["check", "--config", str(config), str(doc)])
     captured = capsys.readouterr()
     return code, captured.out
@@ -693,7 +693,7 @@ class TestCheckEndToEnd:
 
     def test_misplaced_file_verb_report_switches_off(self, tmp_path, capsys):
         doc = tmp_path / "doc.md"
-        doc.write_text("# T\n<!-- md-check-disable-file -->\n", encoding="utf-8")
+        doc.write_text("# T\n<!-- md-check-disable-file -->\n", encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
         config.write_text(
             TOOLS_OFF.replace(
@@ -701,6 +701,7 @@ class TestCheckEndToEnd:
                 'forbidden_word = { ban = ["WIP"] }\ndirective_misplaced = false',
             ),
             encoding="utf-8",
+            newline="\n",
         )
         code = main(["check", "--config", str(config), str(doc)])
         out = capsys.readouterr().out
@@ -711,9 +712,9 @@ class TestCheckEndToEnd:
 class TestFormatGating:
     def _run_format(self, tmp_path, capsys, text: str) -> str:
         doc = tmp_path / "doc.md"
-        doc.write_text(text, encoding="utf-8")
+        doc.write_text(text, encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
-        config.write_text(TOOLS_OFF, encoding="utf-8")
+        config.write_text(TOOLS_OFF, encoding="utf-8", newline="\n")
         code = main(["format", "--config", str(config), str(doc)])
         assert code == 0
         capsys.readouterr()
@@ -754,7 +755,7 @@ class TestFormatGating:
         # suppresses it — a suppressed finding is exactly an unfixed one.
         text = '+++\ntitle = "T"\n+++\n<!-- md-check-disable-file content.frontmatter-dialect -->\n'
         doc = tmp_path / "doc.md"
-        doc.write_text(text, encoding="utf-8")
+        doc.write_text(text, encoding="utf-8", newline="\n")
         config = tmp_path / "test.toml"
         config.write_text(
             TOOLS_OFF.replace(
@@ -762,6 +763,7 @@ class TestFormatGating:
                 'forbidden_word = { ban = ["WIP"] }\nfrontmatter_dialect = { expected = "yaml" }',
             ),
             encoding="utf-8",
+            newline="\n",
         )
         code = main(["format", "--config", str(config), str(doc)])
         assert code == 0

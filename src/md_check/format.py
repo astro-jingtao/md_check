@@ -34,7 +34,7 @@ rule off, so exactly the selected rules fix.
 
 Leftover ``.markdownlint*`` files from earlier setups are not read by
 either flow; each distinct one earns a warning pointing at the migration
-path (:func:`md_check.providers.markdownlint.warn_discovered`).
+path (:func:`md_check.providers.external.markdownlint.warn_discovered`).
 The warnings go to stderr, and under ``--json`` into the report as well
 (:func:`md_check.report.render_format_json`).
 """
@@ -49,7 +49,6 @@ from pathlib import Path
 
 from md_check import schema
 from md_check.config import (
-    ANY_VALUE,
     Config,
     effective_content,
     effective_lint,
@@ -432,21 +431,19 @@ def _target_storage(
     Its own encoding — the mark, codec, and line ending it was read with —
     unless a storage convention applies to it and its fix is admitted: the
     encoding convention names the mark and codec, the line-ending
-    convention the line ending; the other half stays the file's own. Under
-    ``line_ending_mismatch.expected = "git"`` the convention is the line ending git gives the
-    file (``git_ending``); where git converts nothing, no convention applies.
+    convention the line ending; the other half stays the file's own. A rule
+    switched off applies no convention. Under
+    ``line_ending_mismatch.expected = "git"`` the convention is the line
+    ending git gives the file (``git_ending``); where git converts nothing,
+    the rule is off for that file and no convention applies.
     """
     rules = effective_content(config, str(doc.path))
     bom, codec, newline = doc.encoding.bom, doc.encoding.codec, doc.encoding.newline
-    encoding_convention = rules.encoding_mismatch.expected != ANY_VALUE and _fix_admits(
-        config, doc, content.RULE_ENCODING
-    )
+    encoding_convention = _fix_admits(config, doc, content.RULE_ENCODING)
     if encoding_convention:
         expected = convention_encoding(rules.encoding_mismatch.expected)
         bom, codec = expected.bom, expected.codec
-    line_convention = rules.line_ending_mismatch.expected != ANY_VALUE and _fix_admits(
-        config, doc, content.RULE_LINE_ENDING
-    )
+    line_convention = _fix_admits(config, doc, content.RULE_LINE_ENDING)
     style = rules.line_ending_mismatch.expected
     if line_convention and style == schema.GIT:
         # git's convention reaches only the files git converts.

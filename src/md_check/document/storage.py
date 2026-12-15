@@ -164,9 +164,10 @@ def encoding_name(value: str, *, mark_allowed: bool) -> str:
 
 def convention_encoding(value: str) -> FileEncoding:
     """The spelling a storage convention names (``[global.content]
-    encoding``): the mark a file in it carries and its codec — ``utf-8``
-    and ``utf-8-bom`` are different spellings, ``gbk`` a mark-less one.
-    ``value`` is a canonical name as :func:`encoding_name` returns it."""
+    encoding_mismatch.expected``): the mark a file in it carries and its
+    codec — ``utf-8`` and ``utf-8-bom`` are different spellings, ``gbk`` a
+    mark-less one. ``value`` is a canonical name as :func:`encoding_name`
+    returns it."""
     codec, marked = _split_mark(value)
     return FileEncoding(BOM_BY_CODEC[codec] if marked else b"", codec)
 
