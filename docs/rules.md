@@ -14,7 +14,7 @@ Every rule can be re-leveled or disabled from `.md-check.toml` — globally, or 
 
 ```toml
 [global.lint]                       # ruff-shaped rule handling
-ignore = ["MD013"]                  # ids, MD names, layer prefixes
+ignore = ["MD013"]                  # rule patterns: ids, MD names, aliases, tags, bare names, layer prefixes
 
 [global.lint.severity]
 "reference.anchor-missing" = "error"   # error | warn | info
@@ -60,7 +60,7 @@ HTML comments inside a document suppress findings per rule and per line — one 
 | `<!-- md-check-enable -->` | lift every disable |
 | `<!-- md-check-restore -->` | return to the state before the last `md-check-disable` |
 
-The rule names use the [global.lint] pattern grammar — exact ids (`content.forbidden-word`, `markdownlint.MD013`), bare names (`MD013`), layer prefixes (`content`, `markdownlint`), and the reserved every-rule selector `all`; an unnamed directive means every rule. Disables nest: `md-check-restore` unwinds one `md-check-disable`, and a named `md-check-enable` re-enables its rules even under a layer-level or unnamed disable. A suppressed finding is exactly one `mdc format` leaves unfixed — own formatters skip covered lines, and markdownlint's fix candidates are filtered through the same directive state, so a covered line is never rewritten by either family of fixers.
+The rule names use the [global.lint] pattern grammar — exact ids (`content.forbidden-word`, `markdownlint.MD013`), bare names (`MD013`; an own rule's bare name such as `forbidden-word` where no other rule carries it), markdownlint aliases and tags (`line-length`, `whitespace`), layer prefixes (`content`, `markdownlint`), and the reserved every-rule selector `all`; an unnamed directive means every rule. Disables nest: `md-check-restore` unwinds one `md-check-disable`, and a named `md-check-enable` re-enables its rules even under a layer-level or unnamed disable. A suppressed finding is exactly one `mdc format` leaves unfixed — own formatters skip covered lines, and markdownlint's fix candidates are filtered through the same directive state, so a covered line is never rewritten by either family of fixers.
 
 A directive comment is one line, and it counts only where Markdown renders it: inside fenced or indented code, math blocks, frontmatter, or an inline code span it is content, not a directive, and a comment split across lines is ordinary prose. The file verb is held to a position instead of an anchor: `md-check-disable-file` counts only at the top of the document body — the first non-blank line of the file, or the first non-blank line after the frontmatter's closing delimiter — and further file verbs right behind it count too, blank lines between them allowed; any other block before it (an ordinary comment included) ends that opening run, and below it the comment is an ordinary one that `content.directive-misplaced` reports. No `md-check-enable` lifts it. markdownlint's own `markdownlint-disable` family is inert under md-check — both flows run it with inline comments off (`noInlineConfig`), so a `markdownlint-` comment can be written anywhere, code spans and fences included, without acting.
 
@@ -108,7 +108,7 @@ Flags an inline math span `$…$` whose opening `$` directly follows a word char
 Cost is PESM$Callback 5$ today.
 ````
 
-Reported as: `doc.md:1: error: render.math-adjacency: inline math opens inside a word …`. A `$` preceded by whitespace or punctuation (`cost $x$ today`) is intended math and not flagged; a lone `$` renders literally everywhere and is not flagged either. Fixes: escape the dollar (`PESM\$Callback 5\$`), use a code span, or reword. Which pairs are math at all is the `$` pairing grammar — `dollar_math` under `[global.render]`, with its keys `allow_space`, `allow_digits`, and `inline_double_dollar` ([config.md](config.md#globalrender--render-rules)); under the default `inline_double_dollar = "display"` an inline `$$x$$` is one display formula, under `"single"` it pairs its single dollars and the adjacency rule judges those.
+Reported as: `doc.md:1:13: error: render.math-adjacency: inline math opens inside a word ('M$Callback 5$') — every math-aware renderer swallows the span into math; escape with \$, use a code span, or reword`. A `$` preceded by whitespace or punctuation (`cost $x$ today`) is intended math and not flagged; a lone `$` renders literally everywhere and is not flagged either. Fixes: escape the dollar (`PESM\$Callback 5\$`), use a code span, or reword. Which pairs are math at all is the `$` pairing grammar — `dollar_math` under `[global.render]`, with its keys `allow_space`, `allow_digits`, and `inline_double_dollar` ([config.md](config.md#globalrender--render-rules)); under the default `inline_double_dollar = "display"` an inline `$$x$$` is one display formula, under `"single"` it pairs its single dollars and the adjacency rule judges those.
 
 ### `render.math-delimiters` — built-in
 
@@ -120,10 +120,10 @@ Display math opens here
 $$
 x = 1
 
-…more document, and the closing $$ never comes.
+…more document, and the closing delimiter never comes.
 ````
 
-Reported as: `doc.md:3: error: render.math-delimiters: unpaired $$ display-math delimiter (odd number in document)`. Code spans and inline math are masked before scanning; finished display-math blocks are not counted; under the default `inline_double_dollar = "display"` an inline `$$…$$` span is math and leaves no literal dollars for the count, while under `"single"` its two leftover literal dollars do count; a double backslash (`\\(`) is a literal backslash before a bracket and does not count.
+Reported as: `doc.md:3:1: error: render.math-delimiters: unpaired $$ display-math delimiter (odd number in document)`. Code spans and inline math are masked before scanning; finished display-math blocks are not counted; under the default `inline_double_dollar = "display"` an inline `$$…$$` span is math and leaves no literal dollars for the count, while under `"single"` its two leftover literal dollars do count; a double backslash (`\\(`) is a literal backslash before a bracket and does not count.
 
 ### `render.latex-delimiters` — built-in
 
@@ -136,7 +136,7 @@ Handles `\(`/`\[` (and their closers) according to `latex_delimiters_syntax` und
 Cost is \(x^2\) here — rendered as literal text by most readers.
 ````
 
-Reported as (under `latex_delimiters_syntax = "plain"`): `doc.md:1:5: error: render.latex-delimiters: LaTeX delimiter \( is forbidden (latex_delimiters_syntax = "plain"); use $…$ or $$…$$ instead`. Delimiters inside code spans, inline math, and code blocks are never seen; a double backslash (`\\(`) is a literal backslash before a bracket and does not count. `latex_delimiters_syntax` decides what the delimiters are for every rule, whether or not `latex_delimiters` itself is on: under `"math"` KaTeX compiles them, under `"plain"` they are plain text.
+Reported as (under `latex_delimiters_syntax = "plain"`): `doc.md:1:9: error: render.latex-delimiters: LaTeX delimiter \( is forbidden (latex_delimiters_syntax = "plain"); use $…$ or $$…$$ instead` — and the same for the closer at `1:14`. Delimiters inside code spans, inline math, and code blocks are never seen; a double backslash (`\\(`) is a literal backslash before a bracket and does not count. `latex_delimiters_syntax` decides what the delimiters are for every rule, whether or not `latex_delimiters` itself is on: under `"math"` KaTeX compiles them, under `"plain"` they are plain text.
 
 ```toml
 [global.render]
@@ -165,7 +165,7 @@ flowchart TD
 ```
 ````
 
-Reported as: `doc.md:2: error: render.mermaid-invalid: mermaid parse error: Parse error on line 2 …`. Configure with `[global.render] mermaid_invalid = false`.
+Reported as: `doc.md:3: error: render.mermaid-invalid: mermaid parse error: Error: Parse error on line 3: …`. Configure with `[global.render] mermaid_invalid = false`.
 
 ## Reference layer
 
@@ -233,10 +233,10 @@ Reported as: `doc.md:1: warn: reference.path-case-mismatch: path segment case mi
 Checks every `http(s)` link for reachability with the configured methods in order (default HEAD, then GET; a HEAD answered 404/405/501 falls through to GET). Any status below 400 counts as reachable; every method answering >= 400 is an `HTTP nnn` verdict; transport errors are retried once. Verdicts cache for about a day in the md-check cache directory, so repeated runs do not re-fetch.
 
 ````markdown
-Docs at https://example.invalid/gone .
+The [release notes](https://example.invalid/gone) moved.
 ````
 
-Reported as: `doc.md:1: warn: reference.url-unreachable: URL unreachable (HTTP 404): https://example.invalid/gone`. Configure with `[global.reference] url_unreachable = false`, or with its options — `url_unreachable = { timeout_ms = 10000, methods = ["head", "get"] }` — globally or per glob.
+Reported as: `doc.md:1: warn: reference.url-unreachable: URL check failed (ConnectError): https://example.invalid/gone` — a host that answers 400 or more reads `URL unreachable (HTTP 404): https://…` instead. Only links are checked — `[text](https://…)`, `![alt](https://…)`, and `<https://…>` autolinks; a bare URL in prose is not one. Configure with `[global.reference] url_unreachable = false`, or with its options — `url_unreachable = { timeout_ms = 10000, methods = ["head", "get"] }` — globally or per glob.
 
 ### `reference.mailto-invalid` — built-in
 
@@ -453,7 +453,7 @@ forbidden_word = { ban = [
 The angle α is acute, so x → 0.
 ````
 
-Reported as: `doc.md:1:11: warn: content.forbidden-word: forbidden text 'α' — outside the allowed languages (EN, ZH)` and `doc.md:1:27: warn: content.forbidden-word: forbidden text '→' — outside the allowed languages (EN, ZH)` — or the group's `message` verbatim when one is set.
+Reported as: `doc.md:1:11: warn: content.forbidden-word: forbidden text 'α' — outside the allowed languages (EN, LA, ZH)` and `doc.md:1:28: warn: content.forbidden-word: forbidden text '→' — outside the allowed languages (EN, LA, ZH)` — or the group's `message` verbatim when one is set.
 
 ### `content.cjk-latin-spacing` — built-in
 
@@ -464,7 +464,7 @@ Flags Chinese, Japanese, or Korean text meeting Latin letters or digits without 
 中文  english    — two spaces, wants one
 ````
 
-Reported as: `doc.md:3:5: warn: content.cjk-latin-spacing: no space between CJK and Latin text; want exactly one`.
+Reported as: `doc.md:1:3: warn: content.cjk-latin-spacing: no space between CJK and Latin text; want exactly one` — twice on the first line (`1:3` and `1:10`), and on the second `doc.md:2:3: warn: content.cjk-latin-spacing: 2 spaces between CJK and Latin text; want exactly one`.
 
 ### `content.directive-misplaced` — built-in
 

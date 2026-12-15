@@ -2,7 +2,7 @@
 
 ## 2026-12-15
 
-- **BREAKING** — `[global.content] read_frontmatter` is `read_frontmatter_dialects`, the plural its sibling `read_encodings` has; a file carrying the old name is an unknown key, the allowed list naming the new one. The configuration map's `[global.content]` row says so.
+- Corrected — workflow step 4 and the storage fact said a switched-off storage rule keeps a file's encoding, mark, and line endings alike; each rule keeps its own half (`encoding_mismatch = false` the encoding and mark, `line_ending_mismatch = false` the line endings). The `[format]` row names the three fix-off content rewriters `would_format` re-enables, the per-file row marks `customRules` and `modulePaths` global-only under `markdownlint`, step 4 names the `--diff` JSON key (`diff`), the rules reference and the defaults file link to the repository, and the deployment guide creates the skills directory before linking into it.
 
 - Changed — with `customRules` naming modules, every rule pattern of the configuration (`select`, `ignore`, the `severity` keys, `not_format`, `would_format`, here and under `[per-file]`) is judged again once the custom rules load: a misspelling that the reading left standing for them (`ignore = ["banan"]` under a rule named `no-banana` with alias `banana`) used to match nothing silently; it stops the run with `global.lint.ignore: 'banan' is not a rule pattern (…) — did you mean banana?`, on both flows and whatever the layers. The configuration map's `[global.markdownlint]` row says so.
 
@@ -28,7 +28,7 @@
 
 - Changed — every unknown configuration name gets a did-you-mean hint naming the nearest allowed spelling: a section, a key of any table, a rule's option, a value of an allowed set (an enum, a severity, a dialect, a method), an unknown layer of a rule pattern, and a layer on `--layers` (`[global.lint] Select = […]` reads `unknown keys ['Select'] (allowed: ignore, select, severity) — did you mean select?`). The nearest is found by edit distance on case-folded spellings — a case variant is the nearest there is, a transposed pair of letters one edit away — and named only within a fifth of the name's length; no table of typos is kept.
 
-- **BREAKING** — frontmatter reading is separated from the expected dialect, mirroring `read_encodings` and `encoding_mismatch.expected`: `[global.content] read_frontmatter` (default `["json", "toml", "yaml"]`, strictest first, or an explicit dialect list tried in the order written) governs how all three frontmatter rules read a block, replacing `frontmatter_format`; `[global.content] frontmatter_dialect` takes `expected` (`yaml`, the default | `toml` | `json` — flags another dialect or wrong delimiters and `mdc format` rewrites it; `frontmatter_dialect = false` accepts every dialect). A block no listed dialect parses is reported as `frontmatter could not be parsed as any configured dialect (…)`. The configuration map's `[global.content]` row says so.
+- **BREAKING** — frontmatter reading is separated from the expected dialect, mirroring `read_encodings` and `encoding_mismatch.expected`: `[global.content] read_frontmatter_dialects` (default `["json", "toml", "yaml"]`, strictest first, or an explicit dialect list tried in the order written) governs how all three frontmatter rules read a block, replacing `frontmatter_format`; `[global.content] frontmatter_dialect` takes `expected` (`yaml`, the default | `toml` | `json` — flags another dialect or wrong delimiters and `mdc format` rewrites it; `frontmatter_dialect = false` accepts every dialect). A block no listed dialect parses is reported as `frontmatter could not be parsed as any configured dialect (…)`. The configuration map's `[global.content]` row says so.
 
 - Added — a markdownlint alias is a rule pattern everywhere a rule id is, as a tag already is: `[global.lint] select` / `ignore`, `[format] not_format` / `would_format`, `[global.lint.severity]` keys, and the `md-check-disable` directives. `line-length` or `markdownlint.line-length` names `MD013` (a bare alias is refused when an own rule or a layer carries the same name, naming both); an alias a custom rule declares works the same way once `customRules` loads it. The configuration map's `[global.lint]` row says so.
 
@@ -116,7 +116,7 @@
 
 ## 2026-10-31
 
-- Changed — configuration map: sections regrouped under `[global.<area>]` and `[per-file."<glob>".<area>]`; engine switches are booleans (`math_engine`, `mermaid_engine`, `url_check`, lint `enabled`); the lint layer is named lint (rule ids `lint.MD###`, `--no-lint`) and the policy layer is named content (`content.*` rule ids). Per-file sections carry any global area except `files`.
+- Changed — configuration map: sections regrouped under `[global.<area>]` and `[per-file."<glob>".<area>]`; the external-tool switches are booleans (`math_engine`, `mermaid_engine`, `url_check`, lint `enabled`); the lint layer is named lint (rule ids `lint.MD###`, `--no-lint`) and the policy layer is named content (`content.*` rule ids). Per-file sections carry any global area except `files`.
 
 ## 2026-10-30
 

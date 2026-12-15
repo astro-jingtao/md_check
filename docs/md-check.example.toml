@@ -105,8 +105,9 @@ read_encodings = ["utf-8"]
 
 [global.lint]
 # Rule handling for every rule, md-check's own and markdownlint's: patterns
-# are exact ids, bare MD names, layer prefixes, "all". Disabling a rule is
-# ignore, never a severity; markdownlint as a whole is ignored with ["markdownlint"].
+# are exact ids, bare MD names, an own rule's bare name, markdownlint aliases
+# and tags, layer prefixes, "all". Disabling a rule is ignore, never a
+# severity; markdownlint as a whole is ignored with ["markdownlint"].
 select = ["all"]
 ignore = ["MD024"]
 
@@ -154,9 +155,10 @@ url_unreachable = false
 # markdownlint rule settings for one glob only, on top of the global table —
 # a rule's options merge option by option, an array option takes
 # { add = [...] } — and the glob's own base files: a plain `extends` replaces
-# the files the global table extends, `{ add = [...] }` keeps them.
+# the files the global table extends, `{ add = [...] }` keeps them. A file
+# named here must exist, or the run stops — so the entry is commented out:
 [per-file."docs/manual/*.md".markdownlint]
-extends = "docs.jsonc"
+# extends = "docs.jsonc"
 MD013 = { line_length = 120 }
 
 # Re-level one rule for one glob:

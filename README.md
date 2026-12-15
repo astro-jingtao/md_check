@@ -38,7 +38,7 @@ Exit codes: `0` no errors (warnings allowed), `1` error findings — or, for `fo
 
 Every flag and exit code of all three commands: **[docs/cli.md](docs/cli.md)**.
 
-`mdc format` runs md-check's own safe formatters and markdownlint's fixers (on by default — markdownlint's fixes preserve rendering by design; `[format] not_format` vetoes any fix by rule pattern, `markdownlint` all of markdownlint's) under the same rule selection the check flow reports.
+`mdc format` runs md-check's own safe formatters and markdownlint's fixers (on by default, except the three content-rewriting fixers MD010, MD014, and MD044, which `[format] would_format` opts into — markdownlint's other fixes preserve rendering by design; `[format] not_format` vetoes any fix by rule pattern, `markdownlint` all of markdownlint's) under the same rule selection the check flow reports.
 
 ### Claude Code skill
 
@@ -49,7 +49,7 @@ The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's Ma
 | Layer | Rule | Source | What it checks |
 | --- | --- | --- | --- |
 | Render | `render.fence-unclosed` | built-in | a fenced code block whose closing fence never appears |
-| Render | `render.math-adjacency` | built-in | an inline `$…$` span whose opening `$` directly follows a word character — math-aware renderers (GitHub, Pandoc, Obsidian) swallow the span into math |
+| Render | `render.math-adjacency` | built-in | an inline `$…$` span whose opening `$` directly follows a word character — every math-aware renderer (GitHub, Pandoc, Obsidian) swallows the span into math |
 | Render | `render.math-delimiters` | built-in | an unpaired `$$` display-math delimiter |
 | Render | `render.latex-delimiters` | built-in | `\(`/`\[` delimiters — every occurrence under `latex_delimiters_syntax = "plain"` (the default), an unbalanced one under `"math"` (most Markdown readers do not render `\(…\)` as math) |
 | Render | `render.math-invalid` | KaTeX | every `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and ```math fence compiled by real KaTeX |
@@ -93,7 +93,7 @@ line_ending_mismatch = { expected = "lf" }   # a storage convention ("crlf", "cr
 read_encodings = ["utf-8"]     # codecs a file without a byte-order mark is tried with, in order
 
 [global.lint]                  # rule handling for every rule, md-check's and markdownlint's
-ignore = ["MD013"]             # rule patterns: ids, MD names, layer prefixes
+ignore = ["MD013"]             # rule patterns: ids, MD names, aliases, tags, bare names, layer prefixes
 
 [per-file."docs/legacy/*.md".lint]
 ignore = { add = ["MD013"] }   # a list written plain replaces the global one; { add = […] } extends it
@@ -118,7 +118,7 @@ The cache location defaults to the platformdirs user cache (`%LOCALAPPDATA%\md-c
 
 ## Architecture
 
-`cli.py` is the only layer that reads the environment: it parses the configuration once, `document/` reads and scans every document once, one provider per rule family reads that scan (`providers/external/` holds the one provider per external tool), and `report.py` renders the findings. External tools are ensured **before** any checking starts: a tool that cannot be made available aborts the run with exit code 2. Tool processes that crash or time out are environment failures, not findings — and never a reason to fall back to a built-in check. The module map and the check and format data flow are in **[docs/architecture.md](docs/architecture.md)**.
+`cli.py` is the only layer of the check and format flows that reads the environment: it parses the configuration once, `document/` reads and scans every document once, one provider per rule family reads that scan (`providers/external/` holds the one provider per external tool), and `report.py` renders the findings. External tools are ensured **before** any checking starts: a tool that cannot be made available aborts the run with exit code 2. Tool processes that crash or time out are environment failures, not findings — and never a reason to fall back to a built-in check. The module map and the check and format data flow are in **[docs/architecture.md](docs/architecture.md)**.
 
 ## Development
 

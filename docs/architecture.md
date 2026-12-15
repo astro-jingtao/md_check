@@ -1,6 +1,6 @@
 # Architecture
 
-md-check is one document scan feeding one provider per rule family, behind a command line that is the only layer reading the environment: `cli.py` parses arguments and the configuration once, `document/` reads and scans every document once, the providers read that scan, and `report.py` renders what they found. Everything below `cli.py` receives explicit values — no provider reads environment variables or configuration files.
+md-check is one document scan feeding one provider per rule family, behind a command line that is the only layer of the check and format flows reading the environment: `cli.py` parses arguments and the configuration once, `document/` reads and scans every document once, the providers read that scan, and `report.py` renders what they found. Everything below `cli.py` receives explicit values — no provider reads environment variables or configuration files.
 
 ```mermaid
 flowchart LR
@@ -31,7 +31,7 @@ flowchart LR
 
 | Module | Responsibility |
 | --- | --- |
-| `cli.py` | Argument parsing, configuration discovery, runtime ensurement, and orchestration of the check and format flows; the only module reading environment variables (`MD_CHECK_CACHE`) |
+| `cli.py` | Argument parsing, configuration discovery, runtime ensurement, and orchestration of the check and format flows; the only module of those flows reading environment variables (`MD_CHECK_CACHE`) |
 | `schema/` | The configuration table — every `.md-check.toml` key with its default, its allowed values, and its notes; the layers, md-check's own rule ids, and the fix-off markdownlint rules — kept as data, never spelled in code: `keys.yaml` is md-check's own part and `markdownlint.yaml` the part exported from the pinned markdownlint library's configuration schema and rule docs (`python -m md_check.schema --export-markdownlint`); both are read at import into one table. `config.py` validates through it, and `docs/config.md`'s key entries, all four rule tables of `docs/rules.md`, and `docs/md-check.defaults.toml` are generated from it (`python -m md_check.schema`) |
 | `config.py` | The configuration reader — `.md-check.toml` discovery, each key parsed by the parser its table entry names (`[runtime]`, `[format]`, `[global.<area>]`, `[per-file."<glob>".<area>]`), and a file's effective settings in an area: the table's defaults, written on by `[global.<area>]` and by each matching `[per-file]` table in config order, each writer read by the value's shape — a table field by field, a scalar or a plain list as a replacement, `{ add = […] }` as an addition |
 | `document/storage.py` | File decoding — byte-order mark first, then the `read_encodings` chain in order — and the line endings the decoded text held |

@@ -35,17 +35,19 @@ Make the skill visible to Claude Code by linking its `skill/` directory into a s
 
 Prefer a link over a copy — a link into the installed package reflects the package version you upgrade with; a copy drifts the moment either side changes. When a link is impossible (privilege, filesystem), copy the directory instead and note that package upgrades will not reach the copy.
 
-Commands — replace `<skills root>` with the path `python -m md_check.skills` printed (typically `<site-packages>/md_check/skills`):
+Commands — replace `<skills root>` with the path `python -m md_check.skills` printed (typically `<site-packages>/md_check/skills`). The skills directory is created first when the machine does not have it yet; a link needs its parent directory.
 
 Linux / macOS:
 
 ```bash
+mkdir -p ~/.claude/skills
 ln -s <skills root>/md-check/skill ~/.claude/skills/md-check
 ```
 
 Windows (PowerShell):
 
 ```powershell
+New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null
 New-Item -ItemType SymbolicLink -Path "$HOME\.claude\skills\md-check" -Target "<skills root>\md-check\skill"
 ```
 
