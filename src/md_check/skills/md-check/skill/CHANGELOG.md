@@ -2,6 +2,8 @@
 
 ## 2026-12-15
 
+- Added — a fact on letter case: every configuration name, rule pattern, glob, and `md-check-` verb is matched exactly (a case variant is an unknown name with the hint), while an encoding name, a language preset, and a Markdown suffix follow their own conventions (matched without case) and a fence's info string and a link fragment follow GitHub's.
+
 - Changed — `reference.anchor-missing` compares a fragment the way a GitHub page does: percent-decoded first, then matched case-insensitively against the lowercase anchors. `#Setup` for `## Setup` and `#%E6%A0%87%E9%A2%98` for `#标题` are no longer findings; markdownlint's MD051 stays exact by default, so the lowercase slug is the spelling that satisfies both. A fact says so.
 
 - Changed — a ```` ```math ```` fence goes to KaTeX and a ```` ```mermaid ```` fence to Mermaid only when the first word of the info string is spelled exactly that way, as GitHub decides it: ```` ```Math ```` and ```` ```Mermaid ```` are plain code blocks and are no longer compiled or parsed.

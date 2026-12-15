@@ -8,6 +8,8 @@
 # to the documents a glob selects. Every rule of md-check's own is one key of
 # its area's table: `true`, `false`, or a table of `enabled` and the rule's
 # options.
+# Names are matched exactly — a section, a key, a value of an allowed set, a
+# rule pattern, a glob; a case variant is an unknown name with the hint.
 # Full reference: docs/config.md; per-rule check and fix defaults: docs/rules.md.
 
 [runtime]
