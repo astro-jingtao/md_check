@@ -55,6 +55,7 @@ from md_check.config import (
     effective_render,
     merged,
     merged_global,
+    verify_rule_patterns,
     warn_own_options_while_off,
 )
 from md_check.document.directives import suppression_for
@@ -318,12 +319,12 @@ def run_format(
         for doc in documents
     }
     docs = documents
-    markdownlint_armed = bool(runtimes)
-    if markdownlint_armed:
+    # The package is at hand for the fixer or for loading customRules; the
+    # fixer itself runs only when nothing vetoes it.
+    markdownlint_armed = bool(runtimes) and not markdownlint.markdownlint_fix_vetoed(config.format)
+    context: CheckContext | None = None
+    if runtimes:
         markdownlint.warn_discovered(docs, config, channel)
-    docs = _apply_own_formatters(docs, config)
-    final = {doc.absolute_path: doc.text for doc in docs}
-    if markdownlint_armed:
         context = CheckContext(
             config=config,
             documents=docs,
@@ -331,6 +332,12 @@ def run_format(
             cache_root=cache_root,
             runtimes=runtimes,
         )
+        # Every rule pattern is judged against the custom rules as loaded,
+        # before a document changes.
+        verify_rule_patterns(config, markdownlint.custom_rule_names(context))
+    docs = _apply_own_formatters(docs, config)
+    final = {doc.absolute_path: doc.text for doc in docs}
+    if markdownlint_armed and context is not None:
         final.update(_converge(docs, context))
     changed = _changed_documents(final, targets, channel)
     return _finish(

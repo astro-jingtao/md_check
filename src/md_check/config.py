@@ -1163,26 +1163,32 @@ def _layer_of_pattern(pattern: str) -> str | None:
     return name if name in LAYER_NAMES else None
 
 
-def _check_pattern(path: Path, pattern: str, where: str, has_custom: bool) -> None:
+def _check_pattern(
+    path: Path, pattern: str, where: str, has_custom: bool, loaded: LoadedNames | None = None
+) -> None:
     """Reject a rule pattern that addresses no rule: an unknown layer, an id
     no rule of its layer carries, or a bare word that is neither ``all``, a
     layer, one md-check rule's name, a markdownlint rule's id, alias, nor
     tag. A bare name is unambiguous: a name two of md-check's rules share,
     or an own rule and a markdownlint alias or tag share, is rejected naming
     both. An id, alias, or tag under markdownlint that names no built-in
-    rule stands when custom rules are loaded — it may be theirs."""
+    rule stands when custom rules are loaded — it may be theirs — or when
+    ``loaded`` names it: :func:`verify_rule_patterns` judges the file again
+    once the rules have loaded."""
     if pattern == "all" or _layer_of_pattern(pattern) is not None:
         return
     if "." in pattern:
-        _check_qualified_pattern(path, pattern, where, has_custom)
+        _check_qualified_pattern(path, pattern, where, has_custom, loaded)
         return
     if MD_RULE_ID_RE.fullmatch(pattern):
-        _check_markdownlint_rule(path, pattern, pattern, where, has_custom=False)
+        _check_markdownlint_rule(path, pattern, pattern, where, has_custom=False, loaded=loaded)
         return
-    _check_bare_pattern(path, pattern, where, has_custom)
+    _check_bare_pattern(path, pattern, where, has_custom, loaded)
 
 
-def _check_qualified_pattern(path: Path, pattern: str, where: str, has_custom: bool) -> None:
+def _check_qualified_pattern(
+    path: Path, pattern: str, where: str, has_custom: bool, loaded: LoadedNames | None = None
+) -> None:
     """Validate a ``<layer>.<name>`` rule pattern."""
     layer, name = pattern.split(".", 1)
     if layer not in LAYER_NAMES:
@@ -1191,14 +1197,23 @@ def _check_qualified_pattern(path: Path, pattern: str, where: str, has_custom: b
             f"(layers: {', '.join(LAYER_NAMES)}){did_you_mean(layer, LAYER_NAMES)}"
         )
     if layer == schema.MARKDOWNLINT_LAYER:
-        _check_markdownlint_rule(path, pattern, name, where, has_custom)
+        _check_markdownlint_rule(path, pattern, name, where, has_custom=has_custom, loaded=loaded)
     elif pattern not in schema.OWN_RULES_BY_LAYER[layer]:
         names = [rule_id.split(".", 1)[1] for rule_id in schema.OWN_RULES_BY_LAYER[layer]]
         msg = f"{path}: {where}: {pattern!r} names no {layer} rule{did_you_mean(name, names)}"
         raise ConfigError(msg)
 
 
-def _check_bare_pattern(path: Path, pattern: str, where: str, has_custom: bool) -> None:
+def _loaded_name(name: str, loaded: LoadedNames | None) -> bool:
+    """Whether ``name`` is a loaded custom rule's primary name, alias, or tag."""
+    return loaded is not None and (
+        name in loaded.rules or name in loaded.aliases or name in loaded.tags
+    )
+
+
+def _check_bare_pattern(
+    path: Path, pattern: str, where: str, has_custom: bool, loaded: LoadedNames | None = None
+) -> None:
     """Validate a bare word rule pattern (own rule name, alias, tag, or custom rule)."""
     own = schema.OWN_RULES_BY_NAME.get(pattern, [])
     kind = (
@@ -1220,28 +1235,43 @@ def _check_bare_pattern(path: Path, pattern: str, where: str, has_custom: bool) 
             "name one rule; write the rule id"
         )
         raise ConfigError(msg)
-    if own or kind is not None or has_custom:
+    if own or kind is not None or has_custom or _loaded_name(pattern, loaded):
         return
     raise ConfigError(
         f"{path}: {where}: {pattern!r} is not a rule pattern (a rule id <layer>.<name>, "
         "a rule's bare name such as forbidden-word or MD013, a markdownlint alias such as "
         f"line-length, a markdownlint tag such as whitespace, a layer — {', '.join(LAYER_NAMES)} — or all)"
-        f"{did_you_mean(pattern, [*schema.OWN_RULES_BY_NAME, *schema.MARKDOWNLINT_VOCABULARY, *LAYER_NAMES])}"
+        f"{did_you_mean(pattern, _pattern_vocabulary(loaded))}"
     )
 
 
+def _pattern_vocabulary(loaded: LoadedNames | None) -> list[str]:
+    """Every name a rule pattern can be: the built-in ones and the loaded
+    custom rules'."""
+    custom = [] if loaded is None else [*loaded.rules, *loaded.aliases, *loaded.tags]
+    return [*schema.OWN_RULES_BY_NAME, *schema.MARKDOWNLINT_VOCABULARY, *LAYER_NAMES, *custom]
+
+
 def _check_markdownlint_rule(
-    path: Path, pattern: str, name: str, where: str, has_custom: bool
+    path: Path,
+    pattern: str,
+    name: str,
+    where: str,
+    *,
+    has_custom: bool,
+    loaded: LoadedNames | None = None,
 ) -> None:
     """Reject ``pattern``, whose ``name`` under the markdownlint layer is
     neither a built-in rule id as a finding carries it, nor a built-in
     alias, nor a built-in tag: unknown, or a case variant of one. A custom
-    rule's name, alias, or tag passes when custom rules are loaded."""
+    rule's name, alias, or tag passes when custom rules are loaded — or
+    when ``loaded`` carries it."""
     if (
         has_custom
         or name in schema.MARKDOWNLINT_RULES
         or name in schema.MARKDOWNLINT_ALIASES
         or name in schema.MARKDOWNLINT_TAGS
+        or _loaded_name(name, loaded)
     ):
         return
     rule = schema.rule_canonical(name)
@@ -1261,11 +1291,46 @@ def _check_markdownlint_rule(
             f" — did you mean {schema.MARKDOWNLINT_LAYER}.{canon}?"
         )
     else:
+        custom = [] if loaded is None else [*loaded.rules, *loaded.aliases, *loaded.tags]
         msg = (
             f"{path}: {where}: {pattern!r} names no markdownlint rule, alias, or tag"
-            f"{did_you_mean(name, schema.MARKDOWNLINT_VOCABULARY)}"
+            f"{did_you_mean(name, [*schema.MARKDOWNLINT_VOCABULARY, *custom])}"
         )
     raise ConfigError(msg)
+
+
+def verify_rule_patterns(config: Config, loaded: LoadedNames) -> None:
+    """Judge every rule pattern of the configuration against the custom rules
+    as loaded — the second half of the reading-time check.
+
+    A bare word, or a name under markdownlint, that no built-in rule carries
+    stands when the file is read, because a custom rule may carry it; once
+    ``customRules`` has loaded its modules, one that still names nothing is
+    a misspelling and stops the run, naming its place and the nearest
+    spelling. A severity key is judged as the rule id it was read as: a
+    custom rule's name or tag under ``markdownlint.``.
+    """
+    if config.source is None:
+        return
+    path = config.source
+    for key in ("not_format", "would_format"):
+        where = f"format.{key}"
+        for pattern in getattr(config.format, key):
+            _check_pattern(path, pattern, where, has_custom=False, loaded=loaded)
+    tables = [("global.lint", config.lint)]
+    tables.extend(
+        (f'per-file."{glob}".lint', entry.lint)
+        for glob, entry in config.per_file.items()
+        if entry.lint is not None
+    )
+    for where, tree in tables:
+        for key in ("select", "ignore"):
+            if key in tree:
+                written = tree[key]
+                for pattern in written[_ADD] if is_add(written) else written:
+                    _check_pattern(path, pattern, f"{where}.{key}", has_custom=False, loaded=loaded)
+        for pattern in tree.get("severity", {}):
+            _check_pattern(path, pattern, f"{where}.severity", has_custom=False, loaded=loaded)
 
 
 def _parse_severity(

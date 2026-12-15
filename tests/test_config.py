@@ -40,9 +40,10 @@ from md_check.config import (
     merged,
     merged_global,
     own_options_while_off,
+    verify_rule_patterns,
 )
 from md_check.document.scan import DollarMath
-from md_check.finding import Finding, Severity
+from md_check.finding import Finding, LoadedNames, Severity
 from md_check.languages import LanguageEntry
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
@@ -1400,6 +1401,54 @@ class TestRuleNames:
                 '[global.markdownlint]\ncustomRules = ["./rules.mjs"]\n'
                 '[global.lint]\nignore = ["content.forbbidden-word"]\n',
             )
+
+    def test_once_the_rules_are_loaded_every_pattern_is_judged_again(self, tmp_path):
+        # The names the loaded rules add close the reading-time gap: a bare
+        # word or a markdownlint name that is theirs stands, one that still
+        # names nothing is a misspelling and stops the run, naming its place.
+        loaded = LoadedNames(
+            rules=("no-banana",), tags={"fruit": ("no-banana",)}, aliases={"banana": "no-banana"}
+        )
+        base = '[global.markdownlint]\ncustomRules = ["./rules.mjs"]\n'
+        for pattern in ("no-banana", "banana", "fruit", "markdownlint.fruit"):
+            config = load(tmp_path, base + f'[global.lint]\nignore = ["{pattern}"]\n')
+            verify_rule_patterns(config, loaded)
+        for written, where, pattern in (
+            ('[global.lint]\nignore = ["banan"]\n', "global.lint.ignore", "banan"),
+            (
+                '[global.lint]\nselect = ["markdownlint.banan"]\n',
+                "global.lint.select",
+                "markdownlint.banan",
+            ),
+            (
+                '[global.lint.severity]\n"banan" = "error"\n',
+                "global.lint.severity",
+                "markdownlint.banan",
+            ),
+            ('[format]\nnot_format = ["banan"]\n', "format.not_format", "banan"),
+            (
+                '[per-file."docs/*.md".lint]\nignore = { add = ["banan"] }\n',
+                'per-file."docs/*.md".lint.ignore',
+                "banan",
+            ),
+            (
+                '[global.lint]\nignore = ["forbbidden-word"]\n',
+                "global.lint.ignore",
+                "forbbidden-word",
+            ),
+        ):
+            config = load(tmp_path, base + written)
+            with pytest.raises(ConfigError) as excinfo:
+                verify_rule_patterns(config, loaded)
+            message = str(excinfo.value)
+            assert message.startswith(f"{config.source}: {where}: {pattern!r} "), message
+            assert "did you mean" in message
+        # A misspelled custom rule's name names the custom rule.
+        config = load(tmp_path, base + '[global.lint]\nignore = ["banan"]\n')
+        with pytest.raises(
+            ConfigError, match=r"global\.lint\.ignore: 'banan' .* — did you mean banana\?"
+        ):
+            verify_rule_patterns(config, loaded)
 
 
 class TestForbiddenWordGroups:

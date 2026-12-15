@@ -532,6 +532,117 @@ class TestUnknownMarkdownlintKeys:
         assert "markdownlint.no-banana" not in capsys.readouterr().out
 
 
+class TestRulePatternsWithCustomRules:
+    """A rule pattern the file left standing for the custom rules is judged
+    again once they are loaded: one that still names nothing stops the run,
+    on both flows and whatever the layers."""
+
+    BASE = '[global.markdownlint]\ncustomRules = ["./no-banana.mjs"]\n'
+
+    @pytest.fixture(autouse=True)
+    def custom_rule_files(self, tmp_path):
+        (tmp_path / "no-banana.mjs").write_text(CUSTOM_RULE, encoding="utf-8", newline="\n")
+        (tmp_path / "doc.md").write_text("# T\n\ntext\n", encoding="utf-8", newline="\n")
+
+    def run(self, config_text, monkeypatch, runtime_cache, tmp_path, capsys, *argv):
+        return self.run_command(
+            ["--no-color", "--config", str(tmp_path / "config.toml"), *argv],
+            config_text,
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+
+    def run_format_check(self, config_text, monkeypatch, runtime_cache, tmp_path, capsys):
+        return self.run_command(
+            ["format", "--check", "--config", str(tmp_path / "config.toml")],
+            config_text,
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+
+    def run_command(self, prefix, config_text, monkeypatch, runtime_cache, tmp_path, capsys):
+        config = tmp_path / "config.toml"
+        config.write_text(config_text, encoding="utf-8", newline="\n")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main([*prefix, str(tmp_path / "doc.md")])
+        captured = capsys.readouterr()
+        return code, captured.out, captured.err
+
+    def test_a_misspelled_pattern_stops_the_run_naming_its_place(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        code, out, err = self.run(
+            self.BASE + '[global.lint]\nignore = ["banan"]\n',
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 2
+        assert out == ""
+        assert "global.lint.ignore: 'banan' is not a rule pattern" in err
+        assert "— did you mean banana?" in err
+
+    def test_the_custom_rules_own_names_are_rule_patterns(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        for pattern in ("no-banana", "banana", "fruit", "markdownlint.fruit"):
+            code, _, err = self.run(
+                self.BASE + f'[global.lint]\nignore = ["{pattern}"]\n',
+                monkeypatch,
+                runtime_cache,
+                tmp_path,
+                capsys,
+            )
+            assert code == 0, pattern
+            assert "names no" not in err
+
+    def test_a_per_file_table_and_the_format_lists_are_judged_too(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        code, _, err = self.run(
+            self.BASE + '[per-file."*doc.md".lint]\nignore = { add = ["banan"] }\n',
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 2
+        assert "per-file.\"*doc.md\".lint.ignore: 'banan' is not a rule pattern" in err
+        code, _, err = self.run_format_check(
+            self.BASE + '[format]\nnot_format = ["markdownlint.banan"]\n',
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 2
+        assert (
+            "format.not_format: 'markdownlint.banan' names no markdownlint rule, alias, "
+            "or tag — did you mean banana?" in err
+        )
+
+    def test_the_patterns_are_judged_even_when_markdownlint_does_not_run(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        # The modules are loaded for the judgement alone: the markdownlint
+        # package is at hand for them whatever the layers.
+        code, _, err = self.run(
+            self.BASE + '[global.lint]\nignore = ["banan"]\n',
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+            "--no-markdownlint",
+        )
+        assert code == 2
+        assert "global.lint.ignore: 'banan' is not a rule pattern" in err
+
+
 class TestRuleState:
     """A settings table carries options and never turns a rule on. The
     library reads it as an enabled rule whatever ``default`` says; md-check

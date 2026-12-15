@@ -866,7 +866,9 @@ sections:
             markdown-it (parser undefined) are not supported: they stop the
             markdownlint run with a visible error. While this key names
             modules, a key of this section may name one of the custom rules
-            they export; those names are checked when the rules load.
+            they export, and so may any rule pattern of the configuration;
+            both are checked when the rules load — the markdownlint package
+            is at hand for that whatever the layers.
         allowed:
           - spelling: '["<module>", …]'
             meaning: >-

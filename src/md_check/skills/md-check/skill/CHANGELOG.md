@@ -2,6 +2,8 @@
 
 ## 2026-12-15
 
+- Changed — with `customRules` naming modules, every rule pattern of the configuration (`select`, `ignore`, the `severity` keys, `not_format`, `would_format`, here and under `[per-file]`) is judged again once the custom rules load: a misspelling that the reading left standing for them (`ignore = ["banan"]` under a rule named `no-banana` with alias `banana`) used to match nothing silently; it stops the run with `global.lint.ignore: 'banan' is not a rule pattern (…) — did you mean banana?`, on both flows and whatever the layers. The configuration map's `[global.markdownlint]` row says so.
+
 - Changed — every runtime message is `warning:`-prefixed; the one that read `note:` (a link target that exists but cannot be read for anchor verification) is a `warning:` now, so `--json`'s `messages` array and stderr carry one prefix to recognize. Workflow step 1 says so.
 
 - Changed — a configuration error or warning names its place as a dotted path from the file's root, errors and warnings alike: `global.lint.ignore: 'MD013' is listed more than once`, `global.markdownlint: MD013 is given options but stays off — per-file."docs/*.md".markdownlint turns it off (…)`, `format: unknown keys […]`. Warnings used to name a bracketed table (`[global.lint] ignore: …`, `[global.markdownlint]: …`). `--layers` reports an unknown layer as `unknown layers ['Render'] (allowed: content, markdownlint, reference, render) — did you mean render?`, the form the configuration file's errors have. A fact says so.

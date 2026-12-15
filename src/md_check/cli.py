@@ -25,6 +25,7 @@ from md_check.config import (
     effective_render,
     merged_global,
     overlay,
+    verify_rule_patterns,
     warn_own_options_while_off,
 )
 from md_check.document.directives import apply as apply_directives
@@ -231,6 +232,10 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
         cache_root=root,
         runtimes=runtimes,
     )
+    # The rule patterns were judged against the built-in rules when the file
+    # was read; a name left standing for the custom rules is judged again
+    # now that they are loaded — before any rule runs.
+    verify_rule_patterns(config, markdownlint.custom_rule_names(context))
     findings: list[Finding] = []
     for provider in _providers(layers):
         findings.extend(provider.check_documents(documents, context))
@@ -294,9 +299,12 @@ def _ensure_runtimes(
     RuntimeUnavailableError — rather than degrading to a built-in check.
     A per-file section can turn a rule on for its files alone, so a tool is
     wanted when the global settings or any per-file section asks for it.
+    The markdownlint package is wanted when ``customRules`` names modules
+    too, whatever the layers: the modules are loaded to judge every rule
+    pattern of the configuration, and loading them is the library's.
     """
     wanted: list[str] = []
-    if _markdownlint_wanted(config, layers):
+    if _markdownlint_wanted(config, layers) or config.markdownlint.custom_rules:
         wanted.append("markdownlint")
     if "render" in layers:
         if _rule_on_somewhere(config, "render", "math_invalid"):
@@ -360,9 +368,10 @@ def _format_command(args: argparse.Namespace, notify: Callable[[str], None]) -> 
         config.runtime.auto_download = False
     root = cache_dir(os.environ.get("MD_CHECK_CACHE"))
     runtimes: dict[str, Path] = {}
-    if not markdownlint.markdownlint_fix_vetoed(config.format) and _markdownlint_wanted(
+    fixer_armed = not markdownlint.markdownlint_fix_vetoed(config.format) and _markdownlint_wanted(
         config, {"markdownlint"}
-    ):
+    )
+    if fixer_armed or config.markdownlint.custom_rules:
         runtimes["markdownlint"] = ensure("markdownlint", root, config.runtime, notify)
     return run_format(
         args.paths or [Path(".")],

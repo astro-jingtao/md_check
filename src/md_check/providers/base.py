@@ -39,6 +39,10 @@ class CheckContext:
         Loaded custom-rule metadata as ``((names, tags), ...)`` — queried once
         per run when ``customRules`` is configured so Python folds custom and
         built-in rules under one path. None until loaded.
+    markdownlint_custom_warnings : bool
+        Whether the duplicate warnings over the loaded custom rules were
+        emitted this run; they need the extends files, which read later
+        than the rules may load.
     """
 
     config: Config
@@ -48,6 +52,7 @@ class CheckContext:
     runtimes: dict[str, Path] = field(default_factory=dict)
     markdownlint_extends: dict[str, list[MarkdownlintLayer]] | None = None
     markdownlint_custom_rules: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] | None = None
+    markdownlint_custom_warnings: bool = False
 
 
 class Provider(Protocol):

@@ -387,16 +387,18 @@ def _disabled_ids(ignore: list[str], loaded: LoadedNames | None = None) -> set[s
 def custom_rule_names(context: CheckContext) -> LoadedNames:
     """What the loaded custom rules add to the rule-pattern vocabulary: each
     rule's primary name, each of its other names as an alias of that name,
-    and each tag it declares with the rules carrying it."""
+    and each tag it declares with the rules carrying it. The modules load
+    here when they have not yet (:func:`_custom_rules`)."""
     tags: dict[str, list[str]] = {}
     aliases: dict[str, str] = {}
-    for names, rule_tags in context.markdownlint_custom_rules or ():
+    loaded = _custom_rules(context)
+    for names, rule_tags in loaded:
         for tag in rule_tags:
             tags.setdefault(tag, []).append(names[0])
         for alias in names[1:]:
             aliases[alias] = names[0]
     return LoadedNames(
-        rules=tuple(names[0] for names, _ in context.markdownlint_custom_rules or ()),
+        rules=tuple(names[0] for names, _ in loaded),
         tags={tag: tuple(ids) for tag, ids in tags.items()},
         aliases=aliases,
     )
@@ -640,9 +642,9 @@ def _config_groups(docs: list[Document], context: CheckContext, fix: bool) -> li
         for warning in dict.fromkeys(extends_warnings):
             context.notify(warning)
     resolved = context.markdownlint_extends
-    first_custom = context.markdownlint_custom_rules is None
     vocabulary = _rule_vocabulary(context)
-    if first_custom and context.markdownlint_custom_rules:
+    if not context.markdownlint_custom_warnings and context.markdownlint_custom_rules:
+        context.markdownlint_custom_warnings = True
         for warning in dict.fromkeys(
             _custom_rule_duplicates(resolved, context.markdownlint_custom_rules)
         ):
