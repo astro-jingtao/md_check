@@ -2,6 +2,8 @@
 
 ## 2026-12-15
 
+- Changed — `reference.anchor-missing` compares a fragment the way a GitHub page does: percent-decoded first, then matched case-insensitively against the lowercase anchors. `#Setup` for `## Setup` and `#%E6%A0%87%E9%A2%98` for `#标题` are no longer findings; markdownlint's MD051 stays exact by default, so the lowercase slug is the spelling that satisfies both. A fact says so.
+
 - Changed — a ```` ```math ```` fence goes to KaTeX and a ```` ```mermaid ```` fence to Mermaid only when the first word of the info string is spelled exactly that way, as GitHub decides it: ```` ```Math ```` and ```` ```Mermaid ```` are plain code blocks and are no longer compiled or parsed.
 
 - Changed — `[per-file."<glob>"]` globs and `[global.files] exclude` patterns are matched case-sensitively on every platform: on Windows a glob used to follow the filesystem's case rule (`docs/*.md` selected `Docs/a.md`). The configuration map's `[global.files]` row says so.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `reference.anchor-missing` compares a fragment the way a GitHub page does: percent-decoded first (`#%E6%A0%87%E9%A2%98` is `#标题`), then matched against the target's anchors case-insensitively — `#Setup` resolves against `## Setup`, as it scrolls on GitHub, whose page folds the case although the anchors are the lowercase slugs. The fragment had to equal a slug byte for byte before, so an encoded one never matched and a mixed-case one was a false finding. markdownlint's MD051 stays exact by default (its `ignore_case` option relaxes that), so a mixed-case fragment passes md-check and still shows up there: keep the lowercase slug when both tools are on.
+
 - A ```` ```math ```` fence is a math block only when the first word of its info string is exactly `math`, and a ```` ```mermaid ```` fence a diagram only under exactly `mermaid` — the scan kept the lowercased word before, so ```` ```Math ```` went to KaTeX and ```` ```Mermaid ```` to Mermaid. GitHub's parser decides by the word byte for byte (comrak, the implementation written to reproduce GitHub's output, compares `info == "math"`), and either capitalization is a plain code block there; md-check now reports nothing for it, as GitHub renders nothing for it.
 
 - `[per-file."<glob>"]` globs and `[global.files] exclude` patterns are matched case-sensitively on every platform. `fnmatch` followed the filesystem's case rule, so on Windows `docs/*.md` selected `Docs/a.md` and `exclude = ["inbox"]` dropped an `Inbox` directory — a configuration meant one thing on a Windows machine and another on a Linux CI runner. A glob now means what it spells everywhere.

@@ -176,7 +176,7 @@ The reference layer asks whether link and image targets point at real things —
 | Rule | What it flags | Check | Fixed by `mdc format` |
 | --- | --- | --- | --- |
 | `reference.link-missing` | a project-relative link or image target that does not resolve on disk | on | — |
-| `reference.anchor-missing` | a fragment that is not a GitHub-style anchor of its target document, same-file or cross-file | on | — |
+| `reference.anchor-missing` | a fragment that is not a GitHub-style anchor of its target document, same-file or cross-file (compared percent-decoded and case-insensitively, as a GitHub page does) | on | — |
 | `reference.slug-collision` | textually different headings in one document whose GitHub slugs collide (`A-B` vs `A B`) | on | — |
 | `reference.path-case-mismatch` | a link path segment differing from the real filesystem entry only by letter case | on | — |
 | `reference.url-unreachable` | an http(s) link that answers >= 400 or fails transport | on | — |
@@ -196,7 +196,7 @@ Reported as: `doc.md:1: error: reference.link-missing: link target does not exis
 
 ### `reference.anchor-missing` — built-in
 
-Flags a fragment (`#anchor`) that is not an anchor of its target document — same-file fragments and `file.md#fragment` cross-file links alike. Anchors are GitHub-style heading slugs with GitHub's duplicate handling: the first `## Install` yields `install`, a second yields `install-1`.
+Flags a fragment (`#anchor`) that is not an anchor of its target document — same-file fragments and `file.md#fragment` cross-file links alike. Anchors are GitHub-style heading slugs with GitHub's duplicate handling: the first `## Install` yields `install`, a second yields `install-1`. A fragment is compared the way a GitHub page compares it: percent-decoded first (`#%E6%A0%87%E9%A2%98` is `#标题`), then matched against the anchors case-insensitively — `#Setup` resolves against `## Setup` although the anchor itself is `setup`.
 
 ````markdown
 ## Setup
@@ -204,7 +204,7 @@ Flags a fragment (`#anchor`) that is not an anchor of its target document — sa
 Jump to [installation](#install).
 ````
 
-Reported as: `doc.md:3: warn: reference.anchor-missing: anchor '#install' not found in doc.md`. markdownlint's MD051 covers same-file fragments too, so one defect can surface twice; disable either rule via `[global.lint] ignore` if the duplication bothers you.
+Reported as: `doc.md:3: warn: reference.anchor-missing: anchor '#install' not found in doc.md`. markdownlint's MD051 covers same-file fragments too, so one defect can surface twice; disable either rule via `[global.lint] ignore` if the duplication bothers you. MD051 is exact by default (the browser's own fragment lookup is case-sensitive, so the lowercase slug is the portable spelling; its `ignore_case` option relaxes that), so a mixed-case fragment passes md-check and still shows up as MD051 — keep the lowercase slug when both tools are on.
 
 ### `reference.slug-collision` — built-in
 

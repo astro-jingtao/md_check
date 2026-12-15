@@ -55,7 +55,7 @@ The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's Ma
 | Render | `render.math-invalid` | KaTeX | every `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and ```math fence compiled by real KaTeX |
 | Render | `render.mermaid-invalid` | Mermaid | every ```mermaid fence parsed by real Mermaid (`mermaid.parse`, headless) |
 | Reference | `reference.link-missing` | built-in | a project-relative link or image target that does not resolve on disk |
-| Reference | `reference.anchor-missing` | built-in | a fragment that is not a GitHub-style anchor of its target document, same-file or cross-file |
+| Reference | `reference.anchor-missing` | built-in | a fragment that is not a GitHub-style anchor of its target document, same-file or cross-file (compared percent-decoded and case-insensitively, as a GitHub page does) |
 | Reference | `reference.slug-collision` | built-in | textually different headings in one document whose GitHub slugs collide (`A-B` vs `A B`) |
 | Reference | `reference.path-case-mismatch` | built-in | a link path segment differing from the real filesystem entry only by letter case |
 | Reference | `reference.url-unreachable` | httpx | http(s) links that answer >= 400 (or fail transport) under HEAD-then-GET with one retry |

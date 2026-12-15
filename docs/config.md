@@ -220,12 +220,13 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
-- **`anchor_missing`** — `reference.anchor-missing`: a fragment that is not a GitHub-style anchor of its target document, same-file or cross-file
+- **`anchor_missing`** — `reference.anchor-missing`: a fragment that is not a GitHub-style anchor of its target document, same-file or cross-file (compared percent-decoded and case-insensitively, as a GitHub page does)
   - default: `true`
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
-  - markdownlint's MD051 covers same-file fragments too; see rules.md.
+  - A GitHub page percent-decodes a fragment and matches it against the lowercase anchors case-insensitively; md-check does the same, so `#Setup` resolves against `## Setup`.
+  - markdownlint's MD051 covers same-file fragments too, exactly by default; see rules.md.
 - **`slug_collision`** — `reference.slug-collision`: textually different headings in one document whose GitHub slugs collide (`A-B` vs `A B`)
   - default: `true`
   - allowed values

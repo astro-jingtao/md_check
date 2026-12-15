@@ -13,7 +13,7 @@ from collections.abc import Callable
 import os
 from pathlib import Path, PurePosixPath
 import re
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from md_check.config import (
     Config,
@@ -198,8 +198,14 @@ class _LinkResolver:
         return findings
 
     def _check_anchor(self, fragment: str, target_doc: Document, line: int) -> list[Finding]:
-        """Verify a fragment against the target document's GitHub anchors."""
-        if fragment in target_doc.effective_anchors():
+        """Verify a fragment against the target document's GitHub anchors.
+
+        A GitHub page percent-decodes the fragment and matches it against
+        the anchors case-insensitively; the anchors themselves stay the
+        lowercase slugs.
+        """
+        anchors = {anchor.casefold() for anchor in target_doc.effective_anchors()}
+        if unquote(fragment).casefold() in anchors:
             return []
         return [
             _finding(

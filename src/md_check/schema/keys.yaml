@@ -354,12 +354,14 @@ sections:
         rule: reference.anchor-missing
         description: >-
           a fragment that is not a GitHub-style anchor of its target document,
-          same-file or cross-file
+          same-file or cross-file (compared percent-decoded and
+          case-insensitively, as a GitHub page does)
         enabled: true
         check: "on"
         format: —
         notes:
-          - markdownlint's MD051 covers same-file fragments too; see rules.md.
+          - A GitHub page percent-decodes a fragment and matches it against the lowercase anchors case-insensitively; md-check does the same, so `#Setup` resolves against `## Setup`.
+          - markdownlint's MD051 covers same-file fragments too, exactly by default; see rules.md.
 
       - name: slug_collision
         rule: reference.slug-collision

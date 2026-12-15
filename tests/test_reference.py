@@ -103,9 +103,21 @@ class TestAnchors:
             "reference.slug-collision"
         ]
 
-    def test_case_sensitive_anchor_match(self, tmp_path):
-        # GitHub slugs are lowercase; a mixed-case fragment must not match.
-        assert rules(tmp_path, "# Setup\n[x](#Setup)\n") == ["reference.anchor-missing"]
+    def test_a_mixed_case_fragment_matches_as_on_github(self, tmp_path):
+        # A GitHub page matches a fragment against the lowercase anchors
+        # case-insensitively: #Setup scrolls to the `setup` heading.
+        assert rules(tmp_path, "# Setup\n[x](#Setup)\n") == []
+
+    def test_a_mixed_case_cross_file_fragment_matches(self, tmp_path):
+        assert rules(tmp_path, "[x](other.md#SETUP)\n", [("other.md", "# Setup\n")]) == []
+
+    def test_a_percent_encoded_fragment_matches(self, tmp_path):
+        # A browser's address bar hands back the anchor of a CJK heading
+        # percent-encoded; a GitHub page decodes the fragment before matching.
+        assert rules(tmp_path, "# 标题\n[x](#%E6%A0%87%E9%A2%98)\n") == []
+
+    def test_a_mixed_case_fragment_still_needs_a_real_anchor(self, tmp_path):
+        assert rules(tmp_path, "# Setup\n[x](#Install)\n") == ["reference.anchor-missing"]
 
     def test_anchor_in_non_markdown_target_skipped(self, tmp_path):
         (tmp_path / "page.html").write_text("<html></html>", encoding="utf-8", newline="\n")
