@@ -1959,6 +1959,16 @@ class TestApplyLintHandling:
         findings = [make("markdownlint.MD013", file="docs\\legacy\\a.md")]
         assert apply_lint_handling(findings, config) == []
 
+    def test_a_glob_matches_case_sensitively_on_every_platform(self):
+        # The pattern is compared letter by letter: on a case-insensitive
+        # filesystem the file may open under either spelling, the glob still
+        # means what it says.
+        config = self.config_with(
+            per_file={"docs/legacy/*.md": PerFileRules(lint={"ignore": ["MD013"]})}
+        )
+        findings = [make("markdownlint.MD013", file="docs/Legacy/a.md")]
+        assert apply_lint_handling(findings, config) == findings
+
     def test_bare_markdownlint_name_matches(self):
         config = self.config_with(per_file={"*.md": PerFileRules(lint={"ignore": ["MD013"]})})
         assert apply_lint_handling([make("markdownlint.MD013")], config) == []

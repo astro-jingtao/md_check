@@ -140,7 +140,7 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
 - **`exclude`**
   - default: `[]`
   - allowed values
-    - `<fnmatch pattern>` — drops a file when the pattern matches its slash-separated path relative to its discovery root — `*` crosses directory boundaries — or any single path component
+    - `<fnmatch pattern>` — drops a file when the pattern matches its slash-separated path relative to its discovery root — `*` crosses directory boundaries — or any single path component; matched case-sensitively on every platform
     - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
   - Hidden and build directories (`.git`, `.claude`, `node_modules`, `__pycache__`, …) are never descended into; files passed explicitly on the command line are exempt from every discovery filter.
 
@@ -660,7 +660,7 @@ url_unreachable = false                          # skip URL checks for old relea
 math_invalid = false                             # skip KaTeX for these files
 ```
 
-**The order of the writers.** `[global]` is always the earliest writer. The matching `[per-file]` tables follow in the order the sections appear in the configuration file — a section written lower in the file is the later writer — and every section whose glob matches a file contributes; there is no first-match rule. A glob matches a finding's file when it fnmatches any spelling of the path: as md-check displays it (POSIX-normalized), absolute, or relative to the working directory. `*` crosses `/`, as in `[global.files] exclude` — `docs/*.md` also matches `docs/deep/a.md`.
+**The order of the writers.** `[global]` is always the earliest writer. The matching `[per-file]` tables follow in the order the sections appear in the configuration file — a section written lower in the file is the later writer — and every section whose glob matches a file contributes; there is no first-match rule. A glob matches a finding's file when it fnmatches any spelling of the path: as md-check displays it (POSIX-normalized), absolute, or relative to the working directory — case-sensitively on every platform, as `[global.files] exclude` is matched, so a pattern means the same thing on Windows and on POSIX. `*` crosses `/`, as in `[global.files] exclude` — `docs/*.md` also matches `docs/deep/a.md`.
 
 **What a later writer writes.** A later writer acts on what the earlier writers left exactly as a `[per-file]` table acts on `[global]`, and what it writes is read by the value's shape — never by which key it is:
 

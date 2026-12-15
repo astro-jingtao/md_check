@@ -1010,6 +1010,12 @@ class TestDiscover:
         (tmp_path / "drafts" / "wip.md").write_text("w", encoding="utf-8", newline="\n")
         assert discover([tmp_path], exclude=["drafts/*.md"]) == []
 
+    def test_exclude_matches_case_sensitively_on_every_platform(self, tmp_path):
+        (tmp_path / "Inbox").mkdir()
+        (tmp_path / "Inbox" / "notes.md").write_text("n", encoding="utf-8", newline="\n")
+        found = discover([tmp_path], exclude=["inbox"])
+        assert [p.name for p in found] == ["notes.md"]
+
     def test_exclude_does_not_drop_explicit_files(self, tmp_path):
         doc = tmp_path / "notes.md"
         doc.write_text("n", encoding="utf-8", newline="\n")

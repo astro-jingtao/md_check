@@ -28,8 +28,9 @@ not_format = []
 max_rounds = 10
 
 [global.files]
-# fnmatch patterns; `*` crosses directory boundaries; a pattern also drops
-# a file when it matches any single path component.
+# fnmatch patterns, matched case-sensitively on every platform; `*` crosses
+# directory boundaries; a pattern also drops a file when it matches any
+# single path component.
 exclude = ["inbox", "drafts/*.md"]
 
 [global.render]

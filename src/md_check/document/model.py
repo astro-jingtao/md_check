@@ -12,7 +12,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -416,7 +416,8 @@ def discover(paths: list[Path], exclude: list[str] | None = None) -> list[Path]:
     hidden and build directories; plain files are accepted whatever their
     suffix. ``exclude`` holds fnmatch patterns — a file is dropped when a
     pattern matches the slash-separated path relative to its discovery root
-    (``*`` crosses directory boundaries) or any single component.
+    (``*`` crosses directory boundaries) or any single component, each
+    case-sensitively on every platform.
 
     Raises
     ------
@@ -460,10 +461,13 @@ def _is_skipped(relative: Path) -> bool:
 
 
 def _is_excluded(relative: Path, patterns: list[str]) -> bool:
-    """True when any exclude pattern matches the relative path or a component."""
+    """True when any exclude pattern matches the relative path or a component,
+    case-sensitively on every platform."""
     posix = relative.as_posix()
     for pattern in patterns:
-        if fnmatch(posix, pattern) or any(fnmatch(part, pattern) for part in relative.parts):
+        if fnmatchcase(posix, pattern) or any(
+            fnmatchcase(part, pattern) for part in relative.parts
+        ):
             return True
     return False
 

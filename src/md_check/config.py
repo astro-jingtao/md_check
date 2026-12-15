@@ -40,7 +40,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 from functools import partial
 import math
 from pathlib import Path
@@ -469,10 +469,11 @@ def matching_sections(
     as ``(glob, section)``.
 
     A glob matches when it fnmatches any spelling of the path: as reported
-    (POSIX-normalized), absolute, or relative to the working directory.
-    ``*`` crosses ``/``, as in ``[global.files] exclude``. Shared by every
-    consumer of per-file settings, so they all agree on which sections
-    govern a file.
+    (POSIX-normalized), absolute, or relative to the working directory —
+    case-sensitively on every platform, so a pattern means the same thing
+    on Windows and on POSIX. ``*`` crosses ``/``, as in ``[global.files]
+    exclude``. Shared by every consumer of per-file settings, so they all
+    agree on which sections govern a file.
     """
     if not per_file:
         return []
@@ -480,7 +481,7 @@ def matching_sections(
     return [
         (pattern, entry)
         for pattern, entry in per_file.items()
-        if any(fnmatch(candidate, pattern) for candidate in candidates)
+        if any(fnmatchcase(candidate, pattern) for candidate in candidates)
     ]
 
 

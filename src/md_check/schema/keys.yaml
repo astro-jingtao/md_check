@@ -196,7 +196,8 @@ sections:
             meaning: >-
               drops a file when the pattern matches its slash-separated path
               relative to its discovery root — `*` crosses directory
-              boundaries — or any single path component
+              boundaries — or any single path component; matched
+              case-sensitively on every platform
             placeholder: true
 
   - path: render
