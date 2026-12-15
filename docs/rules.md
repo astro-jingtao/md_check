@@ -146,7 +146,7 @@ latex_delimiters_syntax = "plain"  # "plain" (default: plain text, forbidden) | 
 
 ### `render.math-invalid` — KaTeX
 
-Compiles every formula in the document with real [KaTeX](https://katex.org/) — inline `$…$`, display `$$…$$`, `\(…\)` and `\[…\]` (while `latex_delimiters_syntax = "math"`), and ` ```math ` fences — and reports KaTeX's own error for each formula that fails to compile.
+Compiles every formula in the document with real [KaTeX](https://katex.org/) — inline `$…$`, display `$$…$$`, `\(…\)` and `\[…\]` (while `latex_delimiters_syntax = "math"`), and ` ```math ` fences — and reports KaTeX's own error for each formula that fails to compile. A fence counts as math when the first word of its info string is exactly `math`, as GitHub's parser decides it: ` ```Math ` is a plain code block, compiled by nothing.
 
 ````markdown
 Broken fraction: $\frac{1{$ end
@@ -156,7 +156,7 @@ Reported as: `doc.md:1: error: render.math-invalid: KaTeX compile error: KaTeX p
 
 ### `render.mermaid-invalid` — Mermaid
 
-Parses every ` ```mermaid ` fence with real [Mermaid](https://mermaid.js.org/) (`mermaid.parse`); a parse failure is reported with Mermaid's error text, mapped back to the document line of the diagram.
+Parses every ` ```mermaid ` fence with real [Mermaid](https://mermaid.js.org/) (`mermaid.parse`); a parse failure is reported with Mermaid's error text, mapped back to the document line of the diagram. The first word of the info string is compared exactly — ` ```Mermaid ` is a plain code block, as it is on GitHub.
 
 ````markdown
 ```mermaid

@@ -1269,6 +1269,12 @@ class TestMathInvalid:
         assert out.count("render.math-invalid") == 2
         assert code == 1
 
+    def test_a_fence_info_string_matches_exactly(self, run):
+        # GitHub decides a math block by the info string's first word, byte
+        # for byte: ```Math is a plain code block, compiled by nothing.
+        code, out = run("```Math\n\\begin{nope}\n```\n")
+        assert (code, "render.math-invalid" in out) == (0, False)
+
     def test_latex_delimiter_span_compiles(self, monkeypatch, runtime_cache, tmp_path, capsys):
         config = tmp_path / "latex.toml"
         config.write_text(
@@ -1317,6 +1323,11 @@ class TestMermaidInvalid:
 
     def test_good_diagram_passes(self, run):
         _, out = run("```mermaid\nflowchart TD\n  A --> B\n```\n")
+        assert "mermaid-invalid" not in out
+
+    def test_a_fence_info_string_matches_exactly(self, run):
+        # ```Mermaid is a plain code block on GitHub, parsed by nothing.
+        _, out = run("```Mermaid\nflowchart TD\n  A[Hi --> B\n```\n")
         assert "mermaid-invalid" not in out
 
 

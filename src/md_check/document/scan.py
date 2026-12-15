@@ -42,9 +42,11 @@ class Heading:
 class Fence:
     """One fenced code block on the raw lines.
 
-    ``info`` is the first word of the info string, lowercased; ``content``
-    is the block's lines (container prefixes and the fence's own indent
-    stripped) newline-joined with a trailing newline; the line span is
+    ``info`` is the first word of the info string as written — the tool that
+    owns a fence (KaTeX for ``math``, Mermaid for ``mermaid``) compares it
+    exactly, as GitHub does: ```` ```Math ```` is a plain code block;
+    ``content`` is the block's lines (container prefixes and the fence's own
+    indent stripped) newline-joined with a trailing newline; the line span is
     0-based and half-open — an unclosed fence runs to the end of the
     document, exactly as the parser mapped it.
     """
@@ -1218,7 +1220,7 @@ class Scanner:
         marker = match.group(1)
         info = match.group(2).strip().split()
         fence = Fence(
-            info=info[0].lower() if info else "",
+            info=info[0] if info else "",
             content="",
             start_line=index,
             end_line=index + 1,

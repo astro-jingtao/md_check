@@ -2,6 +2,8 @@
 
 ## 2026-12-15
 
+- Changed — a ```` ```math ```` fence goes to KaTeX and a ```` ```mermaid ```` fence to Mermaid only when the first word of the info string is spelled exactly that way, as GitHub decides it: ```` ```Math ```` and ```` ```Mermaid ```` are plain code blocks and are no longer compiled or parsed.
+
 - Changed — `[per-file."<glob>"]` globs and `[global.files] exclude` patterns are matched case-sensitively on every platform: on Windows a glob used to follow the filesystem's case rule (`docs/*.md` selected `Docs/a.md`). The configuration map's `[global.files]` row says so.
 
 - **BREAKING** — the keys of a markdownlint table are matched exactly as the configuration table lists them — a rule's id (`MD013`), an alias (`line-length`), a tag (`whitespace`), the section's own keys (`default`, `extends`, `customRules`, `modulePaths`) — under `[global.markdownlint]`, `[per-file."…".markdownlint]`, and in `extends` files alike. A case variant (`md013`, `WHITESPACE`, `Default`) used to be read as the key; it is an unknown key now and stops the run with exit 2 and the hint naming the canonical spelling. The configuration map's `[global.markdownlint]` row says so.

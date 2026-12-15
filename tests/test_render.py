@@ -233,6 +233,12 @@ class TestMathDelimiterShapes:
     def test_math_fence_not_double_counted(self, tmp_path):
         assert rules_for(tmp_path, "```math\na=b\n```\n") == []
 
+    def test_the_fence_info_string_keeps_its_spelling(self, tmp_path):
+        # The scan lowers nothing: the tool that owns a fence compares the
+        # info string exactly, as GitHub's parser does.
+        doc = write_doc(tmp_path, "a.md", "```Math x=1\n```\n```mermaid\n```\n")
+        assert [fence.info for fence in doc.fences] == ["Math", "mermaid"]
+
 
 class TestLatexDelimiterModes:
     def test_parse_reports_unbalanced_shapes(self, tmp_path):
