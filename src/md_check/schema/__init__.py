@@ -48,7 +48,6 @@ __all__ = [
     "MARKDOWNLINT_POSITIONAL_OPTIONS",
     "MARKDOWNLINT_RULES",
     "MARKDOWNLINT_TAGS",
-    "MARKDOWNLINT_TAGS_BY_NAME",
     "MARKDOWNLINT_VERSION",
     "MARKDOWNLINT_VOCABULARY",
     "NO_FIX",
@@ -72,6 +71,7 @@ __all__ = [
     "render_defaults",
     "render_keys",
     "render_rules",
+    "rule_canonical",
     "rule_named",
     "rules_named",
     "sync_keys",
@@ -640,16 +640,15 @@ def _load_markdownlint() -> tuple[
     dict[str, Rule],
     dict[str, str],
     dict[str, tuple[str, ...]],
-    dict[str, tuple[str, ...]],
+    dict[str, str],
     dict[str, str],
     dict[str, str],
 ]:
     """The exported part, read from its data file: the library's version,
     its rules by id, every name a rule's settings can be keyed by (its id
-    and its aliases, upper-cased — the library matches names without regard
-    to case) mapped to the id, each tag mapped to the rules carrying it
-    (both upper-cased and by canonical spelling), and each of a tag and an
-    alias mapped upper-cased to its canonical spelling."""
+    and its aliases, exactly as exported) mapped to the id, each tag mapped
+    to the rules carrying it, and each of a rule id, a tag, and an alias
+    mapped upper-cased to its canonical spelling — what a hint names."""
     raw = _read_table(MARKDOWNLINT_FILE)
     unknown = sorted(set(raw) - {"version", "tags", "rules"})
     if unknown:
@@ -657,16 +656,15 @@ def _load_markdownlint() -> tuple[
         raise ValueError(msg)
     tags = {tag: tuple(ids) for tag, ids in raw.get("tags", {}).items()}
     rules = {rule.id: rule for rule in (_load_rule(row, tags) for row in raw["rules"])}
-    names = {name.upper(): rule.id for rule in rules.values() for name in (rule.id, *rule.aliases)}
-    aliases = {alias.upper(): alias for rule in rules.values() for alias in rule.aliases}
+    names = {name: rule.id for rule in rules.values() for name in (rule.id, *rule.aliases)}
     return (
         raw["version"],
         rules,
         names,
-        {tag.upper(): ids for tag, ids in tags.items()},
         tags,
+        {rule.id.upper(): rule.id for rule in rules.values()},
         {tag.upper(): tag for tag in tags},
-        aliases,
+        {alias.upper(): alias for rule in rules.values() for alias in rule.aliases},
     )
 
 
@@ -675,7 +673,7 @@ def _load_markdownlint() -> tuple[
     MARKDOWNLINT_RULES,
     MARKDOWNLINT_NAMES,
     MARKDOWNLINT_TAGS,
-    MARKDOWNLINT_TAGS_BY_NAME,
+    _MARKDOWNLINT_ID_NAMES,
     _MARKDOWNLINT_TAG_NAMES,
     _MARKDOWNLINT_ALIAS_NAMES,
 ) = _load_markdownlint()
@@ -745,26 +743,32 @@ MARKDOWNLINT_VOCABULARY: tuple[str, ...] = tuple(
 
 def rule_named(name: str) -> Rule | None:
     """The rule a markdownlint configuration key names — its id or one of
-    its aliases, in any case — or None when it names no rule."""
-    rule_id = MARKDOWNLINT_NAMES.get(name.upper())
+    its aliases, exactly as exported — or None when it names no rule."""
+    rule_id = MARKDOWNLINT_NAMES.get(name)
     return None if rule_id is None else MARKDOWNLINT_RULES[rule_id]
 
 
 def tag_named(name: str) -> tuple[str, ...] | None:
     """The rules a markdownlint configuration key names as one of their
-    tags, in any case; None when it names no tag."""
-    return MARKDOWNLINT_TAGS.get(name.upper())
+    tags, exactly as exported; None when it names no tag."""
+    return MARKDOWNLINT_TAGS.get(name)
+
+
+def rule_canonical(name: str) -> str | None:
+    """The id of a built-in markdownlint rule that ``name`` spells in
+    another case; None when it names no rule id. A hint names the id."""
+    return _MARKDOWNLINT_ID_NAMES.get(name.upper())
 
 
 def tag_canonical(name: str) -> str | None:
-    """The canonical spelling of a built-in markdownlint tag, matched without
-    regard to case; None when ``name`` names no tag."""
+    """The canonical spelling of a built-in markdownlint tag, matched in any
+    case; None when ``name`` names no tag."""
     return _MARKDOWNLINT_TAG_NAMES.get(name.upper())
 
 
 def alias_canonical(name: str) -> str | None:
     """The canonical spelling of a built-in markdownlint rule's alias, matched
-    without regard to case; None when ``name`` names no alias."""
+    in any case; None when ``name`` names no alias."""
     return _MARKDOWNLINT_ALIAS_NAMES.get(name.upper())
 
 

@@ -1235,7 +1235,7 @@ class TestRuleNames:
             config = load(tmp_path, f'[global.lint.severity]\n"{full}" = "warn"\n')
             assert config.lint == {"severity": {full: "warn"}}
         # A tag is a rule pattern too, bare and under the layer's prefix.
-        for tag, ids in schema.MARKDOWNLINT_TAGS_BY_NAME.items():
+        for tag, ids in schema.MARKDOWNLINT_TAGS.items():
             config = load(tmp_path, f'[global.lint]\nignore = ["{tag}"]\n')
             assert config.lint == {"ignore": [tag]}
             expected = {f"{schema.MARKDOWNLINT_LAYER}.{rule_id}": "warn" for rule_id in ids}
@@ -1339,7 +1339,7 @@ class TestRuleNames:
             ConfigError, match=r"'code' names render\.code and markdownlint (tag|alias)"
         ):
             load(tmp_path, '[global.lint]\nignore = ["code"]\n')
-        monkeypatch.delitem(schema.MARKDOWNLINT_TAGS_BY_NAME, "code")
+        monkeypatch.delitem(schema.MARKDOWNLINT_TAGS, "code")
         with pytest.raises(ConfigError, match=r"'code' names render\.code and markdownlint alias"):
             load(tmp_path, '[global.lint]\nignore = ["code"]\n')
 
@@ -1790,14 +1790,32 @@ class TestMarkdownlintEmbed:
         with pytest.raises(ConfigError, match=re.escape(fragment)):
             load(tmp_path, toml_text)
 
-    def test_a_tag_is_read_case_insensitively_and_per_file(self, tmp_path):
+    def test_a_tag_is_read_exactly_and_per_file(self, tmp_path):
         config = load(
             tmp_path,
             "[global.markdownlint]\nwhitespace = false\n"
-            '[per-file."x.md".markdownlint]\nWhitespace = true\n',
+            '[per-file."x.md".markdownlint]\nwhitespace = true\n',
         )
         assert config.markdownlint.config == {"whitespace": False}
-        assert config.per_file["x.md"].markdownlint.config == {"Whitespace": True}
+        assert config.per_file["x.md"].markdownlint.config == {"whitespace": True}
+
+    @pytest.mark.parametrize(
+        ("toml_text", "hint"),
+        [
+            ("[global.markdownlint]\nmd013 = false\n", "did you mean MD013?"),
+            ("[global.markdownlint]\nLine-Length = false\n", "did you mean line-length?"),
+            ("[global.markdownlint]\nWHITESPACE = false\n", "did you mean whitespace?"),
+            ("[global.markdownlint]\nDefault = true\n", "did you mean default?"),
+            ("[global.markdownlint]\nCustomRules = []\n", "did you mean customRules?"),
+            ('[per-file."x.md".markdownlint]\nmd040 = false\n', "did you mean MD040?"),
+        ],
+    )
+    def test_a_case_variant_of_a_key_is_an_unknown_key(self, tmp_path, toml_text, hint):
+        # A key is matched exactly, as the configuration table spells it: a
+        # case variant names no rule, alias, tag, or key of the section, and
+        # the hint names the canonical spelling — the nearest there is.
+        with pytest.raises(ConfigError, match=re.escape(hint)):
+            load(tmp_path, toml_text)
 
     def test_toml_date_rejected(self, tmp_path):
         with pytest.raises(ConfigError, match="not representable in JSON"):
@@ -1854,11 +1872,18 @@ class TestExtendsFileTable:
         assert message.startswith(f"{tmp_path / 'rules.json'}: ")
         assert fragment in message
 
-    def test_default_is_judged_however_it_is_spelled(self, tmp_path):
-        # The library knows the key in any case; so does the judgement.
-        self.check(tmp_path, {"Default": True})
-        with pytest.raises(ConfigError, match=re.escape("DEFAULT: 'error' is markdownlint's")):
-            self.check(tmp_path, {"DEFAULT": "error"})
+    def test_default_is_judged_under_its_spelling_alone(self, tmp_path):
+        self.check(tmp_path, {"default": True})
+        with pytest.raises(ConfigError, match=re.escape("default: 'error' is markdownlint's")):
+            self.check(tmp_path, {"default": "error"})
+        # Any other spelling of the key names no entry, as in the file.
+        with pytest.raises(
+            ConfigError,
+            match=re.escape(
+                "Default: 'Default' names no markdownlint rule, alias, or tag — did you mean default?"
+            ),
+        ):
+            self.check(tmp_path, {"Default": True})
 
     def test_an_unknown_key_waits_for_the_loaded_rules(self, tmp_path):
         # With custom rules loaded, a key naming no built-in rule may be a
@@ -2079,9 +2104,7 @@ class TestDuplicateWarnings:
             "duplicates 'anchor-missing' (both name reference.anchor-missing)",
         ]
 
-    def test_markdownlint_table_warns_on_rule_alias_and_case_duplicates_not_tag_plus_rule(
-        self, tmp_path
-    ):
+    def test_markdownlint_table_warns_on_rule_alias_duplicates_not_tag_plus_rule(self, tmp_path):
         clean = load(
             tmp_path,
             "[global.markdownlint]\nwhitespace = false\nMD009 = true\n"
@@ -2090,23 +2113,21 @@ class TestDuplicateWarnings:
         assert clean.warnings == []
         config = load(
             tmp_path,
-            "[global.markdownlint]\nMD013 = false\nline-length = { line_length = 100 }\n"
-            "md040 = false\nMD040 = true\nwhitespace = false\nWHITESPACE = true\n",
+            "[global.markdownlint]\nMD013 = false\nline-length = { line_length = 100 }\n",
         )
         assert config.warnings == [
             "warning: [global.markdownlint]: 'line-length' configures MD013 again "
             "(already configured by 'MD013') — the later entry wins",
-            "warning: [global.markdownlint]: 'MD040' configures MD040 again "
-            "(already configured by 'md040') — the later entry wins",
-            "warning: [global.markdownlint]: 'WHITESPACE' repeats tag 'whitespace' "
-            "— the later entry wins",
         ]
-        ext_warnings = check_markdownlint_table(
-            tmp_path / "rules.json", {"default": False, "DEFAULT": True}, has_custom=False
+        # A case variant is an unknown key, not a duplicate: it stops the run.
+        with pytest.raises(ConfigError, match=re.escape("did you mean MD040?")):
+            load(tmp_path, "[global.markdownlint]\nmd040 = false\nMD040 = true\n")
+        with pytest.raises(ConfigError, match=re.escape("did you mean whitespace?")):
+            load(tmp_path, "[global.markdownlint]\nwhitespace = false\nWHITESPACE = true\n")
+        assert (
+            check_markdownlint_table(tmp_path / "rules.json", {"default": False}, has_custom=False)
+            == []
         )
-        assert ext_warnings == [
-            f"warning: {tmp_path / 'rules.json'}: 'DEFAULT' repeats 'default' — the later entry wins"
-        ]
 
     def test_a_repeated_element_in_a_set_valued_array_option_warns(self, tmp_path):
         config = load(

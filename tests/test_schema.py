@@ -223,15 +223,22 @@ class TestExportedPart:
                     option.name,
                 )
 
-    def test_a_key_is_resolved_to_its_rules_without_regard_to_case(self):
-        # The library matches a configuration key against names and tags
-        # upper-cased: so does the table.
-        assert schema.rules_named("md009") == ("MD009",)
-        assert schema.rules_named("No-Trailing-Spaces") == ("MD009",)
+    def test_a_key_is_resolved_to_its_rules_exactly(self):
+        # A configuration key is matched as the table exports it — a case
+        # variant names nothing — and the canonical-spelling helpers find
+        # what a hint should name for it.
+        assert schema.rules_named("MD009") == ("MD009",)
+        assert schema.rules_named("no-trailing-spaces") == ("MD009",)
         assert schema.rules_named("whitespace")[0] == "MD009"
-        assert len(schema.rules_named("WHITESPACE")) == 9
+        assert len(schema.rules_named("whitespace")) == 9
+        assert schema.rules_named("No-Trailing-Spaces") == ()
+        assert schema.rules_named("WHITESPACE") == ()
         assert schema.rules_named("noBanner") == ()
         assert schema.rule_named("MD01") is None
+        assert schema.rule_canonical("md009") == "MD009"
+        assert schema.rule_canonical("no-trailing-spaces") is None  # an alias is not an id
+        assert schema.alias_canonical("No-Trailing-Spaces") == "no-trailing-spaces"
+        assert schema.tag_canonical("WHITESPACE") == "whitespace"
         assert len(schema.MARKDOWNLINT_RULES) == 53
         assert sum(rule.fixable for rule in schema.MARKDOWNLINT_RULES.values()) == 33
 

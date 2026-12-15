@@ -338,7 +338,7 @@ def _expand_markdownlint_patterns(
     custom_rules = loaded.rules if loaded is not None else ()
     for pattern in patterns:
         if (tag := pattern_tag(pattern, loaded)) is not None:
-            ids.update(schema.MARKDOWNLINT_TAGS_BY_NAME.get(tag, ()))
+            ids.update(schema.MARKDOWNLINT_TAGS.get(tag, ()))
             if loaded is not None:
                 ids.update(loaded.tags.get(tag, ()))
             continue
@@ -470,25 +470,25 @@ def fold(
     option, and an array option in the extend form ``{ add = […] }`` appends
     to the list read so far — its base, when nothing wrote the option, is
     the rule's own default (:data:`ARRAY_OPTIONS`). ``vocabulary`` maps each
-    name a key can address — a rule's id, an alias, a tag, any case — to the
-    rules it names; a key naming none is an unknown entry, since the library
-    would ignore it. On a fix run ``only`` narrows the rules that stay on
-    and ``off`` turns rules off, by rule name.
+    name a key can address — a rule's id, an alias, a tag, exactly as spelled
+    — to the rules it names; a key naming none is an unknown entry, since the
+    library would ignore it. On a fix run ``only`` narrows the rules that stay
+    on and ``off`` turns rules off, by rule name.
     """
     rules = sorted({rule for named in vocabulary.values() for rule in named})
     state = {rule: RuleState(True) for rule in rules}
     unknown: list[tuple[str, str]] = []
     for layer in layers:
         fallback = next(
-            ((key, value) for key, value in layer.table.items() if key.upper() == "DEFAULT"), None
+            ((key, value) for key, value in layer.table.items() if key == "default"), None
         )
         if fallback is not None:
             for current in state.values():
                 current.default(bool(fallback[1]), layer.name)
         for key, value in layer.table.items():
-            if key.upper() == "DEFAULT":
+            if key == "default":
                 continue
-            named = vocabulary.get(key.upper())
+            named = vocabulary.get(key)
             if not named:
                 unknown.append((layer.name, key))
                 continue
@@ -500,15 +500,11 @@ def fold(
                     defaults=_array_defaults(rule),
                     extendable=_array_default_names(rule),
                 )
-    turned_off = {name.upper() for name in off}
-    admitted = None if only is None else {name.upper() for name in only}
+    turned_off = set(off)
+    admitted = None if only is None else set(only)
     config: dict[str, object] = {}
     for rule, current in state.items():
-        runs = (
-            current.on
-            and rule.upper() not in turned_off
-            and (admitted is None or rule.upper() in admitted)
-        )
+        runs = current.on and rule not in turned_off and (admitted is None or rule in admitted)
         config[rule] = {"enabled": True, **current.options} if runs else False
     unused = [
         OptionsWhileOff(rule, current.given, current.off_since[0], current.off_since[1])
@@ -539,18 +535,17 @@ def _array_default_names(rule: str) -> Collection[str]:
 
 
 def _rule_vocabulary(context: CheckContext) -> dict[str, tuple[str, ...]]:
-    """Every name a markdownlint table's key can address, upper-cased, mapped
-    to the rules it names — each built-in rule's id, its aliases, and its
-    tags, as the configuration table exports them, and each loaded custom
-    rule's names and tags (:func:`_custom_rules`). The library matches names
-    without regard to case."""
+    """Every name a markdownlint table's key can address, exactly as spelled,
+    mapped to the rules it names — each built-in rule's id, its aliases, and
+    its tags, as the configuration table exports them, and each loaded custom
+    rule's names and tags (:func:`_custom_rules`)."""
     names: dict[str, list[str]] = {}
     for rule in schema.MARKDOWNLINT_RULES.values():
         for name in (rule.id, *rule.aliases, *rule.tags):
-            names.setdefault(name.upper(), []).append(rule.id)
+            names.setdefault(name, []).append(rule.id)
     for rule_names, tags in _custom_rules(context):
         for name in (*rule_names, *tags):
-            names.setdefault(name.upper(), []).append(rule_names[0])
+            names.setdefault(name, []).append(rule_names[0])
     return {name: tuple(named) for name, named in names.items()}
 
 
@@ -711,9 +706,9 @@ def _custom_rule_duplicates(
     custom_rules: Sequence[tuple[tuple[str, ...], tuple[str, ...]]],
 ) -> list[str]:
     """Warn when one markdownlint table addresses the same custom rule under
-    two distinct names (its primary name and an alias, or two aliases; pure
-    case variants were already flagged when the table was read)."""
-    by_name = {name.upper(): names[0] for names, _ in custom_rules for name in names}
+    two distinct names (its primary name and an alias, or two aliases; a
+    case variant of either is an unknown entry and stops the run)."""
+    by_name = {name: names[0] for names, _ in custom_rules for name in names}
     warnings: list[str] = []
     seen_layers: set[str] = set()
     for layers in resolved.values():
@@ -723,11 +718,11 @@ def _custom_rule_duplicates(
             seen_layers.add(layer.name)
             seen: dict[str, str] = {}
             for key in layer.table:
-                primary = by_name.get(key.upper())
+                primary = by_name.get(key)
                 if primary is None:
                     continue
                 prev = seen.get(primary)
-                if prev is not None and prev.upper() != key.upper():
+                if prev is not None and prev != key:
                     warnings.append(
                         f"warning: {layer.name}: {key!r} configures {primary} again "
                         f"(already configured by {prev!r}) — the later entry wins"

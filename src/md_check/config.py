@@ -1218,7 +1218,7 @@ def _check_bare_pattern(path: Path, pattern: str, where: str, has_custom: bool) 
         "alias"
         if pattern in schema.MARKDOWNLINT_ALIASES
         else "tag"
-        if pattern in schema.MARKDOWNLINT_TAGS_BY_NAME
+        if pattern in schema.MARKDOWNLINT_TAGS
         else None
     )
     if own and kind is not None:
@@ -1254,14 +1254,14 @@ def _check_markdownlint_rule(
         has_custom
         or name in schema.MARKDOWNLINT_RULES
         or name in schema.MARKDOWNLINT_ALIASES
-        or name in schema.MARKDOWNLINT_TAGS_BY_NAME
+        or name in schema.MARKDOWNLINT_TAGS
     ):
         return
-    rule = schema.rule_named(name)
-    if rule is not None and rule.id.upper() == name.upper():
+    rule = schema.rule_canonical(name)
+    if rule is not None:
         msg = (
             f"{path}: {where}: {pattern!r} names no markdownlint rule as its findings carry it"
-            f" — did you mean {schema.MARKDOWNLINT_LAYER}.{rule.id}?"
+            f" — did you mean {schema.MARKDOWNLINT_LAYER}.{rule}?"
         )
     elif (canon := schema.tag_canonical(name)) is not None:
         msg = (
@@ -1313,8 +1313,7 @@ def _rules_named_by(path: Path, pattern: str, where: str, has_custom: bool) -> l
         return _rules_of_layer(layer)
     if (tag := pattern_tag(pattern)) is not None:
         return [
-            f"{schema.MARKDOWNLINT_LAYER}.{rule_id}"
-            for rule_id in schema.MARKDOWNLINT_TAGS_BY_NAME[tag]
+            f"{schema.MARKDOWNLINT_LAYER}.{rule_id}" for rule_id in schema.MARKDOWNLINT_TAGS[tag]
         ]
     return [_canonical_rule_id(pattern)]
 
@@ -1703,7 +1702,7 @@ def check_markdownlint_table(path: Path, table: dict, has_custom: bool) -> list[
         An entry is not one the rule set takes.
     """
     for name, value in table.items():
-        if name.upper() == "DEFAULT":
+        if name == "default":
             _check_markdownlint_default(path, value, name)
         else:
             _read_markdownlint_key(path, {name: value}, name, "", has_custom)
@@ -1737,7 +1736,7 @@ def _read_markdownlint_key(
             raise ConfigError(f"{path}: {at}: {_not_a_state(value, reason)}")
         return value
     if not has_custom:
-        hint = did_you_mean(name, schema.MARKDOWNLINT_VOCABULARY)
+        hint = did_you_mean(name, [*schema.MARKDOWNLINT_VOCABULARY, *_MARKDOWNLINT_OWN_KEYS])
         if not hint:
             hint = " — a custom rule's settings need customRules under [global.markdownlint]"
         msg = f"{path}: {at}: {name!r} names no markdownlint rule, alias, or tag{hint}"
@@ -2131,23 +2130,27 @@ def _warn_severity_duplicates(where: str, raw: dict, warnings: list[str]) -> Non
 
 
 def _warn_markdownlint_duplicates(where: str, table: dict, warnings: list[str]) -> None:
-    """Warn when one markdownlint table addresses the same rule (by id, alias,
-    or case variant), the same tag (by case variant), or ``default`` twice. A
-    tag next to a rule inside it is intentional and never warns. A repeated
-    element inside one set-valued array option of a rule's settings warns;
-    the array options whose element order carries meaning (declared
+    """Warn when one markdownlint table addresses the same rule under its id
+    and under an alias. Every other key is unique in a table read exactly —
+    a case variant of a key stops the run as unknown — and a tag next to a
+    rule inside it is intentional and never warns. A repeated element inside
+    one set-valued array option of a rule's settings warns; the array options
+    whose element order carries meaning (declared
     ``markdownlint_positional_options`` in the table) take repeats."""
-    seen: dict[tuple[str, str], str] = {}
+    seen: dict[str, str] = {}
     for name, value in table.items():
-        target = _markdownlint_key_target(name)
-        if target is not None:
-            prev = seen.get(target)
-            if prev is None:
-                seen[target] = name
-            else:
-                warnings.append(_markdownlint_duplicate_message(where, target, name, prev))
         rule = schema.rule_named(name)
-        if rule is None or not isinstance(value, dict):
+        if rule is None:
+            continue
+        prev = seen.get(rule.id)
+        if prev is None:
+            seen[rule.id] = name
+        else:
+            warnings.append(
+                f"warning: {where}: {name!r} configures {rule.id} again "
+                f"(already configured by {prev!r}) — the later entry wins"
+            )
+        if not isinstance(value, dict):
             continue
         for option_name, item in value.items():
             option = rule.option(option_name)
@@ -2162,35 +2165,6 @@ def _warn_markdownlint_duplicates(where: str, table: dict, warnings: list[str]) 
                     [(element, repr(element)) for element in items],
                     warnings,
                 )
-
-
-def _markdownlint_key_target(name: str) -> tuple[str, str] | None:
-    """The canonical ``(kind, id)`` a markdownlint table key addresses; None
-    for loading keys that configure no rule."""
-    upper = name.upper()
-    if upper == "DEFAULT":
-        return ("default", "DEFAULT")
-    if name in _MARKDOWNLINT_OWN_KEYS:
-        return None
-    if (rule := schema.rule_named(name)) is not None:
-        return ("rule", rule.id)
-    if schema.tag_named(name) is not None:
-        return ("tag", upper)
-    return ("other", upper)
-
-
-def _markdownlint_duplicate_message(
-    where: str, target: tuple[str, str], name: str, prev: str
-) -> str:
-    kind, canonical = target
-    if kind == "rule":
-        return (
-            f"warning: {where}: {name!r} configures {canonical} again "
-            f"(already configured by {prev!r}) — the later entry wins"
-        )
-    if kind == "tag":
-        return f"warning: {where}: {name!r} repeats tag {prev!r} — the later entry wins"
-    return f"warning: {where}: {name!r} repeats {prev!r} — the later entry wins"
 
 
 def _warn_list_duplicates(

@@ -162,13 +162,18 @@ class TestFold:
         result = folded({"MD044": {"names": ["Kubernetes"]}}, {"MD044": {"names": ["NodeJS"]}})
         assert entry(result, "MD044") == {"enabled": True, "names": ["NodeJS"]}
 
-    def test_an_alias_and_a_tag_address_their_rules_in_any_case(self):
-        result = folded({"line-length": False, "WHITESPACE": True})
+    def test_an_alias_and_a_tag_address_their_rules_exactly(self):
+        result = folded({"line-length": False, "whitespace": True})
         assert entry(result, "MD013") is False
         assert entry(result, "MD009") == {"enabled": True}
         assert entry(result, "MD047") == {"enabled": True}
-        result = folded({"md013": {"line_length": 30}})
-        assert entry(result, "MD013") == {"enabled": True, "line_length": 30}
+        # A case variant of an id, an alias, or a tag names nothing.
+        result = folded({"md013": {"line_length": 30}, "Line-Length": False, "WHITESPACE": True})
+        assert result.unknown == [
+            ("layer0", "md013"),
+            ("layer0", "Line-Length"),
+            ("layer0", "WHITESPACE"),
+        ]
 
     def test_a_default_governs_the_rules_no_entry_switched_wherever_it_stands(self):
         result = folded({"MD013": True, "MD040": False}, {"default": False})
@@ -336,9 +341,9 @@ class TestCustomRuleVocabulary:
         for _ in range(2):
             names = _rule_vocabulary(context)
         assert calls == ["markdownlint_rules.mjs"]
-        assert names["NO-BANANA"] == ("no-banana",)
-        assert names["BANANA"] == ("no-banana",)
-        assert names["FRUIT"] == ("no-banana",)
+        assert names["no-banana"] == ("no-banana",)
+        assert names["banana"] == ("no-banana",)
+        assert names["fruit"] == ("no-banana",)
         assert names["MD013"] == ("MD013",)
 
     def test_an_entry_naming_a_custom_rule_folds_like_any_other(self, tmp_path, monkeypatch):

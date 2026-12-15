@@ -149,7 +149,7 @@ def pattern_tag(pattern: str, loaded: LoadedNames | None = None) -> str | None:
     candidate = _markdownlint_name(pattern)
     if candidate is None:
         return None
-    if candidate in schema.MARKDOWNLINT_TAGS_BY_NAME:
+    if candidate in schema.MARKDOWNLINT_TAGS:
         return candidate
     if loaded is not None and candidate in loaded.tags:
         return candidate
@@ -184,7 +184,7 @@ def rule_matches(
     rule_name = _markdownlint_rule_name(rule)
     if tag is None or rule_name is None:
         return False
-    if (tagged := schema.MARKDOWNLINT_TAGS_BY_NAME.get(tag)) is not None and rule_name in tagged:
+    if (tagged := schema.MARKDOWNLINT_TAGS.get(tag)) is not None and rule_name in tagged:
         return True
     return loaded is not None and rule_name in loaded.tags.get(tag, ())
 

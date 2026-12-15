@@ -2,6 +2,8 @@
 
 ## 2026-12-15
 
+- **BREAKING** — the keys of a markdownlint table are matched exactly as the configuration table lists them — a rule's id (`MD013`), an alias (`line-length`), a tag (`whitespace`), the section's own keys (`default`, `extends`, `customRules`, `modulePaths`) — under `[global.markdownlint]`, `[per-file."…".markdownlint]`, and in `extends` files alike. A case variant (`md013`, `WHITESPACE`, `Default`) used to be read as the key; it is an unknown key now and stops the run with exit 2 and the hint naming the canonical spelling. The configuration map's `[global.markdownlint]` row says so.
+
 - **BREAKING** — the storage conventions take a real value only: `"*"` is gone from `encoding_mismatch.expected` and `line_ending_mismatch.expected`, and the defaults are `"utf-8"` and `"lf"` — every project now checks its files are UTF-8 with LF line endings, a mixed file included, unless it declares another convention. A project with no storage convention switches the rules off (`encoding_mismatch = false`, `line_ending_mismatch = false`): nothing is checked and `mdc format` stores each file as it was read. Under `line_ending_mismatch.expected = "git"`, where git converts nothing (nothing configured, a file marked `-text`, or a file outside any repository) the rule is off for that file — any line ending is accepted, a mixed one included. Workflow step 4, the configuration map's `[global.content]` row, and the facts say so.
 
 ## 2026-12-14
