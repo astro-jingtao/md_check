@@ -44,10 +44,10 @@ def render_json(findings: list[Finding], messages: list[str] | None = None) -> s
     """Render findings as a JSON document with a summary.
 
     ``messages`` carries the run's runtime messages verbatim — the
-    ``warning:`` and ``note:`` lines the text mode prints on stderr (an
-    undecodable file, a leftover ``.markdownlint*`` file, a link target
-    that could not be parsed) — so a caller reading only stdout still
-    learns that a file's findings may be unreliable.
+    ``warning:`` lines the text mode prints on stderr (an undecodable
+    file, a leftover ``.markdownlint*`` file, a link target that could not
+    be parsed) — so a caller reading only stdout still learns that a
+    file's findings may be unreliable.
     """
     payload = {
         "findings": [

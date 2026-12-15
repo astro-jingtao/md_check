@@ -95,7 +95,7 @@ class _LinkResolver:
         The run configuration; an on-demand parse of a link target runs
         under the target's own effective render settings.
     notify : Callable[[str], None]
-        Visible note channel for unparseable anchor targets.
+        Visible warning channel for an unparseable anchor target.
     reference : ReferenceSettings
         The document's effective reference settings: which rules are on.
     """
@@ -192,7 +192,7 @@ class _LinkResolver:
                 findings.extend(self._check_anchor(fragment, target_doc, line))
             else:
                 self.notify(
-                    f"note: {doc.path}:{line}: cannot parse {resolved} for anchor "
+                    f"warning: {doc.path}:{line}: cannot parse {resolved} for anchor "
                     f"verification of '#{fragment}'"
                 )
         return findings

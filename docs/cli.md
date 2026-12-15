@@ -16,7 +16,7 @@ Checks Markdown documents and reports findings (see [rules.md](rules.md)). Direc
 | `paths` | files or directories to check (default: the current directory) |
 | `--layers LIST` | comma-separated layer subset: `render,reference,markdownlint,content`; a layer that is none of them stops the run with exit 2 and the hint — `mdc: config error: --layers: unknown layers ['Render'] (allowed: content, markdownlint, reference, render) — did you mean render?` |
 | `--no-render`, `--no-reference`, `--no-markdownlint`, `--no-content` | skip one layer (cumulative; `--layers` wins when both are given) |
-| `--json` | JSON report on stdout instead of text — `findings` array, a `messages` array carrying the run's runtime messages verbatim (the `warning:` / `note:` lines the text mode prints on stderr: an undecodable file, a leftover `.markdownlint*` file, a link target that could not be parsed), plus a `summary` object — `errors`, `warnings`, `infos`, the counts of findings at each level; UTF-8 |
+| `--json` | JSON report on stdout instead of text — `findings` array, a `messages` array carrying the run's runtime messages verbatim (the `warning:` lines the text mode prints on stderr: an undecodable file, a leftover `.markdownlint*` file, a link target that could not be parsed), plus a `summary` object — `errors`, `warnings`, `infos`, the counts of findings at each level; UTF-8 |
 | `--config FILE` | read this `.md-check.toml` instead of searching upward from the working directory |
 | `--no-color` | disable ANSI severity colors |
 | `--no-runtime-download` | never install npm packages; a missing package stops the run (offline/CI; same as `[runtime] auto_download = false`) |

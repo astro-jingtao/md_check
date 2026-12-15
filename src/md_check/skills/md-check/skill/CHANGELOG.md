@@ -2,6 +2,8 @@
 
 ## 2026-12-15
 
+- Changed — every runtime message is `warning:`-prefixed; the one that read `note:` (a link target that exists but cannot be read for anchor verification) is a `warning:` now, so `--json`'s `messages` array and stderr carry one prefix to recognize. Workflow step 1 says so.
+
 - Changed — a configuration error or warning names its place as a dotted path from the file's root, errors and warnings alike: `global.lint.ignore: 'MD013' is listed more than once`, `global.markdownlint: MD013 is given options but stays off — per-file."docs/*.md".markdownlint turns it off (…)`, `format: unknown keys […]`. Warnings used to name a bracketed table (`[global.lint] ignore: …`, `[global.markdownlint]: …`). `--layers` reports an unknown layer as `unknown layers ['Render'] (allowed: content, markdownlint, reference, render) — did you mean render?`, the form the configuration file's errors have. A fact says so.
 
 - Added — a fact on letter case: every configuration name, rule pattern, glob, and `md-check-` verb is matched exactly (a case variant is an unknown name with the hint), while an encoding name, a language preset, and a Markdown suffix follow their own conventions (matched without case) and a fence's info string and a link fragment follow GitHub's.

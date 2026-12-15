@@ -123,6 +123,21 @@ class TestAnchors:
         (tmp_path / "page.html").write_text("<html></html>", encoding="utf-8", newline="\n")
         assert rules(tmp_path, "[x](page.html#frag)\n") == []
 
+    def test_an_unparseable_anchor_target_warns_with_the_one_runtime_prefix(self, tmp_path):
+        # A directory named like a document resolves as the link's target but
+        # cannot be read as one: the anchor is not verified, and the message
+        # carries the one prefix a runtime message has.
+        (tmp_path / "legacy.md").mkdir()
+        doc = write_doc(tmp_path, "main.md", "[x](legacy.md#setup)\n")
+        context = make_context(tmp_path, documents=[doc])
+        messages: list[str] = []
+        context.notify = messages.append
+        assert reference.check_documents([doc], context) == []
+        assert messages == [
+            f"warning: {doc.path}:1: cannot parse {tmp_path / 'legacy.md'} for anchor "
+            "verification of '#setup'"
+        ]
+
 
 class TestSlugCollision:
     def test_textually_different_headings_collide(self, tmp_path):
