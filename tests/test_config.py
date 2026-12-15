@@ -154,18 +154,18 @@ class TestRuleKeys:
             }, rule_id
 
     def test_shared_declarations_stand_as_independent_keys(self, tmp_path):
-        # Settings read by more than one rule (`latex_delimiters_syntax`, `read_frontmatter`)
+        # Settings read by more than one rule (`latex_delimiters_syntax`, `read_frontmatter_dialects`)
         # stand as their own keys; the rules reading them take their own options.
         config = load(
             tmp_path,
             '[global.render]\nlatex_delimiters_syntax = "math"\nlatex_delimiters = false\n'
-            '[global.content]\nread_frontmatter = ["toml"]\n'
+            '[global.content]\nread_frontmatter_dialects = ["toml"]\n'
             'frontmatter_dialect = { expected = "toml" }\n',
         )
         render = effective_render(config, "a.md")
         assert (render.latex_delimiters_syntax, render.latex_delimiters) == ("math", False)
         content = effective_content(config, "a.md")
-        assert (content.read_frontmatter, content.frontmatter_dialect) == (
+        assert (content.read_frontmatter_dialects, content.frontmatter_dialect) == (
             ["toml"],
             FrontmatterDialect(True, "toml"),
         )
@@ -177,33 +177,45 @@ class TestRuleKeys:
             ConfigError, match=r"latex_delimiters_syntax: 'parse' is not one of \['math', 'plain'\]"
         ):
             load(tmp_path, '[global.render]\nlatex_delimiters_syntax = "parse"\n')
-        with pytest.raises(ConfigError, match=r"read_frontmatter: unknown dialects \['ini'\]"):
-            load(tmp_path, '[global.content]\nread_frontmatter = ["ini"]\n')
-        with pytest.raises(ConfigError, match=r"read_frontmatter: unknown dialects \['\*'\]"):
-            load(tmp_path, '[global.content]\nread_frontmatter = ["*", "yaml"]\n')
-        with pytest.raises(ConfigError, match=r"read_frontmatter must not be empty"):
-            load(tmp_path, "[global.content]\nread_frontmatter = []\n")
+        with pytest.raises(
+            ConfigError, match=r"read_frontmatter_dialects: unknown dialects \['ini'\]"
+        ):
+            load(tmp_path, '[global.content]\nread_frontmatter_dialects = ["ini"]\n')
+        with pytest.raises(
+            ConfigError, match=r"read_frontmatter_dialects: unknown dialects \['\*'\]"
+        ):
+            load(tmp_path, '[global.content]\nread_frontmatter_dialects = ["*", "yaml"]\n')
+        with pytest.raises(ConfigError, match=r"read_frontmatter_dialects must not be empty"):
+            load(tmp_path, "[global.content]\nread_frontmatter_dialects = []\n")
         with pytest.raises(ConfigError, match=r"frontmatter_dialect\.expected: '\*' is not one of"):
             load(tmp_path, '[global.content]\nfrontmatter_dialect = { expected = "*" }\n')
         # The default reads every dialect, strictest first, and expects YAML.
-        assert effective_content(Config(), "a.md").read_frontmatter == ["json", "toml", "yaml"]
+        assert effective_content(Config(), "a.md").read_frontmatter_dialects == [
+            "json",
+            "toml",
+            "yaml",
+        ]
         assert effective_content(Config(), "a.md").frontmatter_dialect == FrontmatterDialect(
             True, "yaml"
         )
 
-    def test_a_composed_read_frontmatter_extends_and_warns_on_duplicates(self, tmp_path):
+    def test_a_composed_read_frontmatter_dialects_extends_and_warns_on_duplicates(self, tmp_path):
         # Extending an explicit global list works, and duplicates warn.
         config = load(
             tmp_path,
-            '[global.content]\nread_frontmatter = ["yaml", "yaml"]\n'
+            '[global.content]\nread_frontmatter_dialects = ["yaml", "yaml"]\n'
             "frontmatter_dialect = false\n"
-            '[per-file."docs/*.md".content]\nread_frontmatter = { add = ["toml"] }\n'
+            '[per-file."docs/*.md".content]\nread_frontmatter_dialects = { add = ["toml"] }\n'
             'frontmatter_dialect = { expected = "yaml" }\n',
         )
         assert config.warnings == [
-            "warning: global.content.read_frontmatter: 'yaml' is listed more than once"
+            "warning: global.content.read_frontmatter_dialects: 'yaml' is listed more than once"
         ]
-        assert effective_content(config, "docs/a.md").read_frontmatter == ["yaml", "yaml", "toml"]
+        assert effective_content(config, "docs/a.md").read_frontmatter_dialects == [
+            "yaml",
+            "yaml",
+            "toml",
+        ]
         assert own_options_while_off(config, "docs/a.md") == [
             OptionsWhileOff(
                 "frontmatter_dialect",
@@ -849,7 +861,7 @@ class TestExampleFile:
         )
         assert content.required_title == RequiredTitleRule(True, [RequiredTitle("Usage", 2)])
         assert content.frontmatter_dialect == FrontmatterDialect(True, "yaml")
-        assert content.read_frontmatter == ["json", "toml", "yaml"]
+        assert content.read_frontmatter_dialects == ["json", "toml", "yaml"]
         assert content.frontmatter_missing_key == FrontmatterMissingKey(True, ["title"])
         assert content.image_alt_short == ImageAltShort(True, 0)
         assert (content.encoding_mismatch.expected, content.line_ending_mismatch.expected) == (
@@ -1109,7 +1121,7 @@ class TestInvalidValues:
                 "latex_delimiters_syntax: 'Math' is not one of ['math', 'plain'] — did you mean math?",
             ),
             (
-                '[global.content]\nread_frontmatter = ["YAML"]\n',
+                '[global.content]\nread_frontmatter_dialects = ["YAML"]\n',
                 "unknown dialects ['YAML'] (allowed: json, toml, yaml) — did you mean yaml?",
             ),
             (

@@ -529,13 +529,13 @@ sections:
         rule: content.frontmatter-invalid
         description: >-
           a leading frontmatter block that never closes, does not parse
-          under any dialect `read_frontmatter` admits, or is not a mapping
+          under any dialect `read_frontmatter_dialects` admits, or is not a mapping
         enabled: true
         check: "on"
         format: —
         notes:
           - >-
-            How a block is read is `read_frontmatter` (default
+            How a block is read is `read_frontmatter_dialects` (default
             `["json", "toml", "yaml"]`, strictest first); when no tried
             dialect parses the block to a mapping, a non-mapping reports the
             mapping requirement and an unparsable block reports that none of
@@ -551,7 +551,7 @@ sections:
           - >-
             A block conforms when it parses under the declared dialect and
             sits between that dialect's delimiters (`---` for yaml and json,
-            `+++` for toml); a block `read_frontmatter` could not read is
+            `+++` for toml); a block `read_frontmatter_dialects` could not read is
             `frontmatter_invalid`'s, never this rule's. A block already valid
             in the declared dialect is never rewritten.
         options:
@@ -688,7 +688,7 @@ sections:
                   file outside any repository) the rule is off for that
                   file: any line ending is accepted, a mixed one included
 
-      - name: read_frontmatter
+      - name: read_frontmatter_dialects
         kind: frontmatter-dialects
         default: [json, toml, yaml]
         notes:

@@ -100,7 +100,7 @@ MARKDOWNLINT_LOADING_KEYS = frozenset(
 #: suppression through its own ``md-check-`` directives, never needs a
 #: front-matter pattern — markdownlint's built-in default strips the
 #: ``---``/``+++``/``{`` block shapes md-check itself detects, the shape
-#: ``[global.content] read_frontmatter`` reads — and nests no
+#: ``[global.content] read_frontmatter_dialects`` reads — and nests no
 #: ``config`` key.
 _MARKDOWNLINT_RESERVED_REASONS = {
     "fix": "fixing belongs to mdc format, shaped by format.not_format and format.would_format",
@@ -108,7 +108,7 @@ _MARKDOWNLINT_RESERVED_REASONS = {
     "ignores": "file selection belongs to md-check's global.files section",
     "frontMatter": "front matter is not pattern-matched — markdownlint's built-in "
     "default covers the ---/+++/{ block shapes md-check detects via "
-    "global.content.read_frontmatter",
+    "global.content.read_frontmatter_dialects",
     "overrides": 'per-glob rule settings belong in per-file."<glob>".markdownlint',
     "noInlineConfig": "md-check always sets it — inline suppression is the "
     "md-check- directive family, and markdownlint's own comments are inert",
@@ -227,7 +227,7 @@ class ReferenceSettings:
 class ContentSettings:
     """The content settings one file runs under.
 
-    ``read_encodings`` and ``read_frontmatter`` say how md-check reads a
+    ``read_encodings`` and ``read_frontmatter_dialects`` say how md-check reads a
     file — its bytes, and its frontmatter block — and are no rule. The
     storage conventions (``encoding_mismatch.expected``,
     ``line_ending_mismatch.expected``, ``frontmatter_dialect.expected``) are
@@ -247,7 +247,7 @@ class ContentSettings:
     required_title: RequiredTitleRule
     encoding_mismatch: EncodingMismatch
     line_ending_mismatch: LineEndingMismatch
-    read_frontmatter: list[str]
+    read_frontmatter_dialects: list[str]
     read_encodings: list[str]
 
 
@@ -832,7 +832,7 @@ def effective_content(config: Config, file: str) -> ContentSettings:
         required_title=RequiredTitleRule(**tree["required_title"]),
         encoding_mismatch=EncodingMismatch(**tree["encoding_mismatch"]),
         line_ending_mismatch=LineEndingMismatch(**tree["line_ending_mismatch"]),
-        read_frontmatter=list(tree["read_frontmatter"]),
+        read_frontmatter_dialects=list(tree["read_frontmatter_dialects"]),
         read_encodings=list(tree["read_encodings"]),
     )
 
@@ -1408,7 +1408,7 @@ FRONTMATTER_DIALECTS = ("json", "toml", "yaml")
 def _parse_frontmatter_dialects(
     path: Path, table: dict, section: Section, key: Key, where: str
 ) -> list[str]:
-    """The ``read_frontmatter`` list: dialects a frontmatter block is tried
+    """The ``read_frontmatter_dialects`` list: dialects a frontmatter block is tried
     under, in the order written — each a valid dialect name, non-empty."""
     values = _str_list(path, table, key.name, where)
     if not values:

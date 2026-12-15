@@ -94,7 +94,7 @@ encoding_mismatch = { expected = "utf-8" }
 line_ending_mismatch = { expected = "lf" }
 # Settings no single content rule owns: how a frontmatter block is read and
 # how mark-less files are decoded — both independent of what is expected.
-read_frontmatter = ["json", "toml", "yaml"]  # the dialects a block is tried under, strictest first; or an explicit list in the order written
+read_frontmatter_dialects = ["json", "toml", "yaml"]  # the dialects a block is tried under, strictest first; or an explicit list in the order written
 # How a file without a byte-order mark is read: the codecs tried in order.
 # This line is the default itself — read_encodings = ["utf-8"], strict
 # UTF-8. A byte-order mark names its codec first under every configuration,

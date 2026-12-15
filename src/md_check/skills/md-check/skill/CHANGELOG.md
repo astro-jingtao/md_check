@@ -2,6 +2,8 @@
 
 ## 2026-12-15
 
+- **BREAKING** — `[global.content] read_frontmatter` is `read_frontmatter_dialects`, the plural its sibling `read_encodings` has; a file carrying the old name is an unknown key, the allowed list naming the new one. The configuration map's `[global.content]` row says so.
+
 - Changed — with `customRules` naming modules, every rule pattern of the configuration (`select`, `ignore`, the `severity` keys, `not_format`, `would_format`, here and under `[per-file]`) is judged again once the custom rules load: a misspelling that the reading left standing for them (`ignore = ["banan"]` under a rule named `no-banana` with alias `banana`) used to match nothing silently; it stops the run with `global.lint.ignore: 'banan' is not a rule pattern (…) — did you mean banana?`, on both flows and whatever the layers. The configuration map's `[global.markdownlint]` row says so.
 
 - Changed — every runtime message is `warning:`-prefixed; the one that read `note:` (a link target that exists but cannot be read for anchor verification) is a `warning:` now, so `--json`'s `messages` array and stderr carry one prefix to recognize. Workflow step 1 says so.

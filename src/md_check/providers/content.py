@@ -11,7 +11,7 @@ markdownlint's MD043 cannot express: MD043 matches a document's whole
 heading sequence against a template, never an order-free "must contain
 this title" with level and nesting constraints.
 
-How a frontmatter block may be *written* is ``read_frontmatter`` (default
+How a frontmatter block may be *written* is ``read_frontmatter_dialects`` (default
 ``["json", "toml", "yaml"]``, tried strictest first) — a setting no rule
 owns, read by every frontmatter rule, like ``read_encodings`` for a file's
 bytes. What the project *expects* is ``frontmatter_dialect.expected``
@@ -343,7 +343,7 @@ def _check_frontmatter(doc: Document, content: ContentSettings) -> list[Finding]
     """Read a leading frontmatter block and check its required keys: each of
     the three frontmatter rules reports only while it is on."""
     assessment = assess_frontmatter(
-        doc, content.frontmatter_dialect.expected, content.read_frontmatter
+        doc, content.frontmatter_dialect.expected, content.read_frontmatter_dialects
     )
     on = {
         RULE_FRONTMATTER_INVALID: content.frontmatter_invalid,

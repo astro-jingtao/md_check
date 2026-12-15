@@ -560,7 +560,7 @@ class TestPerFileContent:
 
 
 class TestFrontmatterDialects:
-    """Reading (``read_frontmatter``) is one setting; the expected dialect
+    """Reading (``read_frontmatter_dialects``) is one setting; the expected dialect
     (``frontmatter_dialect.expected``) is the rule's own — `"yaml"` by
     default."""
 
@@ -663,13 +663,13 @@ class TestFrontmatterDialects:
 
 
 class TestReadFrontmatter:
-    """``read_frontmatter`` says how a block may be written — independent of
+    """``read_frontmatter_dialects`` says how a block may be written — independent of
     the expected dialect — trying the listed dialects in order."""
 
     def test_a_narrow_list_refuses_other_dialects(self, tmp_path):
         # Only YAML is read: a TOML body is YAML's to judge, and YAML reads
         # `title = "T"` as one plain scalar — not a mapping.
-        cfg = {"read_frontmatter": ["yaml"]}
+        cfg = {"read_frontmatter_dialects": ["yaml"]}
         result = check(tmp_path, '+++\ntitle = "T"\n+++\n', cfg)
         assert [r for r, _ in result] == ["content.frontmatter-invalid"]
         assert "mapping" in result[0][1]
@@ -678,17 +678,23 @@ class TestReadFrontmatter:
 
     def test_the_written_order_decides_what_a_body_reads_as(self, tmp_path):
         # A JSON body is valid YAML too; the first listed dialect names it.
-        cfg = {"read_frontmatter": ["yaml", "json"], "frontmatter_dialect": {"expected": "json"}}
+        cfg = {
+            "read_frontmatter_dialects": ["yaml", "json"],
+            "frontmatter_dialect": {"expected": "json"},
+        }
         result = check(tmp_path, '---\n{"title": "T"}\n---\n', cfg)
         assert [r for r, _ in result] == ["content.frontmatter-dialect"]
         assert "yaml" in result[0][1]
-        cfg = {"read_frontmatter": ["json", "yaml"], "frontmatter_dialect": {"expected": "json"}}
+        cfg = {
+            "read_frontmatter_dialects": ["json", "yaml"],
+            "frontmatter_dialect": {"expected": "json"},
+        }
         assert check(tmp_path, '---\n{"title": "T"}\n---\n', cfg) == []
 
     def test_an_unparsable_block_names_the_dialects_tried(self, tmp_path):
         # Only TOML is read: a YAML scalar is TOML's to reject, and the
         # finding names TOML alone as the dialect that was tried.
-        cfg = {"read_frontmatter": ["toml"]}
+        cfg = {"read_frontmatter_dialects": ["toml"]}
         result = check(tmp_path, "---\njust-a-string\n---\n", cfg)
         assert [r for r, _ in result] == ["content.frontmatter-invalid"]
         assert result[0][1] == ("frontmatter could not be parsed as any configured dialect (toml)")

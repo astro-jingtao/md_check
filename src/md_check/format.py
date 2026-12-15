@@ -107,7 +107,7 @@ def format_frontmatter(doc: Document, config: Config) -> str:
     expected = effective.frontmatter_dialect.expected
     if not effective.frontmatter_dialect.enabled:
         return doc.text
-    assessment = content.assess_frontmatter(doc, expected, effective.read_frontmatter)
+    assessment = content.assess_frontmatter(doc, expected, effective.read_frontmatter_dialects)
     if (
         not any(f.rule == content.RULE_FRONTMATTER_DIALECT for f in assessment.findings)
         or assessment.data is None

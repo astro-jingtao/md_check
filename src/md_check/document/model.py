@@ -125,7 +125,7 @@ def read_frontmatter(
     """Read a frontmatter body under the first of ``dialects`` that parses
     it to a mapping.
 
-    ``dialects`` is the ``read_frontmatter`` setting: the dialects tried in
+    ``dialects`` is the ``read_frontmatter_dialects`` setting: the dialects tried in
     the order written (default :data:`FRONTMATTER_DIALECTS`, strictest first).
     Returns ``(dialect, mapping, results)`` where ``results`` maps every
     tried dialect to its ``(value, error)`` outcome so callers can
