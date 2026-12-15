@@ -179,7 +179,7 @@ def _discovered_config_warning(config: Path) -> str:
     """The one-line warning both flows print for a leftover config file."""
     return (
         f"warning: discovered {config} — md-check does not read it; move its "
-        'settings into [global.markdownlint] or [per-file."<glob>".markdownlint] sections'
+        'settings into global.markdownlint or per-file."<glob>".markdownlint'
     )
 
 

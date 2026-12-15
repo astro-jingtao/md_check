@@ -2,6 +2,8 @@
 
 ## 2026-12-15
 
+- Changed — a configuration error or warning names its place as a dotted path from the file's root, errors and warnings alike: `global.lint.ignore: 'MD013' is listed more than once`, `global.markdownlint: MD013 is given options but stays off — per-file."docs/*.md".markdownlint turns it off (…)`, `format: unknown keys […]`. Warnings used to name a bracketed table (`[global.lint] ignore: …`, `[global.markdownlint]: …`). `--layers` reports an unknown layer as `unknown layers ['Render'] (allowed: content, markdownlint, reference, render) — did you mean render?`, the form the configuration file's errors have. A fact says so.
+
 - Added — a fact on letter case: every configuration name, rule pattern, glob, and `md-check-` verb is matched exactly (a case variant is an unknown name with the hint), while an encoding name, a language preset, and a Markdown suffix follow their own conventions (matched without case) and a fence's info string and a link fragment follow GitHub's.
 
 - Changed — `reference.anchor-missing` compares a fragment the way a GitHub page does: percent-decoded first, then matched case-insensitively against the lowercase anchors. `#Setup` for `## Setup` and `#%E6%A0%87%E9%A2%98` for `#标题` are no longer findings; markdownlint's MD051 stays exact by default, so the lowercase slug is the spelling that satisfies both. A fact says so.

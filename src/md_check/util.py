@@ -90,6 +90,21 @@ def did_you_mean(name: str, candidates: Iterable[str]) -> str:
     return f" — did you mean {spelled(near)}?" if near else ""
 
 
+def unknown_names(what: str, unknown: list[str], allowed: Iterable[str]) -> str:
+    """The message for names a table or list does not list: the unknown
+    ``what``, the names allowed, and for each unknown name the nearest
+    allowed one when one is near enough to be meant."""
+    names = sorted(allowed)
+    text = f"unknown {what} {unknown} (allowed: {', '.join(names)})"
+    hints = [(name, did_you_mean(name, names)) for name in unknown]
+    hints = [(name, hint) for name, hint in hints if hint]
+    if not hints:
+        return text
+    if len(unknown) == 1:
+        return text + hints[0][1]
+    return text + "".join(f" — {name!r}:{hint.removeprefix(' —')}" for name, hint in hints)
+
+
 @contextmanager
 def scratch_dir() -> Iterator[Path]:
     """A per-run scratch directory under ``<temp>/mdc/``, removed after.

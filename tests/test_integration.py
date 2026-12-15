@@ -567,8 +567,8 @@ class TestRuleState:
         assert code == 0
         assert "MD013" not in out  # the library alone would have flagged the line
         assert (
-            "warning: [global.markdownlint]: MD013 is given options but stays off — "
-            "[global.markdownlint] turns it off (default = false); add enabled = true to its "
+            "warning: global.markdownlint: MD013 is given options but stays off — "
+            "global.markdownlint turns it off (default = false); add enabled = true to its "
             "table, or drop the options\n"
         ) in err
 
@@ -611,7 +611,7 @@ class TestRuleState:
         )
         assert code == 0
         assert "MD009" not in out
-        assert "[global.markdownlint] turns it off (whitespace = false)" in err
+        assert "global.markdownlint turns it off (whitespace = false)" in err
 
     def test_a_per_file_table_gives_options_to_a_rule_the_global_table_turns_off(
         self, monkeypatch, runtime_cache, tmp_path, capsys
@@ -622,7 +622,7 @@ class TestRuleState:
         )
         code, out, err = self.check(config, self.LONG, monkeypatch, runtime_cache, tmp_path, capsys)
         assert "MD013" not in out
-        assert 'warning: [per-file."*doc.md".markdownlint]: MD013 is given options' in err
+        assert 'warning: per-file."*doc.md".markdownlint: MD013 is given options' in err
         config = config.replace(
             "MD013 = { line_length = 30 }", "MD013 = { enabled = true, line_length = 30 }"
         )
@@ -761,7 +761,7 @@ class TestRuleState:
         # A per-file `default` replaces the global one for the file's rules —
         # and is that table turning a rule off, which reports nothing.
         doc = self.LONG + "\n* a\n- b\n"  # an inconsistent list: MD004 fires when it is on
-        where = '[per-file."*doc.md".markdownlint]'
+        where = 'per-file."*doc.md".markdownlint'
         code, out, err = self.check(
             "[global.markdownlint]\nMD013 = { line_length = 30 }\n"
             '[per-file."*doc.md".markdownlint]\ndefault = false\nMD004 = { style = "dash" }\n',
@@ -794,7 +794,7 @@ class TestRuleState:
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
         base = "[global.markdownlint]\ndefault = false\nMD013 = { line_length = 30 }\n"
-        where = '[per-file."*doc.md".markdownlint]'
+        where = 'per-file."*doc.md".markdownlint'
         args = (monkeypatch, runtime_cache, tmp_path, capsys)
         # Still off under the per-file table's own default: the options stay
         # unused and are still reported, the later default now the cause.
@@ -804,7 +804,7 @@ class TestRuleState:
         assert code == 0
         assert "MD013" not in out
         assert (
-            f"warning: [global.markdownlint]: MD013 is given options but stays off — {where} turns "
+            f"warning: global.markdownlint: MD013 is given options but stays off — {where} turns "
             "it off (default = false); add enabled = true to its table, or drop the options\n"
         ) in err
         # Turned on by it: the options apply and nothing is reported.
@@ -837,8 +837,8 @@ class TestRuleState:
         captured = capsys.readouterr()
         assert code == 0
         expected = (
-            "warning: [global.markdownlint]: MD013 is given options but stays off — "
-            "[global.markdownlint] turns it off (default = false); add enabled = true to its "
+            "warning: global.markdownlint: MD013 is given options but stays off — "
+            "global.markdownlint turns it off (default = false); add enabled = true to its "
             "table, or drop the options"
         )
         assert [
@@ -1165,7 +1165,7 @@ class TestExtendsFiles:
         )
         assert code == 0
         assert "MD013" not in out
-        assert "warning: [global.markdownlint]: MD013 is given options but stays off" in err
+        assert "warning: global.markdownlint: MD013 is given options but stays off" in err
         assert "turns it off (MD013 = false)" in err
         # In the other order the table turns off a rule that was given its
         # options while it was on: nothing to report.
@@ -1635,8 +1635,8 @@ class TestDiscoveredConfigPolicy:
         assert len(warnings) == 1
         assert ".markdownlint.json" in err
         # the warning points at the migration path
-        assert "[global.markdownlint]" in warnings[0]
-        assert '[per-file."<glob>".markdownlint]' in warnings[0]
+        assert "global.markdownlint" in warnings[0]
+        assert 'per-file."<glob>".markdownlint' in warnings[0]
 
     def test_check_json_carries_the_discovered_warning(self, project):
         code, out, err = project("", self.DISCOVERED, self.DOCS, ["check", "--json", "."])

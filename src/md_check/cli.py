@@ -45,7 +45,7 @@ from md_check.runtime import (
     load_metadata,
     update,
 )
-from md_check.util import did_you_mean
+from md_check.util import unknown_names
 
 LAYERS = LAYER_NAMES
 
@@ -254,10 +254,7 @@ def _enabled_layers(args: argparse.Namespace) -> set[str]:
         wanted = {name.strip() for name in args.layers.split(",")}
         unknown = wanted - set(LAYERS)
         if unknown:
-            msg = f"unknown layers {sorted(unknown)}; available: {', '.join(LAYERS)}" + "".join(
-                did_you_mean(layer, LAYERS) for layer in sorted(unknown)
-            )
-            raise ConfigError(msg)
+            raise ConfigError(f"--layers: {unknown_names('layers', sorted(unknown), LAYERS)}")
         return wanted
     enabled = set(LAYERS)
     for layer in LAYERS:
