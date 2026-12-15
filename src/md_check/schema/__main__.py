@@ -30,7 +30,8 @@ import re
 import sys
 
 from md_check import schema
-from md_check.runtime import cache_dir, package_dir
+from md_check.runtime.npmpkg import package_dir
+from md_check.runtime.paths import cache_dir
 from md_check.schema import MARKDOWNLINT_FILE, dump_table, sync_keys
 
 #: The documents whose generated blocks the command rewrites by default.

@@ -33,7 +33,7 @@ from md_check.config import Config, RuntimeConfig
 from md_check.document.model import Document
 from md_check.providers.base import CheckContext
 from md_check.providers.external import markdownlint
-from md_check.runtime import ensure_all, is_ready, package_dir, run_node
+from md_check.runtime.npmpkg import ensure_all, is_ready, package_dir, run_node
 from md_check.schema import MARKDOWNLINT_RULES, MARKDOWNLINT_TAGS
 from md_check.schema.__main__ import (
     DEFAULTS_FILE,

@@ -224,8 +224,11 @@ def run_node(args: list[str], timeout_s: int) -> str:
         raise ToolFailureError(msg) from err
     if proc.returncode != 0:
         stderr = (proc.stderr or "").strip().splitlines()
-        tail = stderr[-3:] if stderr else ["(no stderr)"]
-        msg = f"node {' '.join(args[:1])} failed with exit {proc.returncode}: " + " | ".join(tail)
+        # The first lines carry the reason — a shim's own message, or the
+        # `Error …` line of an uncaught exception; its last lines are the
+        # code frame's closing brace and the Node version.
+        head = stderr[:3] if stderr else ["(no stderr)"]
+        msg = f"node {' '.join(args[:1])} failed with exit {proc.returncode}: " + " | ".join(head)
         raise ToolFailureError(msg)
     return proc.stdout or ""
 

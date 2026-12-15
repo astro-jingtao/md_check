@@ -21,7 +21,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from md_check.runtime import RuntimeUnavailableError, ToolFailureError
+from md_check.runtime.npmpkg import RuntimeUnavailableError, ToolFailureError
 
 #: Timeout for one git invocation (seconds).
 TIMEOUT_S = 30

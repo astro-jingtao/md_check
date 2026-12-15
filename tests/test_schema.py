@@ -15,7 +15,7 @@ from md_check import providers, schema
 from md_check.config import PARSERS, Config, load_config
 from md_check.document.storage import DEFAULT_READ_ENCODINGS, LINE_ENDING_STYLES
 from md_check.format import OWN_FORMATTERS
-from md_check.runtime import TOOLS
+from md_check.runtime.npmpkg import TOOLS
 from md_check.schema import KEYS_BEGIN, SECTIONS, __main__ as schema_main, render_block, render_keys
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"

@@ -128,13 +128,29 @@ class TestRunNode:
         monkeypatch.setattr(npmpkg.nodejs_wheel, "node", fake_node)
         assert npmpkg.run_node(["x.js"], 5) == "payload"
 
-    def test_nonzero_exit_raises_with_stderr_tail(self, monkeypatch):
+    def test_nonzero_exit_raises_with_the_first_stderr_lines(self, monkeypatch):
         def fake_node(args, **kwargs):
             return subprocess.CompletedProcess(args, 3, "", "line1\nline2\nline3")
 
         monkeypatch.setattr(npmpkg.nodejs_wheel, "node", fake_node)
         with pytest.raises(ToolFailureError, match="line3"):
             npmpkg.run_node(["x.js"], 5)
+
+    def test_an_uncaught_exception_is_reported_by_its_error_line(self, monkeypatch):
+        # Node ends an uncaught exception's stderr with a code frame and its
+        # version banner; the reason sits in the first lines.
+        stderr = (
+            "Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'nope.mjs'\n"
+            "    at async Promise.all (index 0)\n5 |\n6 |\n7 |\n  }\n\nNode.js v24.19.0\n"
+        )
+
+        def fake_node(args, **kwargs):
+            return subprocess.CompletedProcess(args, 1, "", stderr)
+
+        monkeypatch.setattr(npmpkg.nodejs_wheel, "node", fake_node)
+        with pytest.raises(ToolFailureError, match=r"Cannot find module 'nope\.mjs'") as excinfo:
+            npmpkg.run_node(["x.js"], 5)
+        assert "Node.js v24" not in str(excinfo.value)
 
     def test_timeout_raises(self, monkeypatch):
         def fake_node(args, **kwargs):

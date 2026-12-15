@@ -20,7 +20,7 @@ from md_check.config import Config, effective_render
 from md_check.document.model import Document, iter_inline_math, latex_delimiter_positions
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
-from md_check.runtime import run_node
+from md_check.runtime.npmpkg import run_node
 from md_check.util import scratch_dir
 
 RULE_MATH_INVALID = "render.math-invalid"

@@ -887,10 +887,9 @@ class TestExampleFile:
             "ignore": {"add": ["MD013", "content.forbidden-word"]}
         }
         manual = config.per_file["docs/manual/*.md"].markdownlint.config
-        assert manual == {
-            "extends": (DOCS / "docs.jsonc").resolve().as_posix(),
-            "MD013": {"line_length": 120},
-        }
+        # The per-file `extends` entry is shown commented out: the file it
+        # names is not shipped, and a copied example must load.
+        assert manual == {"MD013": {"line_length": 120}}
         for area in ("lint", "markdownlint", "content", "render", "reference"):
             assert any(getattr(entry, area) is not None for entry in config.per_file.values())
 

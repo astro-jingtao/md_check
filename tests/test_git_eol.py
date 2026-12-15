@@ -14,7 +14,7 @@ import pytest
 from md_check.cli import main
 from md_check.document import git_eol
 from md_check.document.git_eol import GitLineEnding, working_tree_line_endings
-from md_check.runtime import RuntimeUnavailableError
+from md_check.runtime.npmpkg import RuntimeUnavailableError
 
 TOOLS_OFF = """
 [global.render]

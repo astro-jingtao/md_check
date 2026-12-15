@@ -95,7 +95,7 @@ from md_check.finding import (
     selection_admits_layer,
 )
 from md_check.providers.base import CheckContext
-from md_check.runtime import run_node
+from md_check.runtime.npmpkg import run_node
 from md_check.util import did_you_mean, scratch_dir
 
 #: markdownlint rules whose fixes rewrite content by design — off for

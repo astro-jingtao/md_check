@@ -50,6 +50,7 @@ from types import MappingProxyType
 from typing import Any
 
 from md_check import schema
+from md_check.document.model import FRONTMATTER_DIALECTS
 from md_check.document.scan import DollarMath
 from md_check.document.storage import encoding_name
 from md_check.finding import (
@@ -1398,11 +1399,6 @@ def _parse_methods(path: Path, table: dict, section: Section, key: Key, where: s
     if not values:
         raise ConfigError(f"{path}: {where}.{key.name} must not be empty")
     return values
-
-
-#: The frontmatter dialects, strictest first: JSON is a YAML subset, and a
-#: body no dialect parses is reliably built from an unterminated quote.
-FRONTMATTER_DIALECTS = ("json", "toml", "yaml")
 
 
 def _parse_frontmatter_dialects(

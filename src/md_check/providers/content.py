@@ -514,8 +514,8 @@ def _language_message(entry: LanguageEntry, match: re.Match[str]) -> str:
 def _title_scopes(doc: Document) -> list[frozenset[str]]:
     """For every document line, the texts of the headings it nests under.
 
-    Sections come from the parser's own heading records (:meth:`Document.headings`
-    walks the ``heading_open`` tokens): one heading's section starts at the
+    Sections come from the scan's own heading records
+    (:meth:`Document.headings`): one heading's section starts at the
     heading's line and runs to the next heading of the same or smaller
     level, and a line nests under every heading whose section contains it
     — transitive, the same nesting ``required_title``'s ``parent`` rule

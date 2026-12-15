@@ -35,10 +35,9 @@ from md_check.format import run_format
 from md_check.providers import base, content, reference, render, url_check
 from md_check.providers.external import katex, markdownlint, mermaid
 from md_check.report import emit, render_json, render_text
-from md_check.runtime import (
+from md_check.runtime.npmpkg import (
     RuntimeUnavailableError,
     ToolFailureError,
-    cache_dir,
     clean,
     ensure,
     ensure_all,
@@ -46,6 +45,7 @@ from md_check.runtime import (
     load_metadata,
     update,
 )
+from md_check.runtime.paths import cache_dir
 from md_check.util import unknown_names
 
 LAYERS = LAYER_NAMES
