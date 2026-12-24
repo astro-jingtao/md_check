@@ -27,7 +27,15 @@ const { applyFixes } = await import(pathToFileURL(path.join(libraryDir, "lib", "
 const { lint } = await import(
   pathToFileURL(path.join(libraryDir, "lib", "exports-promise.mjs"))
 );
-const customRules = await loadCustomRules(input.packageDir, input.anchor, input.settings);
+const loaded = await loadCustomRules(input.packageDir, input.anchor, input.settings);
+if (loaded?.missing.length) {
+  // The rules shim reports a missing module as a configuration error before
+  // any lint starts; one gone since then fails this run.
+  const names = loaded.missing.map((index) => input.settings.customRules[index]);
+  process.stderr.write(`customRules module not found: ${names.join(", ")}\n`);
+  process.exit(3);
+}
+const customRules = loaded?.rules;
 
 const results = await lint({
   strings: input.strings,

@@ -869,6 +869,11 @@ sections:
             they export, and so may any rule pattern of the configuration;
             both are checked when the rules load — the markdownlint package
             is at hand for that whatever the layers.
+          - >-
+            A reference nothing answers — no file at the path, no installed
+            package — stops the run before any rule runs, as a configuration
+            error naming the entry: `global.markdownlint.customRules[0]: no
+            module at /path/nope.mjs`.
         allowed:
           - spelling: '["<module>", …]'
             meaning: >-

@@ -321,6 +321,70 @@ class TestUnknownMarkdownlintKeys:
         )
         assert "did you mean MD013?" in err
 
+    def test_a_custom_rules_path_naming_no_file_stops_the_run(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        code, _, err = self.run(
+            '[global.markdownlint]\ncustomRules = ["./nope.mjs"]\n',
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 2
+        nope = (tmp_path / "nope.mjs").resolve().as_posix()
+        assert err.endswith(f": global.markdownlint.customRules[0]: no module at {nope}\n")
+
+    def test_a_custom_rules_package_nothing_installed_stops_the_run(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        code, _, err = self.run(
+            '[global.markdownlint]\ncustomRules = ["markdownlint-rule-nothing"]\n',
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 2
+        assert err.endswith(
+            ": global.markdownlint.customRules[0]: no module at markdownlint-rule-nothing\n"
+        )
+
+    def test_every_missing_reference_is_named(self, monkeypatch, runtime_cache, tmp_path, capsys):
+        code, _, err = self.run(
+            '[global.markdownlint]\ncustomRules = ["./nope.mjs", "markdownlint-rule-nothing"]\n',
+            monkeypatch,
+            runtime_cache,
+            tmp_path,
+            capsys,
+        )
+        assert code == 2
+        nope = (tmp_path / "nope.mjs").resolve().as_posix()
+        assert err.endswith(
+            ": global.markdownlint.customRules[0]: no module at "
+            f"{nope}; global.markdownlint.customRules[1]: no module at "
+            "markdownlint-rule-nothing\n"
+        )
+
+    def test_the_modules_load_whatever_the_layers_and_on_the_format_flow(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        config = tmp_path / "config.toml"
+        config.write_text(
+            '[global.markdownlint]\ncustomRules = ["./nope.mjs"]\n', encoding="utf-8", newline="\n"
+        )
+        doc = tmp_path / "doc.md"
+        doc.write_text("# T\n\ntext\n", encoding="utf-8", newline="\n")
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        for argv in (
+            ["--no-color", "--no-markdownlint", "--config", str(config), str(doc)],
+            ["format", "--check", "--config", str(config), str(doc)],
+        ):
+            code = main(argv)
+            err = capsys.readouterr().err
+            assert code == 2, argv
+            assert "global.markdownlint.customRules[0]: no module at" in err, argv
+
     def test_the_check_runs_even_when_markdownlint_does_not(
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):

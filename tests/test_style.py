@@ -326,7 +326,7 @@ class TestCustomRuleVocabulary:
             calls.append(Path(args[0]).name)
             payload = json.loads(Path(args[1]).read_text(encoding="utf-8"))
             assert payload["settings"] == {"customRules": ["./no-banana.mjs"]}
-            return json.dumps({"rules": self.RULES})
+            return json.dumps({"rules": self.RULES, "missing": []})
 
         monkeypatch.setattr(markdownlint, "run_node", run)
         config = Config()

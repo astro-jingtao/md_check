@@ -557,7 +557,8 @@ def _custom_rules(
     """The custom rules ``customRules`` loads, each as its names and its
     tags; loaded once per run and kept in the context. A custom rule is a
     JavaScript module — Python cannot read its names, so the rules shim
-    loads the modules and reports them."""
+    loads the modules and reports them, and a reference nothing answers is
+    a configuration error (:func:`_missing_modules`)."""
     if context.markdownlint_custom_rules is None:
         refs = context.config.markdownlint.custom_rules
         if not refs:
@@ -576,10 +577,22 @@ def _custom_rules(
                 }
                 input_path.write_text(json.dumps(payload), encoding="utf-8")
                 out = json.loads(run_node([str(shim), str(input_path)], TIMEOUT_S))
+            if out["missing"]:
+                raise ConfigError(_missing_modules(context.config, refs, out["missing"]))
             context.markdownlint_custom_rules = tuple(
                 (tuple(rule["names"]), tuple(rule["tags"])) for rule in out["rules"]
             )
     return context.markdownlint_custom_rules
+
+
+def _missing_modules(config: Config, refs: Sequence[str], missing: Sequence[int]) -> str:
+    """The message for ``customRules`` references nothing answers — no file at
+    the path, no installed package — each under its entry."""
+    at = f"{config.source}: " if config.source is not None else ""
+    entries = "; ".join(
+        f"global.markdownlint.customRules[{index}]: no module at {refs[index]}" for index in missing
+    )
+    return at + entries
 
 
 def _reject_unknown_entries(

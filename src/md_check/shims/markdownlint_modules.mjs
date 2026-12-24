@@ -3,9 +3,14 @@
 // A module reference resolves the way markdownlint-cli2's importModule
 // resolved it: Node resolution over [anchor, ...modulePaths], falling back
 // to a path relative to the anchor; a module may export one rule or several.
+// A reference nothing answers — no file at the path, no installed package —
+// is reported in `missing`, by index, rather than failing the process: the
+// configuration names it, and the caller reports it against the entry.
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+
+const NOT_FOUND = new Set(["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND"]);
 
 export async function loadCustomRules(packageDir, anchor, settings = {}) {
   if (!Array.isArray(settings.customRules)) {
@@ -38,5 +43,19 @@ export async function loadCustomRules(packageDir, anchor, settings = {}) {
     const module = await import(moduleName);
     return module.default;
   };
-  return (await Promise.all(settings.customRules.map(importModule))).flat();
+  const missing = [];
+  const modules = await Promise.all(
+    settings.customRules.map(async (id, index) => {
+      try {
+        return await importModule(id);
+      } catch (error) {
+        if (!NOT_FOUND.has(error.code)) {
+          throw error;
+        }
+        missing.push(index);
+        return [];
+      }
+    })
+  );
+  return { rules: modules.flat(), missing: missing.sort() };
 }

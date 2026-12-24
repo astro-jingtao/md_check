@@ -503,6 +503,7 @@ markdownlint is one rule set next to md-check's own, and this is its section, pa
     - `["<module>", …]` — module references — paths relative to the .md-check.toml, or package names — each exporting one custom rule or several
     - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
   - A custom rule must declare a parser (`"micromark"`) — markdownlint's rules parse with micromark, and rules written for markdown-it (parser undefined) are not supported: they stop the markdownlint run with a visible error. While this key names modules, a key of this section may name one of the custom rules they export, and so may any rule pattern of the configuration; both are checked when the rules load — the markdownlint package is at hand for that whatever the layers.
+  - A reference nothing answers — no file at the path, no installed package — stops the run before any rule runs, as a configuration error naming the entry: `global.markdownlint.customRules[0]: no module at /path/nope.mjs`.
 - **`modulePaths`**
   - default: `[]`
   - allowed values
