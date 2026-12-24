@@ -15,7 +15,7 @@
 [runtime]
 auto_download = true         # install missing npm packages on first use
 npm_registry = ""            # e.g. "https://registry.npmmirror.com"
-proxy = ""                   # e.g. "http://127.0.0.1:10800"
+proxy = ""                   # e.g. "http://127.0.0.1:8080"
 
 [format]
 # Every fix is on by default. would_format re-enables the fix-off-by-default

@@ -16,7 +16,7 @@ A complete, commented example lives in [md-check.example.toml](md-check.example.
 [runtime]
 auto_download = true
 npm_registry = ""            # e.g. https://registry.npmmirror.com
-proxy = ""                   # e.g. http://127.0.0.1:10800
+proxy = ""                   # e.g. http://127.0.0.1:8080
 
 [format]
 not_format = []              # vetoes fixes by rule pattern; "markdownlint" skips every markdownlint fixer
@@ -88,7 +88,7 @@ The `MD_CHECK_CACHE` environment variable moves the cache directory (`mdc runtim
   - default: `""`
   - allowed values
     - `""` — no proxy
-    - `<url>` — an npm proxy, for example `http://127.0.0.1:10800`
+    - `<url>` — an npm proxy, for example `http://127.0.0.1:8080`
 
 <!-- /md-check:keys -->
 

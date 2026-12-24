@@ -571,7 +571,7 @@ url_unreachable = { timeout_ms = 5000, methods = ["get"] }
 [runtime]
 auto_download = false
 npm_registry = "https://registry.npmmirror.com"
-proxy = "http://127.0.0.1:10800"
+proxy = "http://127.0.0.1:8080"
 
 [global.files]
 exclude = ["inbox"]

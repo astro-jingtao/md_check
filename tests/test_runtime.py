@@ -104,12 +104,12 @@ class TestEnsureInstall:
         monkeypatch.setattr(npmpkg.nodejs_wheel, "npm", fake_npm)
         config = RuntimeConfig(
             npm_registry="https://registry.npmmirror.com",
-            proxy="http://127.0.0.1:10800",
+            proxy="http://127.0.0.1:8080",
         )
         ensure("katex", tmp_path, config, notify=lambda _m: None)
         npmrc = (package_dir(tmp_path, "katex") / ".npmrc").read_text(encoding="utf-8")
         assert "registry=https://registry.npmmirror.com" in npmrc
-        assert "proxy=http://127.0.0.1:10800" in npmrc
+        assert "proxy=http://127.0.0.1:8080" in npmrc
 
     def test_install_failure_raises_tool_failure(self, tmp_path, monkeypatch):
         def fake_npm(args, **kwargs):

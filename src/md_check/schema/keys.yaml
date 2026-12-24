@@ -120,7 +120,7 @@ sections:
           - spelling: ""
             meaning: no proxy
           - spelling: <url>
-            meaning: an npm proxy, for example `http://127.0.0.1:10800`
+            meaning: an npm proxy, for example `http://127.0.0.1:8080`
             placeholder: true
 
   - path: format
