@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "md-check"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Markdown QA for authors, reviewers, and agents: render, reference, markdownlint, content"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -47,6 +47,9 @@ mdc = "md_check.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/md_check"]
+
+[tool.hatch.version]
+path = "src/md_check/__init__.py"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

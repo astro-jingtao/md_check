@@ -1,14 +1,20 @@
-"""The packaging metadata and the license file agree."""
+"""The packaging metadata agrees with the files it names: the license and
+the version's single source."""
 
 from pathlib import Path
+import re
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _project() -> dict:
+def _pyproject() -> dict:
     source = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    return tomllib.loads(source)["project"]
+    return tomllib.loads(source)
+
+
+def _project() -> dict:
+    return _pyproject()["project"]
 
 
 class TestLicense:
@@ -38,3 +44,13 @@ class TestLicense:
         ]
         assert floor in versions
         assert all(version >= floor for version in versions)
+
+
+class TestVersion:
+    def test_version_is_declared_once(self):
+        pyproject = _pyproject()
+        assert "version" not in pyproject["project"]
+        assert pyproject["project"]["dynamic"] == ["version"]
+        version_file = pyproject["tool"]["hatch"]["version"]["path"]
+        text = (ROOT / version_file).read_text(encoding="utf-8")
+        assert re.search(r'^__version__ = "\d+\.\d+\.\d+"$', text, re.MULTILINE)
