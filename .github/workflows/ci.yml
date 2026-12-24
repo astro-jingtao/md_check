@@ -36,3 +36,5 @@ jobs:
           MD_CHECK_ITEST_CACHE: ${{ github.workspace }}/.md-check-cache
       - name: Self-check (mdc on its own docs)
         run: mdc check --no-color
+      - name: Format gate (mdc format --check on its own docs)
+        run: mdc format --check
