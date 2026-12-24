@@ -136,3 +136,7 @@ The key entries of [docs/config.md](docs/config.md) — each key's default, allo
 ## Status
 
 Early development (0.1.x). Planned: lychee URL backend as an option, PyPI release. The npm package versions are pinned in `src/md_check/runtime/npmpkg.py` and verified by the integration tests.
+
+## License
+
+MIT — the terms are in [LICENSE](LICENSE).

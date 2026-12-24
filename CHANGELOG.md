@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- md-check is MIT-licensed: the repository carries `LICENSE`, and `pyproject.toml` declares the license, the author, the project URLs, and the trove classifiers; a test keeps the file and the declaration in agreement.
+
 - A failed Node process is reported by the first lines of its stderr — the reason, a shim's own message or an uncaught exception's error line — instead of the last three, which for a missing `customRules` module were a code frame's closing brace and the Node version. The per-rule examples in [docs/rules.md](docs/rules.md) quote what `mdc` prints for them — the columns, the pinned Mermaid's error text, the language presets' names — where several quoted an older output or none (the `math-delimiters` example held a second `$$` in its prose and produced no finding); the `url-unreachable` example is a link, since a bare URL in prose is not one to the scan; the rule-pattern grammar names aliases, tags, and own rules' bare names everywhere it is stated; and the example configuration shows its per-file `extends` entry commented out, since the file it names is not shipped and an `extends` file that cannot be read stops the run.
 
 - The runtime package is imported from its concrete modules: `md_check.runtime.npmpkg` holds the npm-package runtime (`ensure`, `is_ready`, `update`, `clean`, `run_node`, `package_dir`, `TOOLS`, and the two error types) and `md_check.runtime.paths` resolves the cache directory (`cache_dir`); `md_check/runtime/__init__.py` re-exports nothing, as `document/`'s does not. Code that imported them from `md_check.runtime` imports from the concrete module now.
