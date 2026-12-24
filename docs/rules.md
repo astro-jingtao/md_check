@@ -169,7 +169,7 @@ Reported as: `doc.md:3: error: render.mermaid-invalid: mermaid parse error: Erro
 
 ## Reference layer
 
-The reference layer asks whether link and image targets point at real things — files on disk, anchors in the target document, or reachable URLs. No reference rule has a fixer.
+The reference layer asks whether link and image targets point at real things — files on disk, anchors in the target document, or reachable URLs. No reference rule has a fixer. Every rule reads the same link records: the written syntax — `[text](url)`, `![alt](url)`, `<url>` autolinks — and, under `[global.reference] bare_urls` (on by default), the bare URLs GitHub's autolink extension links, `www.example.com` included.
 
 <!-- md-check:keys rules.reference -->
 
@@ -236,7 +236,7 @@ Checks every `http(s)` link for reachability with the configured methods in orde
 The [release notes](https://example.invalid/gone) moved.
 ````
 
-Reported as: `doc.md:1: warn: reference.url-unreachable: URL check failed (ConnectError): https://example.invalid/gone` — a host that answers 400 or more reads `URL unreachable (HTTP 404): https://…` instead. Only links are checked — `[text](https://…)`, `![alt](https://…)`, and `<https://…>` autolinks; a bare URL in prose is not one. Configure with `[global.reference] url_unreachable = false`, or with its options — `url_unreachable = { timeout_ms = 10000, methods = ["head", "get"] }` — globally or per glob.
+Reported as: `doc.md:1: warn: reference.url-unreachable: URL check failed (ConnectError): https://example.invalid/gone` — a host that answers 400 or more reads `URL unreachable (HTTP 404): https://…` instead. Every link is checked — `[text](https://…)`, `![alt](https://…)`, `<https://…>` autolinks, and a bare URL in prose, which GitHub's autolink extension links (`www.example.com` as `http://www.example.com`; `[global.reference] bare_urls = false` leaves the written syntax alone). Configure with `[global.reference] url_unreachable = false`, or with its options — `url_unreachable = { timeout_ms = 10000, methods = ["head", "get"] }` — globally or per glob.
 
 ### `reference.mailto-invalid` — built-in
 

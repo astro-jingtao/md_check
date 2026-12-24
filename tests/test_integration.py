@@ -1506,6 +1506,36 @@ class TestMermaidInvalid:
         assert "mermaid-invalid" not in out
 
 
+class TestBareUrlReachability:
+    """A bare URL in prose is fetched like a written link."""
+
+    def test_bare_urls_are_fetched_with_their_github_hrefs(
+        self, monkeypatch, runtime_cache, tmp_path, capsys
+    ):
+        doc = tmp_path / "doc.md"
+        doc.write_text(
+            "Gone: https://example.invalid/a and www.example.invalid/b.\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        config = tmp_path / "config.toml"
+        config.write_text(
+            "[global.markdownlint]\nMD034 = false\n"
+            "[global.reference]\nurl_unreachable = { timeout_ms = 1000 }\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        monkeypatch.setenv("MD_CHECK_CACHE", str(runtime_cache))
+        code = main(["--no-color", "--config", str(config), str(doc)])
+        out = capsys.readouterr().out
+        assert code == 0
+        verdicts = [line for line in out.splitlines() if "reference.url-unreachable" in line]
+        assert [verdict.rsplit(": ", 1)[1] for verdict in verdicts] == [
+            "https://example.invalid/a",
+            "http://www.example.invalid/b",
+        ]
+
+
 class TestFullPipeline:
     def test_every_layer_fires_on_kitchen_sink(self, run):
         code, out = run("PESM$Callback 5$\n\n```\nnaked\n```\n\n[dead](gone.md)\n")

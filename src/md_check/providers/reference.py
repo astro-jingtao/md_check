@@ -228,6 +228,7 @@ class _LinkResolver:
                 resolved,
                 math=effective_render(self.config, str(resolved)).dollar_math,
                 read_encodings=effective_content(self.config, str(resolved)).read_encodings,
+                bare_urls=effective_reference(self.config, str(resolved)).bare_urls,
             )
         except OSError:
             return None

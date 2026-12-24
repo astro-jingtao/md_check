@@ -52,6 +52,7 @@ from md_check.config import (
     Config,
     effective_content,
     effective_lint,
+    effective_reference,
     effective_render,
     merged,
     merged_global,
@@ -303,6 +304,7 @@ def run_format(
             path,
             math=effective_render(config, str(path)).dollar_math,
             read_encodings=effective_content(config, str(path)).read_encodings,
+            bare_urls=effective_reference(config, str(path)).bare_urls,
         )
         for path in discover(paths, config.files.exclude)
     ]
@@ -567,7 +569,7 @@ def _reparse_if_changed(doc: Document, text: str) -> Document:
     """The document for ``text``: re-parsed when a formatter changed it."""
     if text == doc.text:
         return doc
-    return Document(doc.path, text, math=doc.math)
+    return Document(doc.path, text, math=doc.math, bare_urls=doc.bare_urls)
 
 
 def _converge(docs: list[Document], context: CheckContext) -> dict[Path, str]:
@@ -603,7 +605,10 @@ def _converge(docs: list[Document], context: CheckContext) -> dict[Path, str]:
             settled = True
             break
         reparsed = [
-            Document(doc.path, fixed.texts[doc.absolute_path], math=doc.math) for doc in changed
+            Document(
+                doc.path, fixed.texts[doc.absolute_path], math=doc.math, bare_urls=doc.bare_urls
+            )
+            for doc in changed
         ]
         touched = {}
         reformatted = _apply_own_formatters(reparsed, config, touched)

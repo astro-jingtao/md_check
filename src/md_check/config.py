@@ -213,8 +213,8 @@ class RenderSettings:
 
 @dataclass(frozen=True)
 class ReferenceSettings:
-    """The reference settings one file runs under: every rule's state and
-    the URL check's parameters."""
+    """The reference settings one file runs under: every rule's state, the
+    URL check's parameters, and whether a bare URL in prose is a link."""
 
     link_missing: bool
     anchor_missing: bool
@@ -222,6 +222,7 @@ class ReferenceSettings:
     path_case_mismatch: bool
     url_unreachable: UrlUnreachable
     mailto_invalid: bool
+    bare_urls: bool
 
 
 @dataclass(frozen=True)
@@ -815,6 +816,7 @@ def effective_reference(config: Config, file: str) -> ReferenceSettings:
         path_case_mismatch=tree["path_case_mismatch"]["enabled"],
         url_unreachable=UrlUnreachable(**tree["url_unreachable"]),
         mailto_invalid=tree["mailto_invalid"]["enabled"],
+        bare_urls=tree["bare_urls"],
     )
 
 

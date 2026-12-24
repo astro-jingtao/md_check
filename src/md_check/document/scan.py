@@ -6,8 +6,9 @@ containers (blockquotes, list items) strip their prefixes, leaf blocks
 tables) map their line spans, and a single inline pass over each prose
 block's content locates code spans, math spans, links, images, and
 autolinks directly — positions by construction, mapped back onto the raw
-lines they came from. The scan reproduces the CommonMark behaviors the
-rules read: fence and code-span pairing, setext headings, the ``$$``
+lines they came from — and, under ``bare_urls``, the bare URLs GitHub's
+autolink extension turns into links. The scan reproduces the CommonMark
+behaviors the rules read: fence and code-span pairing, setext headings, the ``$$``
 block grammar (raw-slice content, blank-line abort), the strict inline
 ``$`` pairing (including its position-zero wraparound quirk), paragraph
 interruption (``$$`` blocks and indented code never interrupt), link
@@ -26,6 +27,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from html import entities as _html_entities
 import re
+import string
+import unicodedata
 
 
 @dataclass(frozen=True)
@@ -174,6 +177,21 @@ _EMAIL_AUTOLINK_RE = re.compile(
     r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
     r"(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*>"
 )
+
+#: Where a bare URL can begin: ``www.``, or a run of letters closing on
+#: ``://`` — the look-behind pins the latter at the start of its letter run,
+#: the point the parser rewinds the scheme from.
+_BARE_URL_RE = re.compile(r"www\.|(?<![A-Za-z])[A-Za-z]+://")
+#: The schemes a bare URL may carry, the three GitHub links; a scheme is
+#: lower-cased before the comparison.
+_BARE_SCHEMES = frozenset({"http://", "https://", "ftp://"})
+#: The non-whitespace a ``www.`` may follow; after any other character the
+#: ``www.`` is part of a word.
+_WWW_AFTER = frozenset("*_~(")
+_ASCII_LETTERS = frozenset(string.ascii_letters)
+#: Punctuation that closes a sentence or a parenthesis rather than the URL
+#: before it.
+_AUTOLINK_TRIM = frozenset("?!.,:*_~'\"")
 _ENTITY_RE = re.compile(r"^&(?:#[xX][0-9a-fA-F]+|#[0-9]+|[A-Za-z][A-Za-z0-9]*);")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>")
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -344,8 +362,9 @@ class _InlineWalker:
     """The inline pass over one prose unit's content.
 
     Rules run positionally, the parser's order: math before escape, then
-    escape, backticks, brackets, autolinks, raw HTML, entities, text.
-    Text inside an image's brackets accumulates into the image's alt
+    escape, backticks, brackets, autolinks, raw HTML, entities, text — and
+    a bare URL where the text would otherwise run on, when ``bare_urls`` is
+    on. Text inside an image's brackets accumulates into the image's alt
     buffer only; text inside links and everything else flows into the
     rendered text, matching what the parser's children carry. Brackets
     that never become a link or an image stay the literal text they are:
@@ -353,10 +372,13 @@ class _InlineWalker:
     close as a link.
     """
 
-    def __init__(self, src: str, defs: dict[str, str], math: DollarMath) -> None:
+    def __init__(
+        self, src: str, defs: dict[str, str], math: DollarMath, bare_urls: bool = True
+    ) -> None:
         self.src = src
         self.defs = defs
         self.math = math
+        self.bare_urls = bare_urls
         self.pos = 0
         self.result = InlineResult()
         self.parts: list[str] = []
@@ -384,12 +406,24 @@ class _InlineWalker:
                 self._emit(" ")  # soft and hard breaks render alike here
                 self.pos += 1
             else:
-                nxt = _next_special(self.src, self.pos + 1)
-                self._emit(self.src[self.pos : nxt])
-                self.pos = nxt
+                self._text()
         self._flush_unclosed()
         self.result.text = "".join(self.parts)
         return self.result
+
+    def _text(self) -> None:
+        """One run of plain text: up to the next special character, or up to
+        the bare URL that begins in it; a ``www.`` or scheme that is no URL
+        stays text, one character at a time."""
+        nxt = _next_special(self.src, self.pos + 1)
+        url = _BARE_URL_RE.search(self.src, self.pos, nxt) if self.bare_urls else None
+        if url is not None:
+            nxt = url.start()
+        self._emit(self.src[self.pos : nxt])
+        self.pos = nxt
+        if url is not None and not self._bare_url(url):
+            self._emit(self.src[self.pos])
+            self.pos += 1
 
     def _flush_unclosed(self) -> None:
         """Brackets that never closed are literal text too: each open
@@ -494,6 +528,19 @@ class _InlineWalker:
         self._emit(decoded)
         self.pos += len(match.group(0))
 
+    def _bare_url(self, match: re.Match[str]) -> bool:
+        """Record the bare URL at ``match`` and skip past it; False when
+        there is none and the text stays what it is. Nothing inside an open
+        bracket is one — GitHub links no bare URL there."""
+        found = None if self.pending else _bare_url(self.src, match)
+        if found is None:
+            return False
+        start, end, href = found
+        self.result.links.append((href, start))
+        self._emit(self.src[start:end])
+        self.pos = end
+        return True
+
     def _bracket_char(self, char: str) -> bool:
         """Handle one ``[``, ``![``, or ``]``; False when not bracket
         syntax and the caller should treat the character as text."""
@@ -567,9 +614,122 @@ class _InlineWalker:
         return self.defs.get(key), pos + 1
 
 
-def scan_inline(src: str, defs: dict[str, str], math: DollarMath) -> InlineResult:
-    """Walk one prose unit's content the way the parser's inline pass does."""
-    return _InlineWalker(src, defs, math).run()
+def scan_inline(
+    src: str, defs: dict[str, str], math: DollarMath, bare_urls: bool = True
+) -> InlineResult:
+    """Walk one prose unit's content the way the parser's inline pass does;
+    under ``bare_urls`` a bare URL is a link, as GitHub's autolink extension
+    makes one."""
+    return _InlineWalker(src, defs, math, bare_urls).run()
+
+
+def _is_hostchar(char: str) -> bool:
+    """A character a host name may hold: neither whitespace nor punctuation."""
+    return not char.isspace() and unicodedata.category(char)[0] not in "PS"
+
+
+def _bare_url(src: str, match: re.Match[str]) -> tuple[int, int, str] | None:
+    """One bare URL beginning at ``match`` — GitHub's autolink extension: the
+    ``www.`` form, or a scheme before ``://`` — as (start, end, href); None
+    when the text there is not one.
+
+    The rules are the reference parser's: the scheme is ``http``, ``https``,
+    or ``ftp``, compared without case, and the host after it starts with a
+    host character; a host holds no underscore in its last two segments (a
+    host name cannot) and a ``www.`` one holds a period; the text runs to
+    whitespace or ``<``, and :func:`_autolink_end` trims it. A ``www.`` must
+    follow whitespace, ``*``, ``_``, ``~``, or ``(``.
+    """
+    start = match.start()
+    if match.group() == "www.":
+        if start > 0 and src[start - 1] not in _WWW_AFTER and not src[start - 1].isspace():
+            return None
+        prefix, host = "http://", start
+    else:
+        if src[start : match.end()].lower() not in _BARE_SCHEMES:
+            return None
+        if match.end() < len(src) and not _is_hostchar(src[match.end()]):
+            return None
+        prefix, host = "", match.end()
+    domain_end, valid, periods = _domain_end(src, host)
+    if not valid or (host == start and not periods):
+        return None
+    end = domain_end
+    while end < len(src) and not src[end].isspace() and src[end] != "<":
+        end += 1
+    end = _autolink_end(src, start, end)
+    if end <= start:
+        return None
+    return start, end, prefix + src[start:end]
+
+
+def _domain_end(src: str, host: int) -> tuple[int, bool, int]:
+    """Where the host of a bare URL starting at ``host`` ends — the first
+    character that is neither a host character, ``-``, ``_``, ``.``, nor one
+    a backslash escapes — with whether the host is valid and how many periods
+    it holds."""
+    periods = previous = current = 0
+    i = host + 1
+    while i < len(src):
+        if src[i] == "\\" and i < len(src) - 1:
+            i += 1
+        char = src[i]
+        if char == "_":
+            current += 1
+        elif char == ".":
+            previous, current = current, 0
+            periods += 1
+        elif not (_is_hostchar(char) or char == "-"):
+            break
+        i += 1
+    return i, not (previous or current) or periods > 10, periods
+
+
+def _autolink_end(src: str, start: int, end: int) -> int:
+    """The end of a bare URL's text between ``start`` and ``end``: a ``<``
+    cuts it, trailing punctuation leaves it one character at a time, an
+    unmatched ``)`` leaves it, and a closing ``&entity;`` leaves whole."""
+    end, opening, closing = _count_parens(src, start, end)
+    while end > start:
+        char = src[end - 1]
+        if char == ")":
+            if closing <= opening:
+                break
+            closing -= 1
+            end -= 1
+        elif char in _AUTOLINK_TRIM:
+            end -= 1
+        elif char == ";":
+            end = _after_entity(src, start, end)
+        else:
+            break
+    return end
+
+
+def _count_parens(src: str, start: int, end: int) -> tuple[int, int, int]:
+    """The URL's end, cut at a ``<``, with the parentheses counted before
+    it: the closing ones are dropped only where they outnumber the opening
+    ones."""
+    opening = closing = 0
+    for i in range(start, end):
+        if src[i] == "<":
+            return i, opening, closing
+        if src[i] == "(":
+            opening += 1
+        elif src[i] == ")":
+            closing += 1
+    return end, opening, closing
+
+
+def _after_entity(src: str, start: int, end: int) -> int:
+    """The end of a URL whose last character is ``;``: before the ``&`` of
+    an entity the semicolon closes, before the semicolon otherwise."""
+    entity = end - 2
+    while entity > start and src[entity] in _ASCII_LETTERS:
+        entity -= 1
+    if entity < end - 2 and src[entity] == "&":
+        return entity
+    return end - 1
 
 
 _SPECIAL_CHARS = frozenset("$\\`[]!<&\n")

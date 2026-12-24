@@ -20,7 +20,7 @@ from md_check.document.model import (
     prose_line_spans,
     prose_lines,
 )
-from md_check.document.scan import DollarMath, ProseUnit, unit_column
+from md_check.document.scan import DollarMath, ProseUnit, scan_inline, unit_column
 from md_check.document.storage import (
     FileEncoding,
     convention_encoding,
@@ -521,6 +521,10 @@ class TestIterLinks:
         )
         hrefs = {href for href, _ in iter_links(doc)}
         assert hrefs == {"other.md#sec", "img/pic.png", "https://x.y/z"}
+
+    def test_bare_urls_report_their_own_line(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "one\ntwo\nthree www.example.com\n")
+        assert list(iter_links(doc)) == [("http://www.example.com", 3)]
 
     def test_link_inside_code_span_not_reported(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "use `[x](missing.md)` verbosely\n")
@@ -1028,3 +1032,110 @@ class TestDiscover:
             pass
         else:
             raise AssertionError("expected FileNotFoundError")
+
+
+class TestBareUrls:
+    """A bare URL in prose is a link the way GitHub's autolink extension
+    makes one; the cases are the reference parser's own boundaries."""
+
+    def hrefs(self, tmp_path, text: str, **document: object) -> list[str]:
+        path = tmp_path / "a.md"
+        path.write_text(text + "\n", encoding="utf-8", newline="\n")
+        return [href for href, _ in iter_links(Document(path, **document))]
+
+    def test_www_gets_the_http_scheme_and_schemes_stay(self, tmp_path):
+        assert self.hrefs(
+            tmp_path, "See www.commonmark.org, https://example.com/path and ftp://host/dir now."
+        ) == ["http://www.commonmark.org", "https://example.com/path", "ftp://host/dir"]
+
+    def test_a_scheme_is_compared_without_case_and_kept_as_written(self, tmp_path):
+        assert self.hrefs(tmp_path, "HTTP://Example.COM/x") == ["HTTP://Example.COM/x"]
+
+    def test_www_is_matched_as_written(self, tmp_path):
+        assert self.hrefs(tmp_path, "WWW.example.com and Www.example.com") == []
+
+    def test_other_schemes_and_other_letters_before_are_not_linked(self, tmp_path):
+        for text in ("git+ssh://example.com", "xhttps://example.com", "xhttp://www.example.com"):
+            assert self.hrefs(tmp_path, text) == [], text
+
+    def test_trailing_punctuation_leaves_the_url(self, tmp_path):
+        assert self.hrefs(tmp_path, "Read www.example.com!!! Seriously.") == [
+            "http://www.example.com"
+        ]
+        assert self.hrefs(tmp_path, "www.example.com/path.") == ["http://www.example.com/path"]
+        assert self.hrefs(tmp_path, "www.example.com") == ["http://www.example.com"]
+
+    def test_an_unmatched_parenthesis_leaves_the_url(self, tmp_path):
+        assert self.hrefs(tmp_path, "(see www.example.com)") == ["http://www.example.com"]
+        assert self.hrefs(tmp_path, "http://e.org/wiki/Pikachu_(Electric)") == [
+            "http://e.org/wiki/Pikachu_(Electric)"
+        ]
+        assert self.hrefs(tmp_path, "http://e.org/wiki/Pikachu_(Electric))") == [
+            "http://e.org/wiki/Pikachu_(Electric)"
+        ]
+
+    def test_a_closing_entity_leaves_the_url(self, tmp_path):
+        assert self.hrefs(tmp_path, "https://example.com/&copy; and more") == [
+            "https://example.com/"
+        ]
+        assert self.hrefs(tmp_path, "https://example.com/x;") == ["https://example.com/x"]
+
+    def test_what_a_www_may_follow(self, tmp_path):
+        for text in (
+            "xwww.example.com",
+            "/www.example.com",
+            '"www.example.com"',
+            "<www.example.com>",
+            "a.www.example.com",
+        ):
+            assert self.hrefs(tmp_path, text) == [], text
+        assert self.hrefs(tmp_path, "*www.example.com*") == ["http://www.example.com"]
+        assert self.hrefs(tmp_path, "(www.example.com)") == ["http://www.example.com"]
+        assert self.hrefs(tmp_path, "www.example.com") == ["http://www.example.com"]
+
+    def test_underscore_in_the_last_two_segments_is_no_host(self, tmp_path):
+        for text in ("www.xxx.yyy._zzz", "www.xxx._yyy.zzz", "http://foo_bar/", "http://-foo/"):
+            assert self.hrefs(tmp_path, text) == [], text
+        assert self.hrefs(tmp_path, "www._xxx.yyy.zzz") == ["http://www._xxx.yyy.zzz"]
+        assert self.hrefs(tmp_path, "http://foo.bar/baz_x") == ["http://foo.bar/baz_x"]
+
+    def test_a_scheme_host_needs_no_period_and_may_carry_a_port(self, tmp_path):
+        assert self.hrefs(tmp_path, "http://localhost:8000/docs") == ["http://localhost:8000/docs"]
+
+    def test_nothing_inside_an_open_bracket_is_one(self, tmp_path):
+        assert self.hrefs(tmp_path, "[www.example.com](/x) and ![www.example.com](img.png)") == [
+            "/x",
+            "img.png",
+        ]
+        assert self.hrefs(tmp_path, "[see www.example.com]") == []
+
+    def test_code_and_the_angle_autolink(self, tmp_path):
+        assert self.hrefs(tmp_path, "`www.example.com`") == []
+        assert self.hrefs(tmp_path, "```\nwww.example.com\n```\n") == []
+        assert self.hrefs(tmp_path, "<https://example.com>") == ["https://example.com"]
+
+    def test_the_url_text_is_taken_raw(self, tmp_path):
+        assert self.hrefs(tmp_path, "https://example.com/?a=1&b=2 then") == [
+            "https://example.com/?a=1&b=2"
+        ]
+        assert self.hrefs(tmp_path, "https://example.com/a[1] then") == ["https://example.com/a[1]"]
+
+    def test_a_unicode_host(self, tmp_path):
+        assert self.hrefs(tmp_path, "www.例え.jp") == ["http://www.例え.jp"]
+
+    def test_an_email_address_is_not_a_link(self, tmp_path):
+        assert self.hrefs(tmp_path, "write to support@example.com") == []
+
+    def test_off_leaves_only_the_written_syntax(self, tmp_path):
+        assert self.hrefs(tmp_path, "www.example.com", bare_urls=False) == []
+        assert self.hrefs(
+            tmp_path,
+            "[x](https://e.com) ![y](https://e.org) <https://e.net> www.e.io",
+            bare_urls=False,
+        ) == ["https://e.com", "https://e.org", "https://e.net"]
+
+    def test_scan_inline_takes_the_switch(self):
+        assert scan_inline("www.example.com", {}, DollarMath()).links == [
+            ("http://www.example.com", 0)
+        ]
+        assert scan_inline("www.example.com", {}, DollarMath(), False).links == []

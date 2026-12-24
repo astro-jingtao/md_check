@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from md_check.config import Config, effective_reference
+from md_check.document.model import Document
 from md_check.providers import reference
+from md_check.providers.url_check import _iter_urls
 from tests.conftest import make_context, write_doc
 
 
@@ -34,6 +37,10 @@ class TestLinkTargets:
 
     def test_url_and_unknown_scheme_skipped(self, tmp_path):
         assert rules(tmp_path, "[a](https://example.com) [b](ftp://x)\n") == []
+
+    def test_bare_urls_are_skipped_the_same_way(self, tmp_path):
+        # The URL reachability provider owns http(s) targets, written or bare.
+        assert rules(tmp_path, "www.example.com and https://example.com/x\n") == []
 
     def test_directory_link_existence_only(self, tmp_path):
         (tmp_path / "docs").mkdir()
@@ -158,3 +165,18 @@ class TestMailto:
 
     def test_invalid_mailto_warns(self, tmp_path):
         assert rules(tmp_path, "[m](mailto:not-an-address)\n") == ["reference.mailto-invalid"]
+
+
+class TestBareUrlsReachTheUrlCheck:
+    def test_url_check_reads_bare_urls_like_links(self, tmp_path):
+        doc = write_doc(
+            tmp_path, "a.md", "See www.example.com, [x](https://e.org/x), ftp://f.net.\n"
+        )
+        assert list(_iter_urls(doc)) == [("http://www.example.com", 1), ("https://e.org/x", 1)]
+
+    def test_off_leaves_the_written_syntax(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "www.example.com [x](https://e.org/x)\n")
+        settings = effective_reference(Config(reference={"bare_urls": False}), "a.md")
+        assert list(_iter_urls(Document(doc.path, bare_urls=settings.bare_urls))) == [
+            ("https://e.org/x", 1)
+        ]

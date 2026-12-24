@@ -58,7 +58,7 @@ The package ships a Claude Agent Skill that runs the `mdc` CLI as a project's Ma
 | Reference | `reference.anchor-missing` | built-in | a fragment that is not a GitHub-style anchor of its target document, same-file or cross-file (compared percent-decoded and case-insensitively, as a GitHub page does) |
 | Reference | `reference.slug-collision` | built-in | textually different headings in one document whose GitHub slugs collide (`A-B` vs `A B`) |
 | Reference | `reference.path-case-mismatch` | built-in | a link path segment differing from the real filesystem entry only by letter case |
-| Reference | `reference.url-unreachable` | httpx | http(s) links that answer >= 400 (or fail transport) under HEAD-then-GET with one retry |
+| Reference | `reference.url-unreachable` | httpx | http(s) links — written as links, or bare in prose as GitHub links them — that answer >= 400 (or fail transport) under HEAD-then-GET with one retry |
 | Reference | `reference.mailto-invalid` | built-in | a `mailto:` address that is not `local@domain` |
 | markdownlint | `markdownlint.MD###` | markdownlint | markdownlint's full rule set (MD001–MD060); findings default to `warn` |
 | Content | `content.frontmatter-invalid` / `content.frontmatter-dialect` / `content.frontmatter-missing-key` | built-in | a leading frontmatter block that is unclosed, unparsable under `read_frontmatter_dialects` (`json`/`toml`/`yaml`, default `["json", "toml", "yaml"]` strictest first), not stored in `frontmatter_dialect.expected` (`"yaml"` by default; `mdc format` rewrites it), or missing a required key |
@@ -83,6 +83,9 @@ exclude = ["inbox"]            # fnmatch patterns; * crosses directories
 [global.render]
 math_invalid = true            # every own rule is one key of its layer: true | false | { enabled, options }
 latex_delimiters_syntax = "math"  # whether \(…\) and \[…\] are math for every rule
+
+[global.reference]
+bare_urls = false              # a bare URL in prose is not a link; GitHub links one by default
 
 [global.markdownlint]          # markdownlint's own settings, embedded here
 MD047 = false                  # rule ids at this level, options nested

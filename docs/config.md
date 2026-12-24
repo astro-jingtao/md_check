@@ -262,6 +262,12 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
+- **`bare_urls`**
+  - default: `true`
+  - allowed values
+    - `true` — a bare URL is a link
+    - `false` — only the explicit link syntax is
+  - GitHub's autolink extension makes a bare URL in prose a link — `www.example.com` (linked as `http://www.example.com`), `https://example.com/path`, `ftp://host/` — and under this key every reference rule reads it like one written as a link. The boundaries are GitHub's: trailing `?!.,:*_~'"` and an unmatched `)` are not part of the URL, a closing `&entity;` is not either, a host holds no underscore in its last two segments, `www.` is linked only after whitespace, `*`, `_`, `~`, or `(`, and nothing inside an open `[` or `![` is a bare URL. `false` leaves a link only where the syntax says so: `[text](url)`, `![alt](url)`, `<url>`.
 
 <!-- /md-check:keys -->
 

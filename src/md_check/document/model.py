@@ -162,6 +162,9 @@ class Document:
         The codecs a mark-less file is tried with, in order
         (:func:`decode_document`); the effective content settings produce
         them per file. Ignored when ``text`` is given.
+    bare_urls : bool, optional
+        Whether a bare URL in prose is a link — GitHub's autolink
+        extension; the effective reference settings produce it per file.
     """
 
     def __init__(
@@ -170,11 +173,13 @@ class Document:
         text: str | None = None,
         math: DollarMath | None = None,
         read_encodings: Sequence[str] = DEFAULT_READ_ENCODINGS,
+        bare_urls: bool = True,
     ) -> None:
         """Read one Markdown file and scan it (see the class docstring)."""
         self.path = path
         self.absolute_path = path.resolve()
         self.math = math if math is not None else DollarMath()
+        self.bare_urls = bare_urls
         #: How the file spells its text and whether its bytes decoded
         #: cleanly; text handed in is its own reference — UTF-8, LF, no
         #: mark — and leaves ``data`` None.
@@ -211,7 +216,7 @@ class Document:
         self.fences = scanner.fences
         self.math_blocks = scanner.math_blocks
         self._inline: dict[int, InlineResult] = {
-            id(unit): scan_inline(unit.content, scanner.link_defs, self.math)
+            id(unit): scan_inline(unit.content, scanner.link_defs, self.math, self.bare_urls)
             for unit in scanner.units
         }
         self._headings = self._build_headings()

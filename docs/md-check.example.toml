@@ -54,6 +54,7 @@ slug_collision = true                 # two headings with one GitHub slug
 path_case_mismatch = true             # a link path differing only by letter case
 url_unreachable = { enabled = true, timeout_ms = 10000, methods = ["head", "get"] }
 mailto_invalid = true                 # a mailto: address that is not local@domain
+bare_urls = true                      # a bare URL in prose is a link, as GitHub links one
 
 [global.content]
 # A plain string bans a word everywhere with the default message; a table

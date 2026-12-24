@@ -140,6 +140,18 @@ class TestRuleKeys:
         assert reference.url_unreachable == UrlUnreachable(False, 10000, ["head", "get"])
         assert reference.link_missing is True
 
+    def test_bare_urls_is_on_by_default_and_written_per_file(self, tmp_path):
+        assert effective_reference(load(tmp_path, ""), "a.md").bare_urls is True
+        config = load(
+            tmp_path,
+            "[global.reference]\nbare_urls = false\n"
+            '[per-file."docs/*.md".reference]\nbare_urls = true\n',
+        )
+        assert effective_reference(config, "a.md").bare_urls is False
+        assert effective_reference(config, "docs/a.md").bare_urls is True
+        with pytest.raises(ConfigError, match="bare_urls must be a boolean"):
+            load(tmp_path, '[global.reference]\nbare_urls = "no"\n')
+
     def test_the_same_setting_as_a_sub_table(self, tmp_path):
         config = load(tmp_path, "[global.reference.url_unreachable]\ntimeout_ms = 5000\n")
         assert config.reference == {"url_unreachable": {"timeout_ms": 5000}}

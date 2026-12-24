@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-24
+
+- Added — a bare URL in prose is a link to the reference layer, as GitHub's autolink extension links it (`www.example.com`, `https://…`, `ftp://…`), and `[global.reference] bare_urls = false` leaves only the written syntax. The configuration map's `[global.reference]` row carries the key and the `url-unreachable` fact says what is fetched.
+
 ## 2026-12-15
 
 - Corrected — workflow step 4 and the storage fact said a switched-off storage rule keeps a file's encoding, mark, and line endings alike; each rule keeps its own half (`encoding_mismatch = false` the encoding and mark, `line_ending_mismatch = false` the line endings). The `[format]` row names the three fix-off content rewriters `would_format` re-enables, the per-file row marks `customRules` and `modulePaths` global-only under `markdownlint`, step 4 names the `--diff` JSON key (`diff`), the rules reference and the defaults file link to the repository, and the deployment guide creates the skills directory before linking into it.

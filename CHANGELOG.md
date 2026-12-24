@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A bare URL in prose is a link. GitHub's autolink extension links `www.example.com` (as `http://www.example.com`), `https://example.com/path`, and `ftp://host/` in rendered prose, and the reference layer now reads them like links written out — `reference.url-unreachable` fetches them, and every other reference rule sees them. The boundaries are GitHub's reference parser's: trailing `?!.,:*_~'"` and an unmatched `)` stay outside the URL, a closing `&entity;` does too, a host with an underscore in its last two segments is not linked, `www.` links only after whitespace or one of `*_~(`, and nothing inside an open `[` or `![` is a bare URL. `[global.reference] bare_urls = false` (default `true`) leaves only the explicit syntax — `[text](url)`, `![alt](url)`, `<url>` — a link. Bare email addresses are not recognized: no rule could report on one.
+
 - md-check is MIT-licensed: the repository carries `LICENSE`, and `pyproject.toml` declares the license, the author, the project URLs, and the trove classifiers; a test keeps the file and the declaration in agreement. The version is declared once, `__version__` in `src/md_check/__init__.py`, and hatch reads it for the package metadata.
 
 - A `customRules` reference that nothing answers — no file at the path, no installed package — stops the run before any rule runs as a configuration error naming the entry, `md-check.toml: global.markdownlint.customRules[0]: no module at /path/nope.mjs`; it used to stop as a Node tool failure.

@@ -22,6 +22,7 @@ from md_check.config import (
     discover_and_load,
     effective_content,
     effective_lint,
+    effective_reference,
     effective_render,
     merged_global,
     overlay,
@@ -193,6 +194,7 @@ def _check_command(args: argparse.Namespace, notify: Callable[[str], None]) -> i
             path,
             math=effective_render(config, str(path)).dollar_math,
             read_encodings=effective_content(config, str(path)).read_encodings,
+            bare_urls=effective_reference(config, str(path)).bare_urls,
         )
         for path in discover(paths, config.files.exclude)
     ]
