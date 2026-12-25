@@ -207,6 +207,13 @@ _BARE_SCHEMES = frozenset({"http://", "https://", "ftp://"})
 #: The non-whitespace a ``www.`` may follow; after any other character the
 #: ``www.`` is part of a word.
 _WWW_AFTER = frozenset("*_~(")
+#: The whitespace the reference parser's text scan knows — the ASCII space,
+#: tab, and the two line endings alone: a vertical tab, a form feed, or a
+#: non-breaking space ends no bare URL and opens none before a ``www.``.
+_ASCII_SPACE = frozenset(" \t\n\r")
+#: ASCII punctuation, the reference parser's own class — a host name holds
+#: none of it, whatever its Unicode category.
+_ASCII_PUNCT = frozenset(string.punctuation)
 _ASCII_LETTERS = frozenset(string.ascii_letters)
 #: Punctuation that closes a sentence or a parenthesis rather than the URL
 #: before it.
@@ -640,8 +647,13 @@ def scan_inline(src: str, defs: dict[str, str], math: DollarMath) -> InlineResul
 
 
 def _is_hostchar(char: str) -> bool:
-    """A character a host name may hold: neither whitespace nor punctuation."""
-    return not char.isspace() and unicodedata.category(char)[0] not in "PS"
+    """A character a host name may hold — the reference parser's class:
+    neither whitespace nor punctuation (every ASCII punctuation character and
+    the Unicode punctuation categories); a symbol is one, ``©`` and ``±``
+    included."""
+    if char.isspace() or char in _ASCII_PUNCT:
+        return False
+    return unicodedata.category(char)[0] != "P"
 
 
 def _bare_url(src: str, match: re.Match[str]) -> tuple[int, int, str] | None:
@@ -653,12 +665,12 @@ def _bare_url(src: str, match: re.Match[str]) -> tuple[int, int, str] | None:
     or ``ftp``, compared without case, and the host after it starts with a
     host character; a host holds no underscore in its last two segments (a
     host name cannot) and a ``www.`` one holds a period; the text runs to
-    whitespace or ``<``, and :func:`_autolink_end` trims it. A ``www.`` must
-    follow whitespace, ``*``, ``_``, ``~``, or ``(``.
+    ASCII whitespace or ``<``, and :func:`_autolink_end` trims it. A ``www.``
+    must follow ASCII whitespace, ``*``, ``_``, ``~``, or ``(``.
     """
     start = match.start()
     if match.group() == "www.":
-        if start > 0 and src[start - 1] not in _WWW_AFTER and not src[start - 1].isspace():
+        if start > 0 and src[start - 1] not in _WWW_AFTER and src[start - 1] not in _ASCII_SPACE:
             return None
         prefix, host = "http://", start
     else:
@@ -671,7 +683,7 @@ def _bare_url(src: str, match: re.Match[str]) -> tuple[int, int, str] | None:
     if not valid or (host == start and not periods):
         return None
     end = domain_end
-    while end < len(src) and not src[end].isspace() and src[end] != "<":
+    while end < len(src) and src[end] not in _ASCII_SPACE and src[end] != "<":
         end += 1
     end = _autolink_end(src, start, end)
     if end <= start:
@@ -683,9 +695,16 @@ def _domain_end(src: str, host: int) -> tuple[int, bool, int]:
     """Where the host of a bare URL starting at ``host`` ends — the first
     character that is neither a host character, ``-``, ``_``, ``.``, nor one
     a backslash escapes — with whether the host is valid and how many periods
-    it holds."""
+    it holds.
+
+    The reference parser scans bytes and stops at the second byte of the first
+    non-ASCII character, so the underscore rule and the period count see the
+    host's ASCII prefix alone: ``http://例_.com`` is linked there, and here.
+    """
     periods = previous = current = 0
     i = host + 1
+    if not src[host].isascii():
+        return i, True, 0
     while i < len(src):
         if src[i] == "\\" and i < len(src) - 1:
             i += 1
@@ -695,7 +714,7 @@ def _domain_end(src: str, host: int) -> tuple[int, bool, int]:
         elif char == ".":
             previous, current = current, 0
             periods += 1
-        elif not (_is_hostchar(char) or char == "-"):
+        elif not (_is_hostchar(char) or char == "-") or not char.isascii():
             break
         i += 1
     return i, not (previous or current) or periods > 10, periods

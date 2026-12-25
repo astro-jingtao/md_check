@@ -1134,6 +1134,32 @@ class TestBareUrls:
         ]
         assert self.hrefs(tmp_path, "https://example.com/a[1] then") == ["https://example.com/a[1]"]
 
+    def test_the_whitespace_the_text_scan_knows_is_ascii(self, tmp_path):
+        # The reference parser's scan knows the ASCII space, tab, and the
+        # line endings alone: a non-breaking space, a vertical tab, or a form
+        # feed is part of the URL, and a ``www.`` after one is not linked.
+        assert self.hrefs(tmp_path, "www.example.com/foo\u00a0bar") == [
+            "http://www.example.com/foo\u00a0bar"
+        ]
+        assert self.hrefs(tmp_path, "www.example.com/foo\x0bbar") == [
+            "http://www.example.com/foo\x0bbar"
+        ]
+        assert self.hrefs(tmp_path, "\u00a0www.example.com") == []
+        assert self.hrefs(tmp_path, "\x0cwww.example.com") == []
+
+    def test_a_symbol_is_a_host_character_and_the_underscore_rule_sees_the_ascii_prefix(
+        self, tmp_path
+    ):
+        # A host character is anything but whitespace and punctuation — a
+        # symbol passes, ``©`` included. The reference parser scans bytes and
+        # stops inside the first non-ASCII character, so an underscore after
+        # one never counts — and one before it still does.
+        assert self.hrefs(tmp_path, "http://©example.com") == ["http://©example.com"]
+        assert self.hrefs(tmp_path, "http://«example.com") == []
+        assert self.hrefs(tmp_path, "http://例_.com") == ["http://例_.com"]
+        assert self.hrefs(tmp_path, "www.例_.com") == ["http://www.例_.com"]
+        assert self.hrefs(tmp_path, "http://foo_.例.com") == []
+
     def test_a_unicode_host(self, tmp_path):
         assert self.hrefs(tmp_path, "www.例え.jp") == ["http://www.例え.jp"]
 
