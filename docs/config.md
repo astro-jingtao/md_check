@@ -240,11 +240,11 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
     - `true` — the rule runs
     - `false` — the rule does not run
 - **`url_unreachable`** — `reference.url-unreachable`: an http(s) link that answers >= 400 or fails transport
-  - default: `{ enabled = true, timeout_ms = 10000, methods = ["head", "get"] }`
+  - default: `{ enabled = true, timeout_ms = 10000, methods = ["head", "get"], bare_urls = true }`
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
-    - `{ enabled = true | false, timeout_ms = …, methods = … }` — the state next to the rule's options; an option left out keeps its default
+    - `{ enabled = true | false, timeout_ms = …, methods = …, bare_urls = … }` — the state next to the rule's options; an option left out keeps its default
   - options
     - **`timeout_ms`**
       - default: `10000`
@@ -257,17 +257,17 @@ Which rules `mdc format` fixes and which fixes are on by default — the per-rul
         - `"get"` — an HTTP GET request
         - `{ add = […] }` — extends the list an earlier writer left; a plain list replaces it
       - The methods are tried in order; a HEAD answered 404, 405, or 501 falls through to the next. The list is not empty.
+    - **`bare_urls`**
+      - default: `true`
+      - allowed values
+        - `true` — a bare URL in prose is fetched like a written link
+        - `false` — only the written link syntax is fetched
+      - GitHub's autolink extension makes a bare URL in prose a link — `www.example.com` (linked as `http://www.example.com`), `https://example.com/path`, `ftp://host/` — and under `true` the rule fetches the http(s) ones like a link written out. The boundaries are GitHub's: trailing `?!.,:*_~'"` and an unmatched `)` are not part of the URL, a closing `&entity;` is not either, a host holds no underscore in its last two segments, `www.` is linked only after whitespace, `*`, `_`, `~`, or `(`, and nothing inside an open `[` or `![` is a bare URL.
 - **`mailto_invalid`** — `reference.mailto-invalid`: a `mailto:` address that is not `local@domain`
   - default: `true`
   - allowed values
     - `true` — the rule runs
     - `false` — the rule does not run
-- **`bare_urls`**
-  - default: `true`
-  - allowed values
-    - `true` — a bare URL is a link
-    - `false` — only the explicit link syntax is
-  - GitHub's autolink extension makes a bare URL in prose a link — `www.example.com` (linked as `http://www.example.com`), `https://example.com/path`, `ftp://host/` — and under this key every reference rule reads it like one written as a link. The boundaries are GitHub's: trailing `?!.,:*_~'"` and an unmatched `)` are not part of the URL, a closing `&entity;` is not either, a host holds no underscore in its last two segments, `www.` is linked only after whitespace, `*`, `_`, `~`, or `(`, and nothing inside an open `[` or `![` is a bare URL. `false` leaves a link only where the syntax says so: `[text](url)`, `![alt](url)`, `<url>`.
 
 <!-- /md-check:keys -->
 

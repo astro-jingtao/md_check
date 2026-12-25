@@ -46,8 +46,8 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
         if reference.slug_collision:
             findings.extend(_check_slug_collisions(doc))
         resolver = _LinkResolver(doc, index, context.config, context.notify, reference)
-        for href, line in iter_links(doc):
-            findings.extend(resolver.check(href, line))
+        for link in iter_links(doc):
+            findings.extend(resolver.check(link.href, link.line))
     return findings
 
 
@@ -228,7 +228,6 @@ class _LinkResolver:
                 resolved,
                 math=effective_render(self.config, str(resolved)).dollar_math,
                 read_encodings=effective_content(self.config, str(resolved)).read_encodings,
-                bare_urls=effective_reference(self.config, str(resolved)).bare_urls,
             )
         except OSError:
             return None

@@ -1760,7 +1760,9 @@ class TestParagraphFormatEdgeCases:
             (f.info, f.content, f.closed) for f in after.fences
         ]
         assert [m.content for m in before.math_blocks] == [m.content for m in after.math_blocks]
-        assert [href for href, _ in iter_links(before)] == [href for href, _ in iter_links(after)]
+        assert [link.href for link in iter_links(before)] == [
+            link.href for link in iter_links(after)
+        ]
         assert _rendered(before) == _rendered(after)
         assert paragraph_joins(after) == []
         assert self.fix(tmp_path, capsys, fixed) == fixed

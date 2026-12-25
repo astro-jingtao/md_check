@@ -85,7 +85,7 @@ math_invalid = true            # every own rule is one key of its layer: true | 
 latex_delimiters_syntax = "math"  # whether \(…\) and \[…\] are math for every rule
 
 [global.reference]
-bare_urls = false              # a bare URL in prose is not a link; GitHub links one by default
+url_unreachable = { bare_urls = false }  # a bare URL in prose is not fetched; GitHub links one by default
 
 [global.markdownlint]          # markdownlint's own settings, embedded here
 MD047 = false                  # rule ids at this level, options nested

@@ -20,7 +20,13 @@ from md_check.document.model import (
     prose_line_spans,
     prose_lines,
 )
-from md_check.document.scan import DollarMath, ProseUnit, scan_inline, unit_column
+from md_check.document.scan import (
+    DollarMath,
+    Link,
+    ProseUnit,
+    scan_inline,
+    unit_column,
+)
 from md_check.document.storage import (
     FileEncoding,
     convention_encoding,
@@ -144,7 +150,7 @@ class TestFileEncoding:
         assert doc.encoding == FileEncoding(bom, codec, "\r\n")
         assert doc.decodable
         assert [(heading.text, heading.line) for heading in doc.headings()] == [("标题", 1)]
-        assert list(iter_links(doc)) == [("gone.md", 3)]
+        assert list(iter_links(doc)) == [Link("gone.md", 3, 1)]
 
     def test_unmarked_bytes_are_utf8(self):
         assert decode_document(b"# T\n") == ("# T\n", FileEncoding(), True)
@@ -519,27 +525,27 @@ class TestIterLinks:
             "a.md",
             "[text](other.md#sec) and ![alt](img/pic.png) and <https://x.y/z>\n",
         )
-        hrefs = {href for href, _ in iter_links(doc)}
+        hrefs = {link.href for link in iter_links(doc)}
         assert hrefs == {"other.md#sec", "img/pic.png", "https://x.y/z"}
 
     def test_bare_urls_report_their_own_line(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "one\ntwo\nthree www.example.com\n")
-        assert list(iter_links(doc)) == [("http://www.example.com", 3)]
+        assert list(iter_links(doc)) == [Link("http://www.example.com", 3, 7, True)]
 
     def test_link_inside_code_span_not_reported(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "use `[x](missing.md)` verbosely\n")
         assert list(iter_links(doc)) == []
 
-    def test_links_report_their_own_line(self, tmp_path):
+    def test_links_report_their_own_line_and_column(self, tmp_path):
         # A link on the third line of a multi-line paragraph reports that
         # line, not the paragraph's first (the parser era had no inline
-        # child positions; the scan does).
+        # child positions; the scan does), and the column of its own opener.
         doc = write_doc(
             tmp_path,
             "a.md",
             "first line\nsecond line\nthird [x](other.md) and\n![alt](img.png)\n",
         )
-        assert list(iter_links(doc)) == [("other.md", 3), ("img.png", 4)]
+        assert list(iter_links(doc)) == [Link("other.md", 3, 7), Link("img.png", 4, 1)]
 
     def test_positions_match_a_naive_line_walk(self, tmp_path):
         # The scan locates a content offset by binary search over line
@@ -606,7 +612,7 @@ class TestScannerSemantics:
                 "",
                 "[x](gone.md)",
             ]
-            assert list(iter_links(doc)) == [("gone.md", 3)]
+            assert list(iter_links(doc)) == [Link("gone.md", 3, 1)]
             doc = write_doc(
                 tmp_path, "a.md", f"# T{separator}x\n\n<!-- md-check-disable-file -->\n"
             )
@@ -1038,10 +1044,10 @@ class TestBareUrls:
     """A bare URL in prose is a link the way GitHub's autolink extension
     makes one; the cases are the reference parser's own boundaries."""
 
-    def hrefs(self, tmp_path, text: str, **document: object) -> list[str]:
+    def hrefs(self, tmp_path, text: str) -> list[str]:
         path = tmp_path / "a.md"
         path.write_text(text + "\n", encoding="utf-8", newline="\n")
-        return [href for href, _ in iter_links(Document(path, **document))]
+        return [link.href for link in iter_links(Document(path))]
 
     def test_www_gets_the_http_scheme_and_schemes_stay(self, tmp_path):
         assert self.hrefs(
@@ -1126,16 +1132,22 @@ class TestBareUrls:
     def test_an_email_address_is_not_a_link(self, tmp_path):
         assert self.hrefs(tmp_path, "write to support@example.com") == []
 
-    def test_off_leaves_only_the_written_syntax(self, tmp_path):
-        assert self.hrefs(tmp_path, "www.example.com", bare_urls=False) == []
-        assert self.hrefs(
-            tmp_path,
-            "[x](https://e.com) ![y](https://e.org) <https://e.net> www.e.io",
-            bare_urls=False,
-        ) == ["https://e.com", "https://e.org", "https://e.net"]
-
-    def test_scan_inline_takes_the_switch(self):
-        assert scan_inline("www.example.com", {}, DollarMath()).links == [
-            ("http://www.example.com", 0)
+    def test_every_link_record_carries_its_bare_flag(self, tmp_path):
+        # The scan always finds the bare URLs; a rule reads the flag and
+        # its own option decides — url_unreachable.bare_urls — whether
+        # a bare one is among its links.
+        path = tmp_path / "a.md"
+        path.write_text(
+            "[x](https://e.com) www.e.io <https://e.net>\n", encoding="utf-8", newline="\n"
+        )
+        assert [(link.href, link.bare) for link in iter_links(Document(path))] == [
+            ("https://e.com", False),
+            ("http://www.e.io", True),
+            ("https://e.net", False),
         ]
-        assert scan_inline("www.example.com", {}, DollarMath(), False).links == []
+
+    def test_scan_inline_flags_a_bare_url(self):
+        assert scan_inline("www.example.com", {}, DollarMath()).links == [
+            ("http://www.example.com", 0, True)
+        ]
+        assert scan_inline("[x](y)", {}, DollarMath()).links == [("y", 0, False)]

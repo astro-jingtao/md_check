@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from md_check.config import Config, effective_reference
-from md_check.document.model import Document
 from md_check.providers import reference
 from md_check.providers.url_check import _iter_urls
 from tests.conftest import make_context, write_doc
@@ -172,11 +171,14 @@ class TestBareUrlsReachTheUrlCheck:
         doc = write_doc(
             tmp_path, "a.md", "See www.example.com, [x](https://e.org/x), ftp://f.net.\n"
         )
-        assert list(_iter_urls(doc)) == [("http://www.example.com", 1), ("https://e.org/x", 1)]
-
-    def test_off_leaves_the_written_syntax(self, tmp_path):
-        doc = write_doc(tmp_path, "a.md", "www.example.com [x](https://e.org/x)\n")
-        settings = effective_reference(Config(reference={"bare_urls": False}), "a.md")
-        assert list(_iter_urls(Document(doc.path, bare_urls=settings.bare_urls))) == [
-            ("https://e.org/x", 1)
+        assert list(_iter_urls(doc, True)) == [
+            ("http://www.example.com", 1),
+            ("https://e.org/x", 1),
         ]
+
+    def test_bare_urls_off_leaves_the_written_syntax(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "www.example.com [x](https://e.org/x)\n")
+        settings = effective_reference(
+            Config(reference={"url_unreachable": {"bare_urls": False}}), "a.md"
+        )
+        assert list(_iter_urls(doc, settings.url_unreachable.bare_urls)) == [("https://e.org/x", 1)]

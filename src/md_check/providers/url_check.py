@@ -31,28 +31,35 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
 
     Documents run under their effective reference settings (global overlaid
     by matching per-file sections): a document whose ``url_unreachable`` rule
-    is off contributes nothing, and documents with different timeouts or
-    method lists are checked in their own group with its own client.
+    is off contributes nothing, and documents with different timeouts,
+    method lists, or bare-URL states are checked in their own group with
+    its own client.
     """
-    groups: dict[tuple[int, tuple[str, ...]], list[Document]] = {}
+    groups: dict[tuple[int, tuple[str, ...], bool], list[Document]] = {}
     for doc in docs:
         check = effective_reference(context.config, str(doc.path)).url_unreachable
         if not check.enabled:
             continue
-        groups.setdefault((check.timeout_ms, tuple(check.methods)), []).append(doc)
+        key = (check.timeout_ms, tuple(check.methods), check.bare_urls)
+        groups.setdefault(key, []).append(doc)
     findings: list[Finding] = []
-    for (timeout_ms, methods), group in groups.items():
-        findings.extend(_check_group(group, context, timeout_ms, list(methods)))
+    for (timeout_ms, methods, bare_urls), group in groups.items():
+        findings.extend(_check_group(group, context, timeout_ms, list(methods), bare_urls))
     return findings
 
 
 def _check_group(
-    docs: list[Document], context: CheckContext, timeout_ms: int, methods: list[str]
+    docs: list[Document],
+    context: CheckContext,
+    timeout_ms: int,
+    methods: list[str],
+    bare_urls: bool,
 ) -> list[Finding]:
-    """Check the http/https links of one settings group for reachability."""
+    """Check the http/https links of one settings group for reachability;
+    ``bare_urls`` decides whether a bare URL in prose is one of them."""
     occurrences: dict[str, list[tuple[Document, int]]] = {}
     for doc in docs:
-        for href, line in _iter_urls(doc):
+        for href, line in _iter_urls(doc, bare_urls):
             occurrences.setdefault(href, []).append((doc, line))
     if not occurrences:
         return []
@@ -87,12 +94,15 @@ def _check_group(
     return findings
 
 
-def _iter_urls(doc: Document) -> Iterator[tuple[str, int]]:
-    """Yield (url, line) for http/https links in one document."""
-    for href, line in iter_links(doc):
-        split = urlsplit(href)
+def _iter_urls(doc: Document, bare_urls: bool) -> Iterator[tuple[str, int]]:
+    """Yield (url, line) for http/https links in one document: the written
+    syntax always, a bare URL in prose under ``bare_urls``."""
+    for link in iter_links(doc):
+        if link.bare and not bare_urls:
+            continue
+        split = urlsplit(link.href)
         if split.scheme in ("http", "https"):
-            yield href, line
+            yield link.href, link.line
 
 
 def _check_url(url: str, client: httpx.Client, methods: list[str]) -> dict:

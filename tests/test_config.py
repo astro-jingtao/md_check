@@ -123,7 +123,7 @@ class TestRuleKeys:
         )
         assert config.reference == {"url_unreachable": {"enabled": False, "timeout_ms": 5000}}
         assert effective_reference(config, "a.md").url_unreachable == UrlUnreachable(
-            False, 5000, ["head", "get"]
+            False, 5000, ["head", "get"], True
         )
 
     def test_an_option_left_out_keeps_its_default(self, tmp_path):
@@ -131,26 +131,32 @@ class TestRuleKeys:
         config = load(tmp_path, "[global.reference]\nurl_unreachable = { timeout_ms = 5000 }\n")
         assert config.reference == {"url_unreachable": {"timeout_ms": 5000}}
         assert effective_reference(config, "a.md").url_unreachable == UrlUnreachable(
-            True, 5000, ["head", "get"]
+            True, 5000, ["head", "get"], True
         )
 
     def test_only_the_state_written_leaves_the_options(self, tmp_path):
         config = load(tmp_path, "[global.reference]\nurl_unreachable = false\n")
         reference = effective_reference(config, "a.md")
-        assert reference.url_unreachable == UrlUnreachable(False, 10000, ["head", "get"])
+        assert reference.url_unreachable == UrlUnreachable(False, 10000, ["head", "get"], True)
         assert reference.link_missing is True
 
-    def test_bare_urls_is_on_by_default_and_written_per_file(self, tmp_path):
-        assert effective_reference(load(tmp_path, ""), "a.md").bare_urls is True
+    def test_bare_urls_is_url_unreachable_s_option_on_by_default_and_written_per_file(
+        self, tmp_path
+    ):
+        # One rule consumes the setting, so it is that rule's option — not a
+        # key of the section.
+        assert effective_reference(load(tmp_path, ""), "a.md").url_unreachable.bare_urls is True
         config = load(
             tmp_path,
-            "[global.reference]\nbare_urls = false\n"
-            '[per-file."docs/*.md".reference]\nbare_urls = true\n',
+            "[global.reference]\nurl_unreachable = { bare_urls = false }\n"
+            '[per-file."docs/*.md".reference]\nurl_unreachable = { bare_urls = true }\n',
         )
-        assert effective_reference(config, "a.md").bare_urls is False
-        assert effective_reference(config, "docs/a.md").bare_urls is True
+        assert effective_reference(config, "a.md").url_unreachable.bare_urls is False
+        assert effective_reference(config, "docs/a.md").url_unreachable.bare_urls is True
         with pytest.raises(ConfigError, match="bare_urls must be a boolean"):
-            load(tmp_path, '[global.reference]\nbare_urls = "no"\n')
+            load(tmp_path, '[global.reference]\nurl_unreachable = { bare_urls = "no" }\n')
+        with pytest.raises(ConfigError, match=r"unknown keys \['bare_urls'\]"):
+            load(tmp_path, "[global.reference]\nbare_urls = false\n")
 
     def test_the_same_setting_as_a_sub_table(self, tmp_path):
         config = load(tmp_path, "[global.reference.url_unreachable]\ntimeout_ms = 5000\n")
@@ -260,8 +266,8 @@ class TestRuleKeys:
         docs = effective_reference(config, "docs/a.md").url_unreachable
         other = effective_reference(config, "other.md").url_unreachable
         assert (docs, other) == (
-            UrlUnreachable(True, 5000, ["head", "get"]),
-            UrlUnreachable(False, 5000, ["head", "get"]),
+            UrlUnreachable(True, 5000, ["head", "get"], True),
+            UrlUnreachable(False, 5000, ["head", "get"], True),
         )
 
     def test_a_later_per_file_table_writes_on_the_earlier_one(self, tmp_path):
@@ -271,13 +277,13 @@ class TestRuleKeys:
             '[per-file."docs/keep/*.md".reference]\nurl_unreachable = false\n',
         )
         assert effective_reference(config, "docs/keep/a.md").url_unreachable == UrlUnreachable(
-            False, 5000, ["head", "get"]
+            False, 5000, ["head", "get"], True
         )
         assert effective_reference(config, "docs/other.md").url_unreachable == UrlUnreachable(
-            True, 5000, ["head", "get"]
+            True, 5000, ["head", "get"], True
         )
         assert effective_reference(config, "a.md").url_unreachable == UrlUnreachable(
-            True, 10000, ["head", "get"]
+            True, 10000, ["head", "get"], True
         )
 
     @pytest.mark.parametrize("value", [3, '"forbid"', ["forbid"]])
@@ -292,7 +298,7 @@ class TestRuleKeys:
     def test_an_option_naming_nothing_is_rejected(self, tmp_path):
         with pytest.raises(
             ConfigError,
-            match=r"unknown keys \['timeout'\] \(allowed: enabled, methods, timeout_ms\)",
+            match=r"unknown keys \['timeout'\] \(allowed: bare_urls, enabled, methods, timeout_ms\)",
         ):
             load(tmp_path, "[global.reference]\nurl_unreachable = { timeout = 5000 }\n")
 
@@ -854,10 +860,10 @@ class TestExampleFile:
         assert effective_render(config, "a.md").math_invalid is True
         assert effective_reference(config, "CHANGELOG.md").url_unreachable.enabled is False
         assert effective_reference(config, "a.md").url_unreachable == UrlUnreachable(
-            True, 10000, ["head", "get"]
+            True, 10000, ["head", "get"], True
         )
         assert effective_reference(config, "docs/links/a.md").url_unreachable == UrlUnreachable(
-            True, 30000, ["get"]
+            True, 30000, ["get"], True
         )
         content = effective_content(config, "a.md")
         assert content.forbidden_word == ForbiddenWord(
@@ -2114,9 +2120,9 @@ class TestEffectiveSettings:
             )
         }
         reference = effective_reference(config, "CHANGELOG.md")
-        assert reference.url_unreachable == UrlUnreachable(False, 5, ["head", "get"])
+        assert reference.url_unreachable == UrlUnreachable(False, 5, ["head", "get"], True)
         assert effective_reference(config, "README.md").url_unreachable == UrlUnreachable(
-            True, 10000, ["head", "get"]
+            True, 10000, ["head", "get"], True
         )
 
 

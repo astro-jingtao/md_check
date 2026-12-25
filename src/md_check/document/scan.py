@@ -6,8 +6,8 @@ containers (blockquotes, list items) strip their prefixes, leaf blocks
 tables) map their line spans, and a single inline pass over each prose
 block's content locates code spans, math spans, links, images, and
 autolinks directly — positions by construction, mapped back onto the raw
-lines they came from — and, under ``bare_urls``, the bare URLs GitHub's
-autolink extension turns into links. The scan reproduces the CommonMark
+lines they came from — and the bare URLs GitHub's autolink extension
+turns into links, each flagged as bare. The scan reproduces the CommonMark
 behaviors the rules read: fence and code-span pairing, setext headings, the ``$$``
 block grammar (raw-slice content, blank-line abort), the strict inline
 ``$`` pairing (including its position-zero wraparound quirk), paragraph
@@ -115,6 +115,23 @@ class Image:
 
     alt: str
     line: int
+
+
+@dataclass(frozen=True)
+class Link:
+    """One link target with its 1-based raw position.
+
+    ``href`` is the destination as written (a ``www.`` bare URL carries the
+    ``http://`` GitHub links it with); ``line``/``col`` point at the link's
+    own opener — the ``[``, ``![``, or ``<`` — or at a bare URL's first
+    character; ``bare`` is True for a bare URL GitHub's autolink extension
+    links, False for one the syntax writes as a link.
+    """
+
+    href: str
+    line: int
+    col: int
+    bare: bool = False
 
 
 @dataclass(frozen=True)
@@ -353,7 +370,9 @@ class InlineResult:
         default_factory=list
     )  # (start, end, source, display)
     html_spans: list[tuple[int, int]] = field(default_factory=list)  # raw inline HTML
-    links: list[tuple[str, int]] = field(default_factory=list)  # (href, own-text offset)
+    links: list[tuple[str, int, bool]] = field(
+        default_factory=list
+    )  # (href, own-text offset, bare)
     images: list[tuple[str, int]] = field(default_factory=list)  # (rendered alt, ![ offset)
     text: str = ""
 
@@ -363,8 +382,8 @@ class _InlineWalker:
 
     Rules run positionally, the parser's order: math before escape, then
     escape, backticks, brackets, autolinks, raw HTML, entities, text — and
-    a bare URL where the text would otherwise run on, when ``bare_urls`` is
-    on. Text inside an image's brackets accumulates into the image's alt
+    a bare URL where the text would otherwise run on. Text inside an
+    image's brackets accumulates into the image's alt
     buffer only; text inside links and everything else flows into the
     rendered text, matching what the parser's children carry. Brackets
     that never become a link or an image stay the literal text they are:
@@ -372,13 +391,10 @@ class _InlineWalker:
     close as a link.
     """
 
-    def __init__(
-        self, src: str, defs: dict[str, str], math: DollarMath, bare_urls: bool = True
-    ) -> None:
+    def __init__(self, src: str, defs: dict[str, str], math: DollarMath) -> None:
         self.src = src
         self.defs = defs
         self.math = math
-        self.bare_urls = bare_urls
         self.pos = 0
         self.result = InlineResult()
         self.parts: list[str] = []
@@ -416,7 +432,7 @@ class _InlineWalker:
         the bare URL that begins in it; a ``www.`` or scheme that is no URL
         stays text, one character at a time."""
         nxt = _next_special(self.src, self.pos + 1)
-        url = _BARE_URL_RE.search(self.src, self.pos, nxt) if self.bare_urls else None
+        url = _BARE_URL_RE.search(self.src, self.pos, nxt)
         if url is not None:
             nxt = url.start()
         self._emit(self.src[self.pos : nxt])
@@ -506,7 +522,7 @@ class _InlineWalker:
                 continue
             label = match.group(0)[1:-1]
             href = prefix + label if prefix else label
-            self.result.links.append((href, self.pos))
+            self.result.links.append((href, self.pos, False))
             self._emit(label)
             self.pos = match.end()
             return
@@ -536,7 +552,7 @@ class _InlineWalker:
         if found is None:
             return False
         start, end, href = found
-        self.result.links.append((href, start))
+        self.result.links.append((href, start, True))
         self._emit(self.src[start:end])
         self.pos = end
         return True
@@ -596,7 +612,7 @@ class _InlineWalker:
             if href:
                 # images are link targets too; every link anchors at its
                 # own opener, not at the block's first line
-                self.result.links.append((href, bracket.start))
+                self.result.links.append((href, bracket.start, False))
         for outer in self.pending:  # links cannot nest
             outer.active = False
         self.pos = used
@@ -614,13 +630,11 @@ class _InlineWalker:
         return self.defs.get(key), pos + 1
 
 
-def scan_inline(
-    src: str, defs: dict[str, str], math: DollarMath, bare_urls: bool = True
-) -> InlineResult:
+def scan_inline(src: str, defs: dict[str, str], math: DollarMath) -> InlineResult:
     """Walk one prose unit's content the way the parser's inline pass does;
-    under ``bare_urls`` a bare URL is a link, as GitHub's autolink extension
-    makes one."""
-    return _InlineWalker(src, defs, math, bare_urls).run()
+    a bare URL is a link too, as GitHub's autolink extension makes one, and
+    is flagged as bare."""
+    return _InlineWalker(src, defs, math).run()
 
 
 def _is_hostchar(char: str) -> bool:

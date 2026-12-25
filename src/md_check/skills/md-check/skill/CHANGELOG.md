@@ -2,7 +2,7 @@
 
 ## 2026-12-24
 
-- Added — a bare URL in prose is a link to the reference layer, as GitHub's autolink extension links it (`www.example.com`, `https://…`, `ftp://…`), and `[global.reference] bare_urls = false` leaves only the written syntax. The configuration map's `[global.reference]` row carries the key and the `url-unreachable` fact says what is fetched.
+- Added — a bare URL in prose is a link to the reference layer, as GitHub's autolink extension links it (`www.example.com`, `https://…`, `ftp://…`); `reference.url-unreachable` fetches the http(s) ones under its option `bare_urls` (default `true` — `url_unreachable = { bare_urls = false }` leaves only the written syntax). The configuration map's `[global.reference]` row carries the option and the `url-unreachable` fact says what is fetched.
 
 ## 2026-12-15
 

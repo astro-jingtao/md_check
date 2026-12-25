@@ -409,34 +409,33 @@ sections:
               - spelling: get
                 meaning: an HTTP GET request
 
+          - name: bare_urls
+            kind: bool
+            default: true
+            notes:
+              - >-
+                GitHub's autolink extension makes a bare URL in prose a link
+                — `www.example.com` (linked as `http://www.example.com`),
+                `https://example.com/path`, `ftp://host/` — and under `true`
+                the rule fetches the http(s) ones like a link written out.
+                The boundaries are GitHub's: trailing `?!.,:*_~'"` and an
+                unmatched `)` are not part of the URL, a closing `&entity;`
+                is not either, a host holds no underscore in its last two
+                segments, `www.` is linked only after whitespace, `*`, `_`,
+                `~`, or `(`, and nothing inside an open `[` or `![` is a
+                bare URL.
+            allowed:
+              - spelling: true
+                meaning: a bare URL in prose is fetched like a written link
+              - spelling: false
+                meaning: only the written link syntax is fetched
+
       - name: mailto_invalid
         rule: reference.mailto-invalid
         description: a `mailto:` address that is not `local@domain`
         enabled: true
         check: "on"
         format: —
-
-      - name: bare_urls
-        kind: bool
-        default: true
-        notes:
-          - >-
-            GitHub's autolink extension makes a bare URL in prose a link —
-            `www.example.com` (linked as `http://www.example.com`),
-            `https://example.com/path`, `ftp://host/` — and under this key
-            every reference rule reads it like one written as a link. The
-            boundaries are GitHub's: trailing `?!.,:*_~'"` and an unmatched
-            `)` are not part of the URL, a closing `&entity;` is not either,
-            a host holds no underscore in its last two segments, `www.` is
-            linked only after whitespace, `*`, `_`, `~`, or `(`, and nothing
-            inside an open `[` or `![` is a bare URL. `false` leaves a link
-            only where the syntax says so: `[text](url)`, `![alt](url)`,
-            `<url>`.
-        allowed:
-          - spelling: true
-            meaning: a bare URL is a link
-          - spelling: false
-            meaning: only the explicit link syntax is
 
   - path: content
     title: content rules

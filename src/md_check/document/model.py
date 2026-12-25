@@ -27,6 +27,7 @@ from md_check.document.scan import (
     Image,
     InlineMath,
     InlineResult,
+    Link,
     ParagraphBlock,
     ProseLine,
     ProseUnit,
@@ -162,9 +163,6 @@ class Document:
         The codecs a mark-less file is tried with, in order
         (:func:`decode_document`); the effective content settings produce
         them per file. Ignored when ``text`` is given.
-    bare_urls : bool, optional
-        Whether a bare URL in prose is a link — GitHub's autolink
-        extension; the effective reference settings produce it per file.
     """
 
     def __init__(
@@ -173,13 +171,11 @@ class Document:
         text: str | None = None,
         math: DollarMath | None = None,
         read_encodings: Sequence[str] = DEFAULT_READ_ENCODINGS,
-        bare_urls: bool = True,
     ) -> None:
         """Read one Markdown file and scan it (see the class docstring)."""
         self.path = path
         self.absolute_path = path.resolve()
         self.math = math if math is not None else DollarMath()
-        self.bare_urls = bare_urls
         #: How the file spells its text and whether its bytes decoded
         #: cleanly; text handed in is its own reference — UTF-8, LF, no
         #: mark — and leaves ``data`` None.
@@ -216,16 +212,17 @@ class Document:
         self.fences = scanner.fences
         self.math_blocks = scanner.math_blocks
         self._inline: dict[int, InlineResult] = {
-            id(unit): scan_inline(unit.content, scanner.link_defs, self.math, self.bare_urls)
+            id(unit): scan_inline(unit.content, scanner.link_defs, self.math)
             for unit in scanner.units
         }
         self._headings = self._build_headings()
         self._prose = self._build_prose()
-        self._links = [
-            (href, self._unit_position(unit, offset)[0] + 1)
-            for unit in scanner.units
-            for href, offset in self._inline[id(unit)].links
-        ]
+        links: list[Link] = []
+        for unit in scanner.units:
+            for href, offset, bare in self._inline[id(unit)].links:
+                line, col = self._unit_position(unit, offset)
+                links.append(Link(href, line + 1, col + 1, bare))
+        self._links = links
         self._images = [
             Image(alt, self._unit_position(unit, offset)[0] + 1)
             for unit in scanner.units
@@ -536,14 +533,17 @@ def latex_delimiter_positions(doc: Document) -> list[tuple[int, int, str]]:
     return positions
 
 
-def iter_links(doc: Document) -> Iterator[tuple[str, int]]:
-    """Yield (href, line) for every link and image target in the document.
+def iter_links(doc: Document) -> Iterator[Link]:
+    """Yield every link and image target in the document, each a
+    :class:`Link` with its 1-based position.
 
     ``href`` is the destination as written (backslash escapes resolved,
     percent-escapes left to the reader — the reference layer decodes
-    them exactly as GitHub does); ``line`` is the 1-based line of the
-    link's own opener — the ``[``, ``![``, or ``<`` — not the first line
-    of the block it sits in."""
+    them exactly as GitHub does); ``line``/``col`` are those of the
+    link's own opener — the ``[``, ``![``, or ``<`` — not of the first
+    line of the block it sits in; ``bare`` marks a bare URL GitHub's
+    autolink extension links, which ``url_unreachable.bare_urls`` decides
+    whether a rule reads."""
     yield from doc._links
 
 

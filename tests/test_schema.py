@@ -392,8 +392,15 @@ class TestGeneratedEntries:
         assert '- **`latex_delimiters_syntax`**\n  - default: `"plain"`\n' in entry
         reference = render_keys("reference")
         assert (
-            '  - default: `{ enabled = true, timeout_ms = 10000, methods = ["head", "get"] }`'
-            in reference
+            '  - default: `{ enabled = true, timeout_ms = 10000, methods = ["head", "get"], '
+            "bare_urls = true }`" in reference
+        )
+        assert (
+            "    - **`bare_urls`**\n"
+            "      - default: `true`\n"
+            "      - allowed values\n"
+            "        - `true` — a bare URL in prose is fetched like a written link\n"
+            "        - `false` — only the written link syntax is fetched\n" in reference
         )
         assert (
             "    - **`timeout_ms`**\n"
