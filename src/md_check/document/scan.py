@@ -111,10 +111,12 @@ class InlineMath:
 
 @dataclass(frozen=True)
 class Image:
-    """One image with its rendered alt text and 1-based line of its ``![``."""
+    """One image with its rendered alt text and the 1-based raw position of
+    its ``![``."""
 
     alt: str
     line: int
+    col: int
 
 
 @dataclass(frozen=True)

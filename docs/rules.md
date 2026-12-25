@@ -192,7 +192,7 @@ Flags a project-relative link or image target that does not resolve on the files
 See the [details](missing-page.md) and the ![screenshot](img/shot.png).
 ````
 
-Reported as: `doc.md:1: error: reference.link-missing: link target does not exist: missing-page.md`.
+Reported as: `doc.md:1:9: error: reference.link-missing: link target does not exist: missing-page.md` — the column is the link's own opener's (the `[`, `![`, or `<`; a bare URL's first character), as every reference finding's is.
 
 ### `reference.anchor-missing` — built-in
 
@@ -204,7 +204,7 @@ Flags a fragment (`#anchor`) that is not an anchor of its target document — sa
 Jump to [installation](#install).
 ````
 
-Reported as: `doc.md:3: warn: reference.anchor-missing: anchor '#install' not found in doc.md`. markdownlint's MD051 covers same-file fragments too, so one defect can surface twice; disable either rule via `[global.lint] ignore` if the duplication bothers you. MD051 is exact by default (the browser's own fragment lookup is case-sensitive, so the lowercase slug is the portable spelling; its `ignore_case` option relaxes that), so a mixed-case fragment passes md-check and still shows up as MD051 — keep the lowercase slug when both tools are on.
+Reported as: `doc.md:3:9: warn: reference.anchor-missing: anchor '#install' not found in doc.md`. markdownlint's MD051 covers same-file fragments too, so one defect can surface twice; disable either rule via `[global.lint] ignore` if the duplication bothers you. MD051 is exact by default (the browser's own fragment lookup is case-sensitive, so the lowercase slug is the portable spelling; its `ignore_case` option relaxes that), so a mixed-case fragment passes md-check and still shows up as MD051 — keep the lowercase slug when both tools are on.
 
 ### `reference.slug-collision` — built-in
 
@@ -226,7 +226,7 @@ Flags a link path segment that differs from the real filesystem entry only by le
 See the [guide](Docs/guide.md) — the directory is really `docs/`.
 ````
 
-Reported as: `doc.md:1: warn: reference.path-case-mismatch: path segment case mismatch: wrote 'Docs', actual 'docs' …`.
+Reported as: `doc.md:1:9: warn: reference.path-case-mismatch: path segment case mismatch: wrote 'Docs', actual 'docs' …`.
 
 ### `reference.url-unreachable` — httpx
 
@@ -236,7 +236,7 @@ Checks every `http(s)` link for reachability with the configured methods in orde
 The [release notes](https://example.invalid/gone) moved.
 ````
 
-Reported as: `doc.md:1: warn: reference.url-unreachable: URL check failed (ConnectError): https://example.invalid/gone` — a host that answers 400 or more reads `URL unreachable (HTTP 404): https://…` instead. Every link is checked — `[text](https://…)`, `![alt](https://…)`, `<https://…>` autolinks, and a bare URL in prose, which GitHub's autolink extension links (`www.example.com` as `http://www.example.com`; the rule's option `bare_urls = false` leaves the written syntax alone). Configure with `[global.reference] url_unreachable = false`, or with its options — `url_unreachable = { timeout_ms = 10000, methods = ["head", "get"], bare_urls = true }` — globally or per glob.
+Reported as: `doc.md:1:5: warn: reference.url-unreachable: URL check failed (ConnectError): https://example.invalid/gone` — a host that answers 400 or more reads `URL unreachable (HTTP 404): https://…` instead. Every link is checked — `[text](https://…)`, `![alt](https://…)`, `<https://…>` autolinks, and a bare URL in prose, which GitHub's autolink extension links (`www.example.com` as `http://www.example.com`; the rule's option `bare_urls = false` leaves the written syntax alone). Configure with `[global.reference] url_unreachable = false`, or with its options — `url_unreachable = { timeout_ms = 10000, methods = ["head", "get"], bare_urls = true }` — globally or per glob.
 
 ### `reference.mailto-invalid` — built-in
 
@@ -246,7 +246,7 @@ Flags a `mailto:` link whose address is not `local@domain` — no whitespace, ex
 Write to [us](mailto:support@example.com) or [broken](mailto:no-at-sign.example.com).
 ````
 
-Reported as: `doc.md:1: warn: reference.mailto-invalid: invalid mailto address: mailto:no-at-sign.example.com`.
+Reported as: `doc.md:1:46: warn: reference.mailto-invalid: invalid mailto address: mailto:no-at-sign.example.com`.
 
 ## markdownlint layer
 
@@ -506,10 +506,10 @@ image_alt_short = { min_length = 10 }
 ```
 
 ````markdown
-![x](panel.png)
+See ![x](panel.png) for the layout.
 ````
 
-Reported as: `doc.md:1: warn: content.image-alt-short: image alt text too short (1 < 10): 'x'`.
+Reported as: `doc.md:1:5: warn: content.image-alt-short: image alt text too short (1 < 10): 'x'` — at the image's own `![`.
 
 ### `content.encoding-mismatch` — built-in
 

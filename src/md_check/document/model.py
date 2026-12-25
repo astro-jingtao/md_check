@@ -220,21 +220,15 @@ class Document:
         links: list[Link] = []
         for unit in scanner.units:
             for href, offset, bare in self._inline[id(unit)].links:
-                line, col = self._unit_position(unit, offset)
-                links.append(Link(href, line + 1, col + 1, bare))
+                links.append(Link(href, *self._position(unit, offset), bare))
         self._links = links
         self._images = [
-            Image(alt, self._unit_position(unit, offset)[0] + 1)
+            Image(alt, *self._position(unit, offset))
             for unit in scanner.units
             for alt, offset in self._inline[id(unit)].images
         ]
         self._inline_math = [
-            InlineMath(
-                source,
-                self._unit_position(unit, start)[0] + 1,
-                self._unit_position(unit, start)[1] + 1,
-                display,
-            )
+            InlineMath(source, *self._position(unit, start), display)
             for unit in scanner.units
             for start, _, source, display in self._inline[id(unit)].math
         ]
@@ -382,6 +376,12 @@ class Document:
         index = bisect_right(unit.starts, offset) - 1
         raw_line, base, colmap = unit.lines[index]
         return raw_line, unit_column(offset - unit.starts[index], base, colmap)
+
+    def _position(self, unit: ProseUnit, offset: int) -> tuple[int, int]:
+        """The 1-based (line, column) of a content offset — the form the
+        located records carry."""
+        line, col = self._unit_position(unit, offset)
+        return line + 1, col + 1
 
     def _map_span(
         self, unit: ProseUnit, start: int, end: int, out: dict[int, list[tuple[int, int]]]

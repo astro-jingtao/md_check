@@ -17,6 +17,7 @@ import httpx
 
 from md_check.config import effective_reference
 from md_check.document.model import Document, iter_links
+from md_check.document.scan import Link
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
 
@@ -57,10 +58,10 @@ def _check_group(
 ) -> list[Finding]:
     """Check the http/https links of one settings group for reachability;
     ``bare_urls`` decides whether a bare URL in prose is one of them."""
-    occurrences: dict[str, list[tuple[Document, int]]] = {}
+    occurrences: dict[str, list[tuple[Document, Link]]] = {}
     for doc in docs:
-        for href, line in _iter_urls(doc, bare_urls):
-            occurrences.setdefault(href, []).append((doc, line))
+        for link in _iter_urls(doc, bare_urls):
+            occurrences.setdefault(link.href, []).append((doc, link))
     if not occurrences:
         return []
 
@@ -79,11 +80,12 @@ def _check_group(
                 cache[url] = {**verdict, "checked": now}
                 dirty = True
             if not verdict.get("ok"):
-                for doc, line in places:
+                for doc, link in places:
                     findings.append(
                         Finding(
                             file=str(doc.path),
-                            line=line,
+                            line=link.line,
+                            col=link.col,
                             severity=Severity.WARN,
                             rule=RULE_URL_UNREACHABLE,
                             message=f"URL {verdict.get('reason') or 'unreachable'}: {url}",
@@ -94,15 +96,14 @@ def _check_group(
     return findings
 
 
-def _iter_urls(doc: Document, bare_urls: bool) -> Iterator[tuple[str, int]]:
-    """Yield (url, line) for http/https links in one document: the written
-    syntax always, a bare URL in prose under ``bare_urls``."""
+def _iter_urls(doc: Document, bare_urls: bool) -> Iterator[Link]:
+    """Yield the http/https links of one document: the written syntax
+    always, a bare URL in prose under ``bare_urls``."""
     for link in iter_links(doc):
         if link.bare and not bare_urls:
             continue
-        split = urlsplit(link.href)
-        if split.scheme in ("http", "https"):
-            yield link.href, link.line
+        if urlsplit(link.href).scheme in ("http", "https"):
+            yield link
 
 
 def _check_url(url: str, client: httpx.Client, methods: list[str]) -> dict:

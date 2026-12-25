@@ -302,6 +302,12 @@ class TestAltLength:
         cfg = {"image_alt_short": {"min_length": 0}}
         assert check(tmp_path, "![x](y.png)\n", cfg) == []
 
+    def test_the_finding_points_at_the_images_own_opener(self, tmp_path):
+        cfg = {"image_alt_short": {"min_length": 5}}
+        text = "see ![ab](x.png) here\n"
+        findings = check_findings(tmp_path, text, cfg)
+        assert [(f.line, f.col) for f in findings] == [(1, text.index("![") + 1)]
+
 
 class TestMisplacedDirective:
     def test_on_by_default_with_position(self, tmp_path):

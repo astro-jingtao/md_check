@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from md_check.config import Config, effective_reference
+from md_check.document.scan import Link
 from md_check.providers import reference
 from md_check.providers.url_check import _iter_urls
 from tests.conftest import make_context, write_doc
@@ -140,7 +141,7 @@ class TestAnchors:
         context.notify = messages.append
         assert reference.check_documents([doc], context) == []
         assert messages == [
-            f"warning: {doc.path}:1: cannot parse {tmp_path / 'legacy.md'} for anchor "
+            f"warning: {doc.path}:1:1: cannot parse {tmp_path / 'legacy.md'} for anchor "
             "verification of '#setup'"
         ]
 
@@ -168,17 +169,43 @@ class TestMailto:
 
 class TestBareUrlsReachTheUrlCheck:
     def test_url_check_reads_bare_urls_like_links(self, tmp_path):
-        doc = write_doc(
-            tmp_path, "a.md", "See www.example.com, [x](https://e.org/x), ftp://f.net.\n"
-        )
+        text = "See www.example.com, [x](https://e.org/x), ftp://f.net.\n"
+        doc = write_doc(tmp_path, "a.md", text)
         assert list(_iter_urls(doc, True)) == [
-            ("http://www.example.com", 1),
-            ("https://e.org/x", 1),
+            Link("http://www.example.com", 1, text.index("www.") + 1, True),
+            Link("https://e.org/x", 1, text.index("[x]") + 1),
         ]
 
     def test_bare_urls_off_leaves_the_written_syntax(self, tmp_path):
-        doc = write_doc(tmp_path, "a.md", "www.example.com [x](https://e.org/x)\n")
+        text = "www.example.com [x](https://e.org/x)\n"
+        doc = write_doc(tmp_path, "a.md", text)
         settings = effective_reference(
             Config(reference={"url_unreachable": {"bare_urls": False}}), "a.md"
         )
-        assert list(_iter_urls(doc, settings.url_unreachable.bare_urls)) == [("https://e.org/x", 1)]
+        assert list(_iter_urls(doc, settings.url_unreachable.bare_urls)) == [
+            Link("https://e.org/x", 1, text.index("[x]") + 1)
+        ]
+
+
+class TestFindingColumns:
+    def test_every_link_finding_carries_the_column_of_its_opener(self, tmp_path):
+        # A link's finding points at the link's own opener — the `[`, `![`,
+        # `<`, or a bare URL's first character — not at the line's start.
+        text = (
+            "see [gone](nope.md) and ![pic](nope.png), "
+            "[a](facts.md), [b](other.md#nope), [m](mailto:nope), <mailto:nope>\n"
+        )
+        write_doc(tmp_path, "Facts.md", "# Facts\n")
+        write_doc(tmp_path, "other.md", "# Other\n")
+        doc = write_doc(tmp_path, "main.md", text)
+        findings = reference.check_documents([doc], make_context(tmp_path, documents=[doc]))
+        assert sorted((f.rule, f.col) for f in findings) == sorted(
+            [
+                ("reference.link-missing", text.index("[gone]") + 1),
+                ("reference.link-missing", text.index("![pic]") + 1),
+                ("reference.path-case-mismatch", text.index("[a]") + 1),
+                ("reference.anchor-missing", text.index("[b]") + 1),
+                ("reference.mailto-invalid", text.index("[m]") + 1),
+                ("reference.mailto-invalid", text.index("<mailto:nope>") + 1),
+            ]
+        )

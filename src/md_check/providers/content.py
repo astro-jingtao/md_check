@@ -574,6 +574,7 @@ def _check_alt_length(doc: Document, content: ContentSettings) -> list[Finding]:
                 Finding(
                     file=str(doc.path),
                     line=image.line,
+                    col=image.col,
                     severity=Severity.WARN,
                     rule=RULE_ALT_SHORT,
                     message=(

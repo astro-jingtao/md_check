@@ -1512,12 +1512,9 @@ class TestBareUrlReachability:
     def test_bare_urls_are_fetched_with_their_github_hrefs(
         self, monkeypatch, runtime_cache, tmp_path, capsys
     ):
+        text = "Gone: https://example.invalid/a and www.example.invalid/b.\n"
         doc = tmp_path / "doc.md"
-        doc.write_text(
-            "Gone: https://example.invalid/a and www.example.invalid/b.\n",
-            encoding="utf-8",
-            newline="\n",
-        )
+        doc.write_text(text, encoding="utf-8", newline="\n")
         config = tmp_path / "config.toml"
         config.write_text(
             "[global.markdownlint]\nMD034 = false\n"
@@ -1533,6 +1530,11 @@ class TestBareUrlReachability:
         assert [verdict.rsplit(": ", 1)[1] for verdict in verdicts] == [
             "https://example.invalid/a",
             "http://www.example.invalid/b",
+        ]
+        # Each finding points at its own URL's first character, column included.
+        assert [verdict.split(": warn: ")[0].rsplit(":", 1)[1] for verdict in verdicts] == [
+            str(text.index("https://") + 1),
+            str(text.index("www.") + 1),
         ]
 
 

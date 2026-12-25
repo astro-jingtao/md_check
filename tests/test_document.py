@@ -96,7 +96,9 @@ class TestHeadingsAndAnchors:
 
     def test_image_alt_and_failed_images_keep_their_brackets(self, tmp_path):
         doc = write_doc(tmp_path, "a.md", "![alt [x] y](img.png)\n")
-        assert [(image.alt, image.line) for image in doc.iter_images()] == [("alt [x] y", 1)]
+        assert [(image.alt, image.line, image.col) for image in doc.iter_images()] == [
+            ("alt [x] y", 1, 1)
+        ]
         # No destination: the image is literal text, opener and alt included;
         # brackets that never close keep theirs as well, closer omitted. A
         # nested image that succeeds contributes its opener's place to
@@ -546,6 +548,12 @@ class TestIterLinks:
             "first line\nsecond line\nthird [x](other.md) and\n![alt](img.png)\n",
         )
         assert list(iter_links(doc)) == [Link("other.md", 3, 7), Link("img.png", 4, 1)]
+
+    def test_images_report_their_own_line_and_column(self, tmp_path):
+        doc = write_doc(tmp_path, "a.md", "see ![alt](img.png) here\n")
+        assert [(image.alt, image.line, image.col) for image in doc.iter_images()] == [
+            ("alt", 1, 5)
+        ]
 
     def test_positions_match_a_naive_line_walk(self, tmp_path):
         # The scan locates a content offset by binary search over line

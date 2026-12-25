@@ -23,6 +23,7 @@ from md_check.config import (
     effective_render,
 )
 from md_check.document.model import Document, href_to_pure_posix, iter_links
+from md_check.document.scan import Link
 from md_check.finding import Finding, Severity
 from md_check.providers.base import CheckContext
 
@@ -47,7 +48,7 @@ def check_documents(docs: list[Document], context: CheckContext) -> list[Finding
             findings.extend(_check_slug_collisions(doc))
         resolver = _LinkResolver(doc, index, context.config, context.notify, reference)
         for link in iter_links(doc):
-            findings.extend(resolver.check(link.href, link.line))
+            findings.extend(resolver.check(link))
     return findings
 
 
@@ -115,39 +116,40 @@ class _LinkResolver:
         self.reference = reference
         self.parsed: dict[Path, Document] = {}
 
-    def check(self, href: str, line: int) -> list[Finding]:
-        """Classify one href and run the checks that apply to it."""
-        split = urlsplit(href)
+    def check(self, link: Link) -> list[Finding]:
+        """Classify one link's href and run the checks that apply to it."""
+        split = urlsplit(link.href)
         if split.scheme in ("http", "https"):
             return []  # the URL reachability provider owns these
         if split.scheme == "mailto":
-            return self._mailto(href, line)
+            return self._mailto(link)
         if split.scheme and len(split.scheme) > 1:
             return []  # unknown scheme (ftp:, vscode:, ...) — not verifiable here
-        return self._local(href, line)
+        return self._local(link)
 
-    def _mailto(self, href: str, line: int) -> list[Finding]:
+    def _mailto(self, link: Link) -> list[Finding]:
         """Format-check a mailto link."""
-        if not self.reference.mailto_invalid or _MAILTO_RE.match(href):
+        if not self.reference.mailto_invalid or _MAILTO_RE.match(link.href):
             return []
         return [
             _finding(
                 self.doc,
-                line,
+                link,
                 Severity.WARN,
                 RULE_MAILTO,
-                f"invalid mailto address: {href}",
+                f"invalid mailto address: {link.href}",
             )
         ]
 
-    def _local(self, href: str, line: int) -> list[Finding]:
+    def _local(self, link: Link) -> list[Finding]:
         """Resolve a project-local target and verify its anchor."""
+        href = link.href
         target, _, fragment = href.partition("#")
         doc = self.doc
         if not target:
             # Page-internal fragment; empty fragment ('#' or '') anchors nowhere.
             if fragment and self.reference.anchor_missing:
-                return self._check_anchor(fragment, doc, line)
+                return self._check_anchor(fragment, doc, link)
             return []
 
         resolved, mismatches = _resolve_case_sensitive(doc.base_dir, href_to_pure_posix(target))
@@ -157,7 +159,7 @@ class _LinkResolver:
             return [
                 _finding(
                     doc,
-                    line,
+                    link,
                     Severity.ERROR,
                     RULE_LINK_MISSING,
                     f"link target does not exist: {href}",
@@ -167,7 +169,7 @@ class _LinkResolver:
             [
                 _finding(
                     doc,
-                    line,
+                    link,
                     Severity.WARN,
                     RULE_PATH_CASE,
                     f"path segment case mismatch: wrote '{written}', actual '{actual}' "
@@ -189,15 +191,15 @@ class _LinkResolver:
         ):
             target_doc = self._document_for(resolved)
             if target_doc is not None:
-                findings.extend(self._check_anchor(fragment, target_doc, line))
+                findings.extend(self._check_anchor(fragment, target_doc, link))
             else:
                 self.notify(
-                    f"warning: {doc.path}:{line}: cannot parse {resolved} for anchor "
-                    f"verification of '#{fragment}'"
+                    f"warning: {doc.path}:{link.line}:{link.col}: cannot parse {resolved} "
+                    f"for anchor verification of '#{fragment}'"
                 )
         return findings
 
-    def _check_anchor(self, fragment: str, target_doc: Document, line: int) -> list[Finding]:
+    def _check_anchor(self, fragment: str, target_doc: Document, link: Link) -> list[Finding]:
         """Verify a fragment against the target document's GitHub anchors.
 
         A GitHub page percent-decodes the fragment and matches it against
@@ -210,7 +212,7 @@ class _LinkResolver:
         return [
             _finding(
                 self.doc,
-                line,
+                link,
                 Severity.WARN,
                 RULE_ANCHOR_MISSING,
                 f"anchor '#{fragment}' not found in {target_doc.path}",
@@ -268,6 +270,13 @@ def _resolve_case_sensitive(
     return current, mismatches
 
 
-def _finding(doc: Document, line: int, severity: Severity, rule: str, message: str) -> Finding:
-    """Assemble a finding anchored to a document line."""
-    return Finding(file=str(doc.path), line=line, severity=severity, rule=rule, message=message)
+def _finding(doc: Document, link: Link, severity: Severity, rule: str, message: str) -> Finding:
+    """Assemble a finding anchored to a link's own opener."""
+    return Finding(
+        file=str(doc.path),
+        line=link.line,
+        col=link.col,
+        severity=severity,
+        rule=rule,
+        message=message,
+    )
