@@ -46,8 +46,8 @@ def per_file_markdownlint(tables: dict[str, dict]) -> dict[str, PerFileRules]:
     }
 
 
-GLOBAL = "global.markdownlint"
-DOCS = 'per-file."docs/*.md".markdownlint'
+GLOBAL = "[global.markdownlint]"
+DOCS = '[per-file."docs/*.md".markdownlint]'
 
 
 def on_rules(group) -> dict[str, object]:
@@ -498,7 +498,7 @@ class TestConfigGroups:
         config.per_file = per_file_markdownlint({"*a.md": {"MD013": {"line_length": 30}}})
         (group,) = _config_groups([doc], make_context(tmp_path, config=config), fix=False)
         assert group.options_while_off == [
-            OptionsWhileOff("MD013", 'per-file."*a.md".markdownlint', GLOBAL, "MD013 = false")
+            OptionsWhileOff("MD013", '[per-file."*a.md".markdownlint]', GLOBAL, "MD013 = false")
         ]
 
     def test_the_extends_files_are_read_once_per_context(self, tmp_path, monkeypatch):
@@ -526,7 +526,9 @@ class TestConfigGroups:
         config.per_file = per_file_markdownlint({"*.md": {"extends": []}})
         assert _resolve_layers(config, {}) == {
             GLOBAL: [MarkdownlintLayer(GLOBAL, {"MD013": {"line_length": 44}})],
-            'per-file."*.md".markdownlint': [MarkdownlintLayer('per-file."*.md".markdownlint', {})],
+            '[per-file."*.md".markdownlint]': [
+                MarkdownlintLayer('[per-file."*.md".markdownlint]', {})
+            ],
         }
 
 
@@ -535,8 +537,8 @@ class TestFileLayers:
     list key: a ``[per-file]`` table's plain list replaces the files the
     earlier tables extended, its extend form keeps them."""
 
-    GLOBAL = "global.markdownlint"
-    DOCS = 'per-file."docs/*.md".markdownlint'
+    GLOBAL = "[global.markdownlint]"
+    DOCS = '[per-file."docs/*.md".markdownlint]'
     RESOLVED = {
         GLOBAL: [
             MarkdownlintLayer("A.jsonc", {"MD013": {"line_length": 70}}),
@@ -601,7 +603,7 @@ class TestFileLayers:
         # A later table's extend form keeps an earlier table's files; each
         # table's own files are read before its own entries.
         other = "docs/manual/*.md"
-        other_name = f'per-file."{other}".markdownlint'
+        other_name = f'[per-file."{other}".markdownlint]'
         config = self.config({"extends": {"add": ["D.jsonc"]}, "MD041": False})
         config.per_file[other] = PerFileRules(
             markdownlint=MarkdownlintOverrides(config={"extends": {"add": ["M.jsonc"]}})
@@ -734,5 +736,5 @@ class TestDiscoveredConfigs:
         )
         assert len(warnings) == 1
         assert str(config) in warnings[0]
-        assert "global.markdownlint" in warnings[0]
-        assert 'per-file."<glob>".markdownlint' in warnings[0]
+        assert "[global.markdownlint]" in warnings[0]
+        assert '[per-file."<glob>".markdownlint]' in warnings[0]

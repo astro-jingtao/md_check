@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-25
+
+- Changed — a configuration error or warning names its place as the file writes it: the table's header, then the key under it — `[global.lint].ignore: 'MD013' is listed more than once`, `[global.markdownlint]: MD013 is given options but stays off — [per-file."docs/*.md".markdownlint] turns it off (…)`, `[format]: unknown keys […]` — where it named a dotted path from the file's root (`global.lint.ignore: …`). The configuration map's `[global.markdownlint]` row's hint and two facts say so.
+
 ## 2026-12-24
 
 - Added — a bare URL in prose is a link to the reference layer, as GitHub's autolink extension links it (`www.example.com`, `https://…`, `ftp://…`); `reference.url-unreachable` fetches the http(s) ones under its option `bare_urls` (default `true` — `url_unreachable = { bare_urls = false }` leaves only the written syntax). The configuration map's `[global.reference]` row carries the option and the `url-unreachable` fact says what is fetched.

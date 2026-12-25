@@ -893,8 +893,8 @@ sections:
           - >-
             A reference nothing answers — no file at the path, no installed
             package — stops the run before any rule runs, as a configuration
-            error naming the entry: `global.markdownlint.customRules[0]: no
-            module at /path/nope.mjs`.
+            error naming the entry: `[global.markdownlint].customRules[0]:
+            no module at /path/nope.mjs`.
         allowed:
           - spelling: '["<module>", …]'
             meaning: >-

@@ -227,7 +227,7 @@ class TestRuleKeys:
             'frontmatter_dialect = { expected = "yaml" }\n',
         )
         assert config.warnings == [
-            "warning: global.content.read_frontmatter_dialects: 'yaml' is listed more than once"
+            "warning: [global.content].read_frontmatter_dialects: 'yaml' is listed more than once"
         ]
         assert effective_content(config, "docs/a.md").read_frontmatter_dialects == [
             "yaml",
@@ -237,8 +237,8 @@ class TestRuleKeys:
         assert own_options_while_off(config, "docs/a.md") == [
             OptionsWhileOff(
                 "frontmatter_dialect",
-                'per-file."docs/*.md".content',
-                "global.content",
+                '[per-file."docs/*.md".content]',
+                "[global.content]",
                 "frontmatter_dialect = false",
             )
         ]
@@ -329,7 +329,7 @@ class TestRuleKeys:
             load(tmp_path, "[global.reference]\nurl_unreachable = { methods = ['post'] }\n")
         with pytest.raises(ConfigError, match=r"image_alt_short\.min_length must be >= 0"):
             load(tmp_path, "[global.content]\nimage_alt_short = { min_length = -1 }\n")
-        with pytest.raises(ConfigError, match=r"per-file.\"x\.md\"\.content\.image_alt_short"):
+        with pytest.raises(ConfigError, match=r"\[per-file\.\"x\.md\"\.content\]\.image_alt_short"):
             load(tmp_path, '[per-file."x.md".content]\nimage_alt_short = { min_length = -1 }\n')
 
 
@@ -560,7 +560,7 @@ class TestFormatSection:
         assert load(tmp_path, "[format]\nmax_rounds = 1\n").format.max_rounds == 1
 
     def test_unknown_key_is_rejected(self, tmp_path):
-        with pytest.raises(ConfigError, match=r"format: unknown keys"):
+        with pytest.raises(ConfigError, match=r"\[format\]: unknown keys"):
             load(tmp_path, "[format]\nreformat = true\n")
 
     def test_unknown_layer_prefix_is_rejected(self, tmp_path):
@@ -772,7 +772,7 @@ class TestLintSelection:
         with pytest.raises(ConfigError, match=r"select cannot combine \"all\"") as excinfo:
             effective_lint(config, "docs/a.md")
         message = str(excinfo.value)
-        assert 'global.lint, per-file."docs/*.md".lint write it' in message
+        assert '[global.lint], [per-file."docs/*.md".lint] write it' in message
         assert "a list written plain replaces the earlier one, { add = […] } extends it" in message
 
     def test_the_extend_form_is_read_like_the_plain_list(self, tmp_path):
@@ -840,7 +840,7 @@ class TestLintSelection:
             load(tmp_path, '[per-file."x.md".lint]\nenabled = false\n')
 
     def test_old_markdownlint_spellings_are_plain_unknown_keys(self, tmp_path):
-        with pytest.raises(ConfigError, match=r"global\.lint: unknown keys \['markdownlint'\]"):
+        with pytest.raises(ConfigError, match=r"\[global\.lint\]: unknown keys \['markdownlint'\]"):
             load(tmp_path, "[global.lint.markdownlint]\nMD013 = false\n")
         for where in ("global.markdownlint", 'per-file."x.md".markdownlint'):
             with pytest.raises(ConfigError, match="reserved by md-check") as excinfo:
@@ -921,7 +921,7 @@ class TestInvalidValues:
             ("[global.reference]\nurl_unreachable = 3\n", "must be true, false, or a table"),
             ("[nosuch]\nx = 1\n", "unknown config sections"),
             ("[severity]\nx = 1\n", "unknown config sections"),
-            ("[global.nosuch]\nx = 1\n", "global: unknown sections"),
+            ("[global.nosuch]\nx = 1\n", "[global]: unknown sections"),
             ("[global.reference.url_unreachable]\nmethods = []\n", "must not be empty"),
             ('[global.reference.url_unreachable]\nmethods = ["post"]\n', "unknown methods"),
             ('[global.content.required_title]\nheadings = "Usage"\n', "array of tables"),
@@ -998,7 +998,7 @@ class TestInvalidValues:
             ('[per-file."x.md".lint]\nignor = ["MD013"]\n', "unknown keys"),
             (
                 '[per-file."x.md"]\nmarkdownlint = "MD040"\n',
-                'per-file."x.md".markdownlint must be a table',
+                '[per-file."x.md"].markdownlint must be a table',
             ),
             ('[per-file."x.md".markdownlint]\nMD013 = 1979-05-27\n', "representable in JSON"),
             (
@@ -1103,7 +1103,7 @@ class TestInvalidValues:
             load(tmp_path, '[global.content]\nforbiden_word = { ban = ["x"] }\n')
         message = str(excinfo.value)
         allowed = ", ".join(sorted(key.name for key in schema.SECTIONS["content"].keys))
-        assert f"global.content: unknown keys ['forbiden_word'] (allowed: {allowed})" in message
+        assert f"[global.content]: unknown keys ['forbiden_word'] (allowed: {allowed})" in message
 
     @pytest.mark.parametrize(
         ("toml_text", "fragment"),
@@ -1129,7 +1129,7 @@ class TestInvalidValues:
             ),
             (
                 "[global.refernce]\nlink_missing = false\n",
-                "global: unknown sections ['refernce'] "
+                "[global]: unknown sections ['refernce'] "
                 "(allowed: content, files, lint, markdownlint, reference, render) "
                 "— did you mean reference?",
             ),
@@ -1199,7 +1199,7 @@ class TestRuleNames:
             ),
             (
                 '[per-file."x.md".lint.severity]\n"reference.nope" = "warn"\n',
-                "per-file.\"x.md\".lint.severity: 'reference.nope' names no reference rule",
+                "[per-file.\"x.md\".lint].severity: 'reference.nope' names no reference rule",
             ),
             (
                 '[global.lint.severity]\n"content.forbbidden-word" = "error"\n',
@@ -1298,7 +1298,7 @@ class TestRuleNames:
         # An alias next to its rule id in one table is the same rule twice.
         config = load(tmp_path, '[global.lint.severity]\nline-length = "error"\n"MD013" = "warn"\n')
         assert config.warnings == [
-            "warning: global.lint.severity: 'MD013' sets markdownlint.MD013 again "
+            "warning: [global.lint].severity: 'MD013' sets markdownlint.MD013 again "
             "(already set by 'line-length') — the later entry wins"
         ]
         assert config.lint["severity"] == {"markdownlint.MD013": "warn"}
@@ -1338,7 +1338,7 @@ class TestRuleNames:
             '"MD009" = "info"\n',
         )
         assert config.warnings == [
-            "warning: global.lint.severity: 'markdownlint.whitespace' sets tag whitespace again "
+            "warning: [global.lint].severity: 'markdownlint.whitespace' sets tag whitespace again "
             "(already set by 'whitespace') — the later entry wins"
         ]
         levels = config.lint["severity"]
@@ -1348,7 +1348,7 @@ class TestRuleNames:
             tmp_path, '[global.lint]\nignore = ["whitespace", "markdownlint.whitespace"]\n'
         )
         assert config.warnings == [
-            "warning: global.lint.ignore: 'markdownlint.whitespace' duplicates 'whitespace' "
+            "warning: [global.lint].ignore: 'markdownlint.whitespace' duplicates 'whitespace' "
             "(both name markdownlint tag whitespace)"
         ]
         # A tag next to a rule inside it is intentional layering and does not warn.
@@ -1443,26 +1443,26 @@ class TestRuleNames:
             config = load(tmp_path, base + f'[global.lint]\nignore = ["{pattern}"]\n')
             verify_rule_patterns(config, loaded)
         for written, where, pattern in (
-            ('[global.lint]\nignore = ["banan"]\n', "global.lint.ignore", "banan"),
+            ('[global.lint]\nignore = ["banan"]\n', "[global.lint].ignore", "banan"),
             (
                 '[global.lint]\nselect = ["markdownlint.banan"]\n',
-                "global.lint.select",
+                "[global.lint].select",
                 "markdownlint.banan",
             ),
             (
                 '[global.lint.severity]\n"banan" = "error"\n',
-                "global.lint.severity",
+                "[global.lint].severity",
                 "markdownlint.banan",
             ),
-            ('[format]\nnot_format = ["banan"]\n', "format.not_format", "banan"),
+            ('[format]\nnot_format = ["banan"]\n', "[format].not_format", "banan"),
             (
                 '[per-file."docs/*.md".lint]\nignore = { add = ["banan"] }\n',
-                'per-file."docs/*.md".lint.ignore',
+                '[per-file."docs/*.md".lint].ignore',
                 "banan",
             ),
             (
                 '[global.lint]\nignore = ["forbbidden-word"]\n',
-                "global.lint.ignore",
+                "[global.lint].ignore",
                 "forbbidden-word",
             ),
         ):
@@ -1475,7 +1475,7 @@ class TestRuleNames:
         # A misspelled custom rule's name names the custom rule.
         config = load(tmp_path, base + '[global.lint]\nignore = ["banan"]\n')
         with pytest.raises(
-            ConfigError, match=r"global\.lint\.ignore: 'banan' .* — did you mean banana\?"
+            ConfigError, match=r"\[global\.lint\]\.ignore: 'banan' .* — did you mean banana\?"
         ):
             verify_rule_patterns(config, loaded)
 
@@ -1570,9 +1570,11 @@ class TestMarkdownlintEmbed:
         assert load(tmp_path, "[global.markdownlint]\nextends = []\n").markdownlint.config == {
             "extends": []
         }
-        with pytest.raises(ConfigError, match=r"global\.markdownlint\.extends\[0\]: names no file"):
+        with pytest.raises(
+            ConfigError, match=r"\[global\.markdownlint\]\.extends\[0\]: names no file"
+        ):
             load(tmp_path, '[global.markdownlint]\nextends = [""]\n')
-        with pytest.raises(ConfigError, match=r"global\.markdownlint\.extends: names no file"):
+        with pytest.raises(ConfigError, match=r"\[global\.markdownlint\]\.extends: names no file"):
             load(tmp_path, '[global.markdownlint]\nextends = ""\n')
 
     @pytest.mark.parametrize(
@@ -1588,7 +1590,7 @@ class TestMarkdownlintEmbed:
             ("[global.markdownlint]\ncustomRules = [3]\n", "must be a list"),
             (
                 '[per-file."x.md".markdownlint]\nmodulePaths = ["node_modules"]\n',
-                "modulePaths loads code for the whole run — declare it under global.markdownlint",
+                "modulePaths loads code for the whole run — declare it under [global.markdownlint]",
             ),
             ("[global.markdownlint]\nMD025 = 1979-05-27T12:00:00Z\n", "not representable in JSON"),
         ],
@@ -1613,11 +1615,13 @@ class TestMarkdownlintEmbed:
         assert [
             (layer.name, layer.table) for layer in markdownlint_layers(config, "docs/a.md")
         ] == [
-            ("global.markdownlint", {"MD013": {"line_length": 80}, "MD040": False}),
-            ('per-file."docs/**".markdownlint', {"MD013": {"line_length": 120}}),
+            ("[global.markdownlint]", {"MD013": {"line_length": 80}, "MD040": False}),
+            ('[per-file."docs/**".markdownlint]', {"MD013": {"line_length": 120}}),
         ]
         assert markdownlint_layers(config, "other.md") == [
-            MarkdownlintLayer("global.markdownlint", {"MD013": {"line_length": 80}, "MD040": False})
+            MarkdownlintLayer(
+                "[global.markdownlint]", {"MD013": {"line_length": 80}, "MD040": False}
+            )
         ]
 
     def test_each_matching_table_stays_a_layer_of_its_own(self, tmp_path):
@@ -1626,15 +1630,19 @@ class TestMarkdownlintEmbed:
             '[per-file."docs/*.md".markdownlint]\nMD013 = { line_length = 100 }\n'
             '[per-file."docs/manual/*.md".markdownlint]\nMD013 = false\n',
         )
-        global_layer = MarkdownlintLayer("global.markdownlint", {})
+        global_layer = MarkdownlintLayer("[global.markdownlint]", {})
         assert markdownlint_layers(config, "docs/manual/a.md") == [
             global_layer,
-            MarkdownlintLayer('per-file."docs/*.md".markdownlint', {"MD013": {"line_length": 100}}),
-            MarkdownlintLayer('per-file."docs/manual/*.md".markdownlint', {"MD013": False}),
+            MarkdownlintLayer(
+                '[per-file."docs/*.md".markdownlint]', {"MD013": {"line_length": 100}}
+            ),
+            MarkdownlintLayer('[per-file."docs/manual/*.md".markdownlint]', {"MD013": False}),
         ]
         assert markdownlint_layers(config, "docs/other.md") == [
             global_layer,
-            MarkdownlintLayer('per-file."docs/*.md".markdownlint', {"MD013": {"line_length": 100}}),
+            MarkdownlintLayer(
+                '[per-file."docs/*.md".markdownlint]', {"MD013": {"line_length": 100}}
+            ),
         ]
         assert markdownlint_layers(config, "a.md") == [global_layer]
 
@@ -1646,8 +1654,8 @@ class TestMarkdownlintEmbed:
             '[per-file."*.md".lint]\nignore = ["MD013"]\n',
         )
         assert [(layer.name, layer.table) for layer in markdownlint_tables(config)] == [
-            ("global.markdownlint", {"MD040": False}),
-            ('per-file."docs/*.md".markdownlint', {"MD013": {"line_length": 100}}),
+            ("[global.markdownlint]", {"MD040": False}),
+            ('[per-file."docs/*.md".markdownlint]', {"MD013": {"line_length": 100}}),
         ]
 
     def test_reserved_overrides_key_rejected(self, tmp_path):
@@ -1661,7 +1669,7 @@ class TestMarkdownlintEmbed:
             )
         message = str(excinfo.value)
         assert "reserved by md-check" in message
-        assert 'per-file."<glob>".markdownlint' in message
+        assert '[per-file."<glob>".markdownlint]' in message
 
     def test_custom_rules_split_packages_from_paths(self, tmp_path):
         config = load(
@@ -1839,7 +1847,7 @@ class TestMarkdownlintEmbed:
             (
                 '[global.markdownlint]\nMD013 = { severity = "warning" }\n',
                 "MD013.severity is markdownlint's severity key; a rule's level is "
-                "global.lint.severity's to set",
+                "[global.lint].severity's to set",
             ),
             (
                 '[global.markdownlint]\ndefault = "warning"\n',
@@ -2139,11 +2147,11 @@ class TestDuplicateWarnings:
             '[per-file."docs/*.md".lint.severity]\n"MD040" = "info"\n"markdownlint.MD040" = "error"\n',
         )
         assert config.warnings == [
-            "warning: global.lint.severity: 'MD013' sets markdownlint.MD013 again "
+            "warning: [global.lint].severity: 'MD013' sets markdownlint.MD013 again "
             "(already set by 'markdownlint.MD013') — the later entry wins",
-            "warning: global.lint.severity: 'anchor-missing' sets reference.anchor-missing "
+            "warning: [global.lint].severity: 'anchor-missing' sets reference.anchor-missing "
             "again (already set by 'reference.anchor-missing') — the later entry wins",
-            "warning: per-file.\"docs/*.md\".lint.severity: 'markdownlint.MD040' sets "
+            "warning: [per-file.\"docs/*.md\".lint].severity: 'markdownlint.MD040' sets "
             "markdownlint.MD040 again (already set by 'MD040') — the later entry wins",
         ]
 
@@ -2162,7 +2170,7 @@ class TestDuplicateWarnings:
             '[global.lint.severity]\ncontent = "warn"\n"content." = "error"\n',
         )
         assert dup_layer.warnings == [
-            "warning: global.lint.severity: 'content.' sets layer content again "
+            "warning: [global.lint].severity: 'content.' sets layer content again "
             "(already set by 'content') — the later entry wins"
         ]
 
@@ -2175,14 +2183,14 @@ class TestDuplicateWarnings:
             '[format]\nnot_format = ["MD009", "markdownlint.MD009"]\n',
         )
         assert config.warnings == [
-            "warning: format.not_format: 'markdownlint.MD009' duplicates 'MD009' "
+            "warning: [format].not_format: 'markdownlint.MD009' duplicates 'MD009' "
             "(both name markdownlint.MD009)",
-            "warning: global.lint.ignore: 'MD013' is listed more than once",
-            "warning: global.lint.ignore: 'markdownlint.MD013' duplicates 'MD013' "
+            "warning: [global.lint].ignore: 'MD013' is listed more than once",
+            "warning: [global.lint].ignore: 'markdownlint.MD013' duplicates 'MD013' "
             "(both name markdownlint.MD013)",
-            "warning: global.lint.ignore: 'content.' duplicates 'content' "
+            "warning: [global.lint].ignore: 'content.' duplicates 'content' "
             "(both name layer content)",
-            "warning: per-file.\"docs/*.md\".lint.ignore: 'reference.anchor-missing' "
+            "warning: [per-file.\"docs/*.md\".lint].ignore: 'reference.anchor-missing' "
             "duplicates 'anchor-missing' (both name reference.anchor-missing)",
         ]
 
@@ -2198,7 +2206,7 @@ class TestDuplicateWarnings:
             "[global.markdownlint]\nMD013 = false\nline-length = { line_length = 100 }\n",
         )
         assert config.warnings == [
-            "warning: global.markdownlint: 'line-length' configures MD013 again "
+            "warning: [global.markdownlint]: 'line-length' configures MD013 again "
             "(already configured by 'MD013') — the later entry wins",
         ]
         # A case variant is an unknown key, not a duplicate: it stops the run.
@@ -2216,7 +2224,7 @@ class TestDuplicateWarnings:
             tmp_path, '[global.markdownlint]\nMD033 = { allowed_elements = ["br", "br"] }\n'
         )
         assert config.warnings == [
-            "warning: global.markdownlint.MD033.allowed_elements: 'br' is listed more than once"
+            "warning: [global.markdownlint].MD033.allowed_elements: 'br' is listed more than once"
         ]
         # An alias keys the same rule, and the extend form is judged on its own list.
         config = load(
@@ -2224,7 +2232,7 @@ class TestDuplicateWarnings:
             '[global.markdownlint]\nno-inline-html = { allowed_elements = { add = ["a", "a"] } }\n',
         )
         assert config.warnings == [
-            "warning: global.markdownlint.no-inline-html.allowed_elements: 'a' is listed more than once"
+            "warning: [global.markdownlint].no-inline-html.allowed_elements: 'a' is listed more than once"
         ]
         # An array option whose element order carries meaning takes repeats.
         config = load(
@@ -2254,28 +2262,30 @@ class TestDuplicateWarnings:
             '[global.markdownlint]\nextends = ["a.json", "./a.json"]\n',
         )
         joined = "\n".join(config.warnings)
-        assert "global.files.exclude: 'inbox' is listed more than once" in joined
-        assert "global.reference.url_unreachable.methods: 'head' is listed more than once" in joined
+        assert "[global.files].exclude: 'inbox' is listed more than once" in joined
         assert (
-            "global.content.read_encodings: 'UTF8' duplicates 'utf-8' (both name utf-8)" in joined
+            "[global.reference].url_unreachable.methods: 'head' is listed more than once" in joined
         )
         assert (
-            "global.content.frontmatter_missing_key.required: 'title' is listed more than once"
+            "[global.content].read_encodings: 'UTF8' duplicates 'utf-8' (both name utf-8)" in joined
+        )
+        assert (
+            "[global.content].frontmatter_missing_key.required: 'title' is listed more than once"
             in joined
         )
         assert (
-            "global.content.required_title.headings: 'Usage' (level 2) is listed more than once"
+            "[global.content].required_title.headings: 'Usage' (level 2) is listed more than once"
             in joined
         )
-        assert "global.content.forbidden_word.ban: 'TODO' is listed more than once" in joined
+        assert "[global.content].forbidden_word.ban: 'TODO' is listed more than once" in joined
         assert (
-            "global.content.forbidden_word.ban[2].words: 'WIP' is listed more than once" in joined
+            "[global.content].forbidden_word.ban[2].words: 'WIP' is listed more than once" in joined
         )
         assert (
-            "global.content.forbidden_word.ban[2].re: 'X\\\\d' is listed more than once" in joined
+            "[global.content].forbidden_word.ban[2].re: 'X\\\\d' is listed more than once" in joined
         )
-        assert "global.content.forbidden_word.ban[2].languages: 'en' duplicates 'EN'" in joined
-        assert "global.markdownlint.extends: './a.json' duplicates 'a.json'" in joined
+        assert "[global.content].forbidden_word.ban[2].languages: 'en' duplicates 'EN'" in joined
+        assert "[global.markdownlint].extends: './a.json' duplicates 'a.json'" in joined
 
 
 class TestOwnOptionsWhileOff:
@@ -2293,14 +2303,14 @@ class TestOwnOptionsWhileOff:
         assert own_options_while_off(config, "docs/a.md") == [
             OptionsWhileOff(
                 "url_unreachable",
-                'per-file."docs/*.md".reference',
-                "global.reference",
+                '[per-file."docs/*.md".reference]',
+                "[global.reference]",
                 "url_unreachable = false",
             )
         ]
         assert own_options_while_off(config, "docs/a.md")[0].message() == (
-            'warning: per-file."docs/*.md".reference: url_unreachable is given options but '
-            "stays off — global.reference turns it off (url_unreachable = false); "
+            'warning: [per-file."docs/*.md".reference]: url_unreachable is given options but '
+            "stays off — [global.reference] turns it off (url_unreachable = false); "
             "add enabled = true to its table, or drop the options"
         )
         enabled = load(
@@ -2323,8 +2333,8 @@ class TestOwnOptionsWhileOff:
         assert own_options_while_off(config, "docs/a.md") == [
             OptionsWhileOff(
                 "url_unreachable",
-                'per-file."docs/*.md".reference',
-                "global.reference",
+                '[per-file."docs/*.md".reference]',
+                "[global.reference]",
                 "url_unreachable = { enabled = false }",
             )
         ]
@@ -2340,8 +2350,8 @@ class TestOwnOptionsWhileOff:
         assert own_options_while_off(config, "docs/api/a.md") == [
             OptionsWhileOff(
                 "forbidden_word",
-                'per-file."docs/api/*.md".content',
-                'per-file."docs/*.md".content',
+                '[per-file."docs/api/*.md".content]',
+                '[per-file."docs/*.md".content]',
                 "forbidden_word = false",
             )
         ]

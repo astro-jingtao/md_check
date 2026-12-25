@@ -391,7 +391,7 @@ class TestPerFileRules:
         captured = capsys.readouterr()
         assert code == 0
         expected = (
-            "warning: global.lint.severity: 'MD013' sets markdownlint.MD013 again "
+            "warning: [global.lint].severity: 'MD013' sets markdownlint.MD013 again "
             "(already set by 'markdownlint.MD013') — the later entry wins"
         )
         assert expected in captured.err
@@ -418,8 +418,8 @@ class TestPerFileRules:
             newline="\n",
         )
         expected = (
-            'warning: per-file."*docs/*.md".content: line_ending_mismatch is given options '
-            "but stays off — global.content turns it off (line_ending_mismatch = false); "
+            'warning: [per-file."*docs/*.md".content]: line_ending_mismatch is given options '
+            "but stays off — [global.content] turns it off (line_ending_mismatch = false); "
             "add enabled = true to its table, or drop the options"
         )
         code = main(["check", "--json", "--config", str(config), str(a), str(b)])

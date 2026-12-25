@@ -69,6 +69,7 @@ from pathlib import Path
 
 from md_check import schema
 from md_check.config import (
+    GLOBAL_MARKDOWNLINT,
     Config,
     ConfigError,
     EffectiveLint,
@@ -179,7 +180,7 @@ def _discovered_config_warning(config: Path) -> str:
     """The one-line warning both flows print for a leftover config file."""
     return (
         f"warning: discovered {config} — md-check does not read it; move its "
-        'settings into global.markdownlint or per-file."<glob>".markdownlint'
+        f'settings into {GLOBAL_MARKDOWNLINT} or [per-file."<glob>".markdownlint]'
     )
 
 
@@ -590,7 +591,8 @@ def _missing_modules(config: Config, refs: Sequence[str], missing: Sequence[int]
     the path, no installed package — each under its entry."""
     at = f"{config.source}: " if config.source is not None else ""
     entries = "; ".join(
-        f"global.markdownlint.customRules[{index}]: no module at {refs[index]}" for index in missing
+        f"{GLOBAL_MARKDOWNLINT}.customRules[{index}]: no module at {refs[index]}"
+        for index in missing
     )
     return at + entries
 

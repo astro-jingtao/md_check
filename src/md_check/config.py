@@ -104,19 +104,27 @@ MARKDOWNLINT_LOADING_KEYS = frozenset(
 #: ``[global.content] read_frontmatter_dialects`` reads — and nests no
 #: ``config`` key.
 _MARKDOWNLINT_RESERVED_REASONS = {
-    "fix": "fixing belongs to mdc format, shaped by format.not_format and format.would_format",
-    "globs": "file selection belongs to md-check's global.files section",
-    "ignores": "file selection belongs to md-check's global.files section",
+    "fix": "fixing belongs to mdc format, shaped by [format].not_format and [format].would_format",
+    "globs": "file selection belongs to md-check's [global.files] section",
+    "ignores": "file selection belongs to md-check's [global.files] section",
     "frontMatter": "front matter is not pattern-matched — markdownlint's built-in "
     "default covers the ---/+++/{ block shapes md-check detects via "
-    "global.content.read_frontmatter_dialects",
-    "overrides": 'per-glob rule settings belong in per-file."<glob>".markdownlint',
+    "[global.content].read_frontmatter_dialects",
+    "overrides": 'per-glob rule settings belong in [per-file."<glob>".markdownlint]',
     "noInlineConfig": "md-check always sets it — inline suppression is the "
     "md-check- directive family, and markdownlint's own comments are inert",
     "config": "rule settings sit directly in the markdownlint table, not under a config key",
 }
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _table_at(*parts: str) -> str:
+    """The header of a configuration table as the messages spell it —
+    ``[global.lint]``, ``[per-file."docs/*.md".content]``, ``[format]`` — so a
+    reader finds the table first; a key under it follows dotted
+    (``[global.lint].ignore``)."""
+    return "[" + ".".join(parts) + "]"
 
 
 class ConfigError(Exception):
@@ -507,8 +515,8 @@ def effective_lint(config: Config, file: str) -> EffectiveLint:
     tree = merged(config, "lint", file)
     select = tree["select"]
     if "all" in select and len(select) > 1:
-        writers = ["global.lint"] + [
-            f'per-file."{glob}".lint'
+        writers = [_table_at("global", "lint")] + [
+            _table_at(f'per-file."{glob}"', "lint")
             for glob, entry in matching_sections(file, config.per_file)
             if entry.lint is not None and "select" in entry.lint
         ]
@@ -529,14 +537,16 @@ def _at(config: Config) -> str:
 @dataclass(frozen=True)
 class MarkdownlintLayer:
     """One markdownlint table a file's rule configuration is read from:
-    the table as written, and the name its entries are reported under."""
+    the table as written, and the name its entries are reported under — the
+    table's header (:func:`_table_at`) for the configuration file's tables,
+    the file's path for an ``extends`` file."""
 
     name: str
     table: dict
 
 
 #: The name ``[global.markdownlint]``'s entries are reported under.
-GLOBAL_MARKDOWNLINT = "global.markdownlint"
+GLOBAL_MARKDOWNLINT = "[global.markdownlint]"
 
 
 def markdownlint_tables(config: Config) -> list[MarkdownlintLayer]:
@@ -547,7 +557,9 @@ def markdownlint_tables(config: Config) -> list[MarkdownlintLayer]:
     for glob, entry in config.per_file.items():
         if entry.markdownlint is not None:
             layers.append(
-                MarkdownlintLayer(f'per-file."{glob}".markdownlint', entry.markdownlint.config)
+                MarkdownlintLayer(
+                    _table_at(f'per-file."{glob}"', "markdownlint"), entry.markdownlint.config
+                )
             )
     return layers
 
@@ -567,7 +579,7 @@ def markdownlint_layers(config: Config, file: str) -> list[MarkdownlintLayer]:
     layers = [tables[GLOBAL_MARKDOWNLINT]]
     for glob, entry in matching_sections(file, config.per_file):
         if entry.markdownlint is not None:
-            layers.append(tables[f'per-file."{glob}".markdownlint'])
+            layers.append(tables[_table_at(f'per-file."{glob}"', "markdownlint")])
     return layers
 
 
@@ -733,11 +745,11 @@ def own_options_while_off(
     matched = matching_sections(file, config.per_file)
     for area in areas:
         spec = SECTIONS[area]
-        layers: list[tuple[str, dict]] = [(f"global.{area}", getattr(config, area))]
+        layers: list[tuple[str, dict]] = [(_table_at("global", area), getattr(config, area))]
         for glob, entry in matched:
             written = getattr(entry, area)
             if written is not None:
-                layers.append((f'per-file."{glob}".{area}', written))
+                layers.append((_table_at(f'per-file."{glob}"', area), written))
         defaults = schema.defaults(area)
         for key in spec.keys:
             if key.kind != "rule":
@@ -919,7 +931,9 @@ def _build(path: Path, raw: dict) -> Config:
     # does not know: a rule pattern under markdownlint, or a key of a
     # markdownlint table. A customRules value that is not a list is left for
     # the section's own reader to reject.
-    custom_rules = _table(path, global_table, "markdownlint", "global").get("customRules", [])
+    custom_rules = _table(path, global_table, "markdownlint", _table_at("global")).get(
+        "customRules", []
+    )
     has_custom = not isinstance(custom_rules, list) or bool(custom_rules)
     warnings = config.warnings
     _apply(config.runtime, _read(path, raw, "runtime", warnings=warnings))
@@ -927,7 +941,8 @@ def _build(path: Path, raw: dict) -> Config:
     unknown = sorted(set(global_table) - GLOBAL_SECTION_NAMES)
     if unknown:
         raise ConfigError(
-            f"{path}: global: {unknown_names('sections', unknown, GLOBAL_SECTION_NAMES)}"
+            f"{path}: {_table_at('global')}: "
+            f"{unknown_names('sections', unknown, GLOBAL_SECTION_NAMES)}"
         )
     _apply(config.files, _read(path, global_table, "files", warnings=warnings))
     for area in ("render", "reference", "content", "lint"):
@@ -940,7 +955,7 @@ def _build(path: Path, raw: dict) -> Config:
     )
     per_file = _table(path, raw, "per-file")
     if not isinstance(per_file, dict):
-        msg = f"{path}: per-file must be a table of per-glob tables"
+        msg = f"{path}: {_table_at('per-file')} must be a table of per-glob tables"
         raise ConfigError(msg)
     for glob, entry in per_file.items():
         config.per_file[glob] = _per_file_section(path, glob, entry, has_custom, warnings)
@@ -963,12 +978,15 @@ def _read(
     further key is read against the rule set instead (:func:`_read_markdownlint_key`,
     with ``has_custom`` telling whether custom rules are loaded). A key
     marked global-only is rejected under ``[per-file]``. ``where`` is the
-    TOML location the messages name for a per-file section
-    (``per-file."<glob>".render``) — a global table is located by its own
-    path."""
+    path of a per-file section (``per-file."<glob>".render``) — the messages
+    name its header; a global table is located by its own path."""
     spec = SECTIONS[section]
-    location = where or (spec.path if spec.path in TOP_LEVEL_SECTIONS else f"global.{spec.path}")
-    table = _table(path, parent, spec.path.rsplit(".", 1)[-1], _parent_of(location))
+    header = where or (spec.path if spec.path in TOP_LEVEL_SECTIONS else f"global.{spec.path}")
+    location = _table_at(header)
+    enclosing = _parent_of(header)
+    table = _table(
+        path, parent, spec.path.rsplit(".", 1)[-1], _table_at(enclosing) if enclosing else ""
+    )
     known = {key.name for key in spec.keys}
     unknown = [name for name in table if name not in known]
     if unknown and spec.open is None:
@@ -977,7 +995,7 @@ def _read(
         if key.global_only and where is not None and key.name in table:
             msg = (
                 f"{path}: {location}.{key.name} loads code for the whole run — "
-                f"declare it under global.{spec.path}"
+                f"declare it under {_table_at('global', spec.path)}"
             )
             raise ConfigError(msg)
     values = {}
@@ -1002,9 +1020,11 @@ def _read(
     return values
 
 
-def _parent_of(location: str) -> str:
-    """The TOML location enclosing ``location``; empty for a top-level table."""
-    return location.rsplit(".", 1)[0] if "." in location else ""
+def _parent_of(header: str) -> str:
+    """The header of the table enclosing ``header``, unbracketed as ``header``
+    is; empty for a top-level table. The last dot separates a table from the
+    one under it — a glob's dots sit inside its quotes, before that one."""
+    return header.rsplit(".", 1)[0] if "." in header else ""
 
 
 def _apply(target: object, values: dict[str, object]) -> None:
@@ -1316,12 +1336,12 @@ def verify_rule_patterns(config: Config, loaded: LoadedNames) -> None:
         return
     path = config.source
     for key in ("not_format", "would_format"):
-        where = f"format.{key}"
+        where = f"{_table_at('format')}.{key}"
         for pattern in getattr(config.format, key):
             _check_pattern(path, pattern, where, has_custom=False, loaded=loaded)
-    tables = [("global.lint", config.lint)]
+    tables = [(_table_at("global", "lint"), config.lint)]
     tables.extend(
-        (f'per-file."{glob}".lint', entry.lint)
+        (_table_at(f'per-file."{glob}"', "lint"), entry.lint)
         for glob, entry in config.per_file.items()
         if entry.lint is not None
     )
@@ -1383,7 +1403,7 @@ def _severity_level(path: Path, level: object, at: str) -> str:
     """One severity value: ``error``, ``warn``, or ``info``."""
     if isinstance(level, str) and level in SEVERITY_VALUES:
         return level
-    hint = "; disabling a rule is global.lint.ignore, not a severity" if level == "off" else ""
+    hint = "; disabling a rule is [global.lint].ignore, not a severity" if level == "off" else ""
     near = did_you_mean(level, SEVERITY_VALUES) if isinstance(level, str) else ""
     spelled = ", ".join(repr(str(value)) for value in sorted(SEVERITY_VALUES))
     raise ConfigError(f"{path}: {at}: {level!r} is not one of [{spelled}]{near}{hint}")
@@ -1789,7 +1809,7 @@ def _read_markdownlint_key(
     if not has_custom:
         hint = did_you_mean(name, [*schema.MARKDOWNLINT_VOCABULARY, *_MARKDOWNLINT_OWN_KEYS])
         if not hint:
-            hint = " — a custom rule's settings need customRules under global.markdownlint"
+            hint = " — a custom rule's settings need customRules under [global.markdownlint]"
         msg = f"{path}: {at}: {name!r} names no markdownlint rule, alias, or tag{hint}"
         raise ConfigError(msg)
     return _custom_rule_setting(path, value, at)
@@ -1836,7 +1856,7 @@ _RULE_TAKES = "true, false, or a table of the rule's options"
 
 #: Why markdownlint's ``severity`` key is not accepted, for the messages.
 _SEVERITY_IS_RESERVED = (
-    "is markdownlint's severity key; a rule's level is global.lint.severity's to set"
+    "is markdownlint's severity key; a rule's level is [global.lint].severity's to set"
 )
 
 
@@ -1934,7 +1954,7 @@ def _not_a_state(value: object, takes: str) -> str:
     if isinstance(value, str) and value in ("error", "warning"):
         return (
             f"{value!r} is markdownlint's severity spelling; a rule's level is "
-            'global.lint.severity\'s to set ("markdownlint.MD013" = "error")'
+            '[global.lint].severity\'s to set ("markdownlint.MD013" = "error")'
             f" — {takes}"
         )
     return f"must be {takes}, not {with_article(_json_kind(value))}"
@@ -2034,7 +2054,8 @@ def _per_file_section(
     path: Path, glob: str, entry: object, has_custom: bool, warnings: list[str]
 ) -> PerFileRules:
     """Parse one ``[per-file."<glob>"]`` table into PerFileRules."""
-    where = f'per-file."{glob}"'
+    header = f'per-file."{glob}"'
+    where = _table_at(header)
     if not isinstance(entry, dict):
         raise ConfigError(f"{path}: {where} must be a table")
     unknown = sorted(set(entry) - PER_FILE_SECTION_NAMES)
@@ -2049,7 +2070,12 @@ def _per_file_section(
                 rules,
                 area,
                 _read(
-                    path, entry, area, f"{where}.{area}", has_custom=has_custom, warnings=warnings
+                    path,
+                    entry,
+                    area,
+                    f"{header}.{area}",
+                    has_custom=has_custom,
+                    warnings=warnings,
                 ),
             )
     if "markdownlint" in entry:
@@ -2058,7 +2084,7 @@ def _per_file_section(
                 path,
                 entry,
                 "markdownlint",
-                f"{where}.markdownlint",
+                f"{header}.markdownlint",
                 has_custom=has_custom,
                 warnings=warnings,
             )
@@ -2066,13 +2092,13 @@ def _per_file_section(
     return rules
 
 
-def _table(path: Path, parent: dict, name: str, section: str = "") -> dict:
-    """Return a sub-table, erroring when it is not a table. ``section`` is the
-    TOML location of the table's parent (``global.render`` under ``[global]``,
-    ``per-file."<glob>".render``); empty for a top-level section."""
+def _table(path: Path, parent: dict, name: str, enclosing: str = "") -> dict:
+    """Return a sub-table, erroring when it is not a table. ``enclosing`` is
+    the header of the table ``name`` sits in, as the messages spell it
+    (``[global]``, ``[per-file."<glob>"]``); empty for a top-level table."""
     value = parent.get(name, {})
     if not isinstance(value, dict):
-        where = f"{section}.{name}" if section else name
+        where = f"{enclosing}.{name}" if enclosing else _table_at(name)
         raise ConfigError(f"{path}: {where} must be a table")
     return value
 
